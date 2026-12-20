@@ -90,7 +90,7 @@ typedef struct ZBotProfile {
 } ZBotProfile;
 
 enum { ZBOT_OBJECTIVE_NONE, ZBOT_OBJECTIVE_HQ, ZBOT_OBJECTIVE_GUARD,
-       ZBOT_OBJECTIVE_RE_PICKUP, ZBOT_OBJECTIVE_RE_DELIVER };
+       ZBOT_OBJECTIVE_RE_PICKUP, ZBOT_OBJECTIVE_RE_DELIVER, ZBOT_OBJECTIVE_C4_SUPPORT };
 typedef struct ZBotObjectiveTask {
     int kind,entity,model;
     float origin[3],radius;
@@ -115,6 +115,7 @@ typedef struct ZBotAgent {
     int path_len;
     int path_idx;
     int next_goal_ms, next_path_ms;
+    int route_retry_wp, route_retry_until_ms;
     int assigned_goal, flank_wp, plan_revision, order_kind, order_sender, order_until_ms;
     float watch_yaw;
     float target_pos[3];
@@ -193,7 +194,10 @@ typedef struct ZBotManager {
 
     int now_ms;
     int last_frame_ms;
+    int command_msec;
     int next_quota_check_ms;
+    unsigned frame_number;
+    int external_objectives;
     int bomb_planted;
     int attacking_team;
     float planted_pos[3];
@@ -235,10 +239,12 @@ void zbot_init(ZBotManager* mgr, hxSGEngine* eng, hxSGImports* imp,
 void zbot_hear_sound(ZBotManager*, int source, const float* origin, float radius);
 /* Plugin-internal copied task, never a host ABI or VM-owned object pointer. */
 void zbot_set_objective(ZBotManager*,int client,const ZBotObjectiveTask*);
+void zbot_set_bomb_state(ZBotManager*, int planted, const float* origin);
 void zbot_shutdown(ZBotManager* mgr);
 int zbot_voice_order(ZBotManager* mgr, int sender, const char* alias);
 void zbot_restart_round(ZBotManager* mgr);
 void zbot_run_frame(ZBotManager* mgr, int level_time_ms);
+void zbot_run_cs16_frame(ZBotManager* mgr, int time_ms, int msec, int decide);
 void zbot_client_disconnect(ZBotManager* mgr, int client_num);
 int  zbot_console_command(ZBotManager* mgr, const char* cmd);
 int  zbot_is_bot(const ZBotManager* mgr, int client_num);

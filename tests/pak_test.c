@@ -9,6 +9,7 @@
  */
 
 #include "helix/fs/iasset_plugin.h"
+#include "helix/game/ihost_facade.h"
 #include "pak_file.h"
 
 #include <stdio.h>
@@ -16,6 +17,7 @@
 #include <string.h>
 
 extern hxAssetPlugin* helix_asset_plugin_create(void);
+extern int HELIX_HOST_CALL helix_vfs_register_provider(const hxHostFacade* host);
 
 static int g_fails;
 
@@ -240,7 +242,9 @@ static void test_plugin_open_replace(void) {
 
     plug = helix_asset_plugin_create();
     CHECK(plug != NULL);
-    CHECK(plug->api_version == HELIX_ASSET_PLUGIN_API_VERSION);
+    CHECK(plug->api_version == HELIX_ASSET_PLUGIN_API_LAYERS);
+    CHECK(plug->set_layers != NULL);
+    CHECK(plug->set_discard != NULL);
     CHECK(plug->format_name && strcmp(plug->format_name, "pak") == 0);
     CHECK(plug->open(plug, "definitely_missing_hxfs_pak.pak") == 0);
     CHECK(plug->open(plug, path_a) == 1);
@@ -267,12 +271,118 @@ static void test_plugin_open_replace(void) {
     remove(path_b);
 }
 
+typedef struct {
+    char type_id[64];
+    hxTypeProvider provider;
+    hxVfsOps ops;
+    int registered;
+} FakeVfsReg;
+
+static int HELIX_HOST_CALL fake_register_provider(void* ctx, const char* type_id,
+                                                  const hxTypeProvider* provider,
+                                                  const hxVfsOps* ops) {
+    FakeVfsReg* reg = (FakeVfsReg*)ctx;
+    if (!reg || !type_id || !provider || !ops) return 0;
+    snprintf(reg->type_id, sizeof(reg->type_id), "%s", type_id);
+    reg->provider = *provider;
+    reg->ops = *ops;
+    reg->registered = 1;
+    return 1;
+}
+
+static int HELIX_HOST_CALL fake_emit(void* ctx, const char* path) {
+    int* count = (int*)ctx;
+    if (path && path[0]) (*count)++;
+    return 1;
+}
+
+static void test_v3_discard_and_host_vfs_provider(void) {
+    const char path[] = "hxfs_pak_test_v3.pak";
+    const char map_data[] = "MAP";
+    const char snd_data[] = "SND";
+    TestFile files[2];
+    size_t len = 0;
+    unsigned char* bytes;
+    hxAssetPlugin* plug;
+    hxAssetDiscard rule;
+    const char* layers[1] = {"base"};
+    unsigned char* buf = NULL;
+    unsigned int sz = 0;
+    char** names = NULL;
+    unsigned int count = 0;
+
+    FakeVfsReg reg;
+    hxVfsService vfs;
+    hxHostFacade host;
+    void* inst = NULL;
+    unsigned char* hbuf = NULL;
+    uint32_t hsz = 0;
+    int emitted = 0;
+
+    memset(files, 0, sizeof(files));
+    files[0].name = "maps/e1m1.bsp";
+    files[0].data = map_data;
+    files[0].size = 3;
+    files[1].name = "sound/hi.wav";
+    files[1].data = snd_data;
+    files[1].size = 3;
+
+    bytes = build_pak(files, 2, &len);
+    CHECK(bytes != NULL);
+    CHECK(write_file(path, bytes, len));
+    free(bytes);
+
+    plug = helix_asset_plugin_create();
+    CHECK(plug != NULL && plug->api_version == HELIX_ASSET_PLUGIN_API_LAYERS);
+    plug->set_layers(plug, layers, 1);
+    CHECK(plug->open(plug, path) == 1);
+
+    memset(&rule, 0, sizeof(rule));
+    rule.prefix = "maps/";
+    plug->set_discard(plug, &rule, 1);
+
+    CHECK(plug->contains(plug, "maps/e1m1.bsp") == 0);
+    CHECK(plug->read(plug, "maps/e1m1.bsp", &buf, &sz) == 0);
+    CHECK(plug->contains(plug, "sound/hi.wav") == 1);
+    plug->list(plug, &names, &count);
+    CHECK(count == 1 && list_has(names, count, "sound/hi.wav"));
+    plug->free_list(plug, names, count);
+    plug->close(plug);
+    plug->destroy(plug);
+
+    memset(&reg, 0, sizeof(reg));
+    memset(&vfs, 0, sizeof(vfs));
+    memset(&host, 0, sizeof(host));
+    vfs.version = HELIX_VFS_SERVICE_VERSION;
+    vfs.struct_size = sizeof(vfs);
+    vfs.context = &reg;
+    vfs.register_provider = fake_register_provider;
+    host.version = HELIX_HOST_FACADE_VERSION;
+    host.struct_size = sizeof(host);
+    host.vfs = &vfs;
+
+    CHECK(helix_vfs_register_provider(&host) == 1);
+    CHECK(reg.registered == 1);
+    CHECK(strcmp(reg.type_id, "archive.pak") == 0);
+    CHECK(reg.provider.create(reg.provider.userdata, &inst) == 1 && inst != NULL);
+    CHECK(reg.ops.open(inst, path) == 1);
+    CHECK(reg.ops.read(inst, "sound/hi.wav", &hbuf, &hsz) == 1);
+    CHECK(hsz == 3 && hbuf && memcmp(hbuf, "SND", 3) == 0);
+    reg.ops.free_buffer(inst, hbuf);
+    CHECK(reg.ops.enumerate(inst, fake_emit, &emitted) == 1 && emitted == 2);
+    reg.ops.close(inst);
+    reg.provider.destroy(reg.provider.userdata, inst);
+
+    remove(path);
+}
+
 int main(void) {
     test_two_files();
     test_last_wins();
     test_empty_file_and_max_name();
     test_bad_magic_and_missing();
     test_plugin_open_replace();
+    test_v3_discard_and_host_vfs_provider();
     if (g_fails) {
         fprintf(stderr, "%d check(s) failed\n", g_fails);
         return 1;

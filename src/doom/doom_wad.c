@@ -5,20 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#pragma pack(push, 1)
-typedef struct {
-    char identification[4];
-    unsigned int numlumps;
-    unsigned int infotableofs;
-} WadHeader;
-
-typedef struct {
-    unsigned int filepos;
-    unsigned int size;
-    char name[8];
-} WadDirEntry;
-#pragma pack(pop)
-
 static int dw_strcasecmp(const char* a, const char* b) {
     while (*a && *b) {
         int ca = tolower((unsigned char)*a);
@@ -30,46 +16,14 @@ static int dw_strcasecmp(const char* a, const char* b) {
 }
 
 DoomWad* doom_wad_open(const char* path) {
-    FILE* f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (sz < (long)sizeof(WadHeader)) { fclose(f); return NULL; }
-
-    unsigned char* data = (unsigned char*)malloc((size_t)sz);
-    if (!data) { fclose(f); return NULL; }
-    if (fread(data, 1, (size_t)sz, f) != (size_t)sz) {
-        free(data); fclose(f); return NULL;
+    WadFile* archive = wad_open_file(path);
+    if (!archive) return NULL;
+    DoomWad* w = (DoomWad*)calloc(1, sizeof(*w));
+    if (w && !wad_take_wad1(archive, &w->data, &w->size, &w->lumps, &w->num_lumps)) {
+        free(w);
+        w = NULL;
     }
-    fclose(f);
-
-    const WadHeader* hdr = (const WadHeader*)data;
-    if (memcmp(hdr->identification, "IWAD", 4) != 0 &&
-        memcmp(hdr->identification, "PWAD", 4) != 0) {
-        free(data);
-        return NULL;
-    }
-    if ((size_t)hdr->infotableofs + (size_t)hdr->numlumps * sizeof(WadDirEntry) > (size_t)sz) {
-        free(data);
-        return NULL;
-    }
-
-    DoomWad* w = (DoomWad*)calloc(1, sizeof(DoomWad));
-    if (!w) { free(data); return NULL; }
-    w->data = data;
-    w->size = (size_t)sz;
-    w->num_lumps = hdr->numlumps;
-    w->lumps = (DoomLump*)calloc(hdr->numlumps, sizeof(DoomLump));
-    if (!w->lumps) { free(data); free(w); return NULL; }
-
-    const WadDirEntry* dir = (const WadDirEntry*)(data + hdr->infotableofs);
-    for (unsigned int i = 0; i < hdr->numlumps; ++i) {
-        memcpy(w->lumps[i].name, dir[i].name, 8);
-        w->lumps[i].name[8] = '\0';
-        w->lumps[i].filepos = dir[i].filepos;
-        w->lumps[i].size = dir[i].size;
-    }
+    wad_close(archive);
     return w;
 }
 

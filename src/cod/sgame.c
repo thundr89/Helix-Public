@@ -76,6 +76,14 @@ typedef struct CodGame {
     int linked_mode,linked_prepared,linked_callback,script_failed;
 } CodGame;
 
+static int player_view_variant(const CodGame* game, int team) {
+    if (team < 0) return 0;
+    if (team == 1) return 4;
+    if (!strcmp(game->allies, "british")) return 2;
+    if (!strcmp(game->allies, "russian")) return 3;
+    return 1;
+}
+
 static void bot_movement_sound(void* context,int client,const float* origin,float radius){zbot_hear_sound((ZBotManager*)context,client,origin,radius);}
 
 static int handle_cmd(CodGame* g, int client, const char* cmd);
@@ -119,6 +127,12 @@ static void on_precache(void* user, int kind, const char* name) {
      * Keep the shader request on failure so missing host UI is still reported. */
     if(kind==GSC_PC_SHADER && native_name(name,"hudScoreboard_mp") && g && g->imp &&
        g->imp->api_version>=9 && g->imp->precache_menu && g->imp->precache_menu(g->eng,"scoreboard"))return;
+    if (kind == GSC_PC_WEAPON && native_name(name, "item_health")) {
+        // Retail registers the health pickup through precacheItem. The host
+        // draws the health model declared by this pack, not a weapon asset.
+        kind = GSC_PC_MODEL;
+        name = "xmodel/health_medium";
+    }
     if (kind == GSC_PC_MODEL && strncmp(name,"xmodel/",7)!=0 && strncmp(name,"models/",7)!=0 && strncmp(name,"cod/",4)!=0)
         snprintf(path,sizeof(path),"xmodel/%s",name);
     else if (kind == GSC_PC_WEAPON && strncmp(name,"weapons/",8)!=0)
@@ -153,7 +167,7 @@ static void precache_view_weapon(CodGame* g,const char* weapon,const char* natio
          snprintf(path,sizeof(path),"cod/viewhands/%s/%d/motion.bin",weapon,nation_id);on_precache(g,HX_PRECACHE_DATA,path);}
 }
 static void precache_nation(CodGame* g, const char* nation) {
-    on_precache(g,GSC_PC_MODEL,"xmodel/health_small");
+    on_precache(g,GSC_PC_MODEL,"xmodel/health_medium");
     static const char* german[] = {"kar98k_mp", "mp40_mp", "mp44_mp", "kar98k_sniper_mp", "luger_mp", "stielhandgranate_mp", "panzerfaust_mp", "fg42_mp", NULL};
     static const char* american[] = {"m1garand_mp", "m1carbine_mp", "thompson_mp", "bar_mp", "springfield_mp", "colt_mp", "fraggrenade_mp", "panzerfaust_mp", "fg42_mp", NULL};
     static const char* russian[] = {"mosin_nagant_mp", "ppsh_mp", "mosin_nagant_sniper_mp", "luger_mp", "rgd-33russianfrag_mp", "panzerfaust_mp", "fg42_mp", NULL};
@@ -231,11 +245,11 @@ static int host_find(void* user,const char* key,const char* value,int* ids,int c
         for(i=0;i<COD_CLIENTS && count<cap;i++)if(g->players[i].active)ids[count++]=-3-i;return count;
     }
     if(strcmp(key,"classname")!=0 || !g->imp->entity_key)return g->imp->entity_find(g->eng,key,value,ids,cap);
-    n=g->imp->entity_find(g->eng,"cod_classname",value,tmp,4096);
+    n=g->imp->entity_find(g->eng,"source_classname",value,tmp,4096);
     for(i=0;i<n && count<4096;i++)matches[count++]=tmp[i];
     n=g->imp->entity_find(g->eng,"classname",value,tmp,4096);
     for(i=0;i<n && count<4096;i++) {
-        const char* original=g->imp->entity_key?g->imp->entity_key(g->eng,tmp[i],"cod_classname"):"";
+        const char* original=g->imp->entity_key?g->imp->entity_key(g->eng,tmp[i],"source_classname"):"";
         if(!original || !original[0])matches[count++]=tmp[i];
     }
     if(count>1)qsort(matches,(size_t)count,sizeof(int),compare_id);
@@ -248,7 +262,7 @@ static const char* host_key(void* user,int id,const char* key) {
     if(id<=-3 && -3-id<COD_CLIENTS && g->players[-3-id].active && !strcmp(key,"classname"))return "player";
     if(!g->imp || g->imp->api_version<4 || !g->imp->entity_key)return "";
     if(strcmp(key,"classname")==0) {
-        original=g->imp->entity_key(g->eng,id,"cod_classname");if(original && original[0])return original;
+        original=g->imp->entity_key(g->eng,id,"source_classname");if(original && original[0])return original;
     }
     if(strcmp(key,"origin")==0) {
         const char* placed=g->imp->entity_key(g->eng,id,"spawn_placed");
@@ -1199,7 +1213,8 @@ static int scene_field(void *user, int entity, const char *name, const GscNative
                         if(native_name(value->text,"none") && gsc_runtime_get_entity_value(g->runtime,entity,"pers","team",&pers) && pers.kind==3)team=native_name(pers.text,"axis")?1:native_name(pers.text,"allies")?0:-1;
                         g->players[client].team=team;snprintf(g->players[client].sessionteam,sizeof(g->players[client].sessionteam),"%s",value->text);
                         if(g->imp->player_set_team)g->imp->player_set_team(g->eng,client,team);
-                        state.mask=HX_PLAYER_TEAM;state.team=team;
+                        state.mask=HX_PLAYER_TEAM|HX_PLAYER_VIEW_VARIANT;state.team=team;
+                        state.view_variant=player_view_variant(g,team);
                     }else{
                         int mode=native_name(value->text,"playing")?1:native_name(value->text,"dead")?2:native_name(value->text,"intermission")?3:native_name(value->text,"spectator")?0:-1;
                         if(mode<0)return -1;g->players[client].state=mode;state.mask=HX_PLAYER_STATE;state.state=mode;
@@ -2314,6 +2329,12 @@ static void apply_team(CodGame* g,int client,int team) {
         g->imp->cvar_set(g->eng,"ui_voice_prefix",nation);
     }
     if(g->imp->player_set_team)g->imp->player_set_team(g->eng,client,team);
+    if(g->imp->player_state){
+        hxSGPlayerState state={0};
+        state.mask=HX_PLAYER_VIEW_VARIANT;
+        state.view_variant=player_view_variant(g,team);
+        g->imp->player_state(g->eng,client,&state,NULL);
+    }
     if(team>=0)give_player_loadout(g,client);else if(g->imp->player_take_weapons)g->imp->player_take_weapons(g->eng,client);
     g->players[client].linked=0;g->trig_use_buttons[client]=0;sync_player_script(g,client);
 }

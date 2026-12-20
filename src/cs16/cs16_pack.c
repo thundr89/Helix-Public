@@ -62,8 +62,14 @@ static void HELIX_HOST_CALL cs16_sim_stop(void* userdata) {
     free(userdata);
 }
 
+static int pack_field_ready(const hxPackService* pack, size_t field_end) {
+    return pack && pack->struct_size >= field_end;
+}
+
 static int cs16_define_weapons(const hxHostFacade* host) {
-    if (!host->pack || !host->pack->define_weapon) return 0;
+    if (!pack_field_ready(host->pack, offsetof(hxPackService, define_weapon) + sizeof(host->pack->define_weapon)) ||
+        !host->pack->define_weapon)
+        return 0;
 
     static const struct {
         int id;
@@ -95,43 +101,71 @@ static int cs16_define_weapons(const hxHostFacade* host) {
         const char* proj_model;
         const char* scope;
         const char* reticle;
+        const char* fire_sound;
+        const char* reload_sound;
+        const char* explosion_sound;
+        int channel_ms;
+        int flip_viewmodel;
+        const char* lookup;
     } kWeapons[] = {
         /* Melee (Slot 2 -> key 3) */
-        { 16, "cs16.knife", "Knife", 0, 400, 0, 0, 1, 500, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65, 64, 1, "pistol", "models/p_knife.obj", NULL, NULL, NULL },
+        { 16, "cs16.knife", "Knife", 0, 400, 0, 0, 2, 500, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 65, 64, 1, "pistol", "models/p_knife.obj", NULL, NULL, NULL, "weapons/knife_slash1", NULL, NULL, 0, 1 },
 
         /* Pistols (Slot 1 -> key 2) */
-        { 17, "cs16.glock18", "Glock-18", 28, 120, 20, 40, 0, 2200, 120, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_glock.obj", NULL, NULL, NULL },
-        { 18, "cs16.usp", "USP .45", 34, 140, 12, 24, 0, 2400, 100, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_usp.obj", NULL, NULL, NULL },
-        { 19, "cs16.p228", "P228", 32, 130, 13, 26, 0, 2400, 52, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_p228.obj", NULL, NULL, NULL },
-        { 20, "cs16.deagle", "Desert Eagle", 54, 220, 7, 14, 0, 2500, 35, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_deagle.obj", NULL, NULL, NULL },
-        { 21, "cs16.fiveseven", "Five-Seven", 30, 120, 20, 40, 0, 2400, 100, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_fiveseven.obj", NULL, NULL, NULL },
-        { 22, "cs16.elites", "Dual Elites", 28, 120, 30, 60, 0, 3500, 120, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_fiveseven.obj", NULL, NULL, NULL },
+        { 17, "cs16.glock18", "Glock-18", 28, 120, 20, 40, 1, 2200, 120, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_glock.obj", NULL, NULL, NULL, "weapons/glock18-1", "weapons/clipout1", NULL, 0, 0, "glock" },
+        { 18, "cs16.usp", "USP .45", 34, 140, 12, 24, 1, 2400, 100, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_usp.obj", NULL, NULL, NULL, "weapons/usp_unsil-1", "weapons/usp_clipout", NULL, 0, 0 },
+        { 19, "cs16.p228", "P228", 32, 130, 13, 26, 1, 2400, 52, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_p228.obj", NULL, NULL, NULL, "weapons/p228-1", "weapons/p228_clipout", NULL, 0, 0 },
+        { 20, "cs16.deagle", "Desert Eagle", 54, 220, 7, 14, 1, 2500, 35, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_deagle.obj", NULL, NULL, NULL, "weapons/deagle-1", "weapons/de_clipout", NULL, 0, 0 },
+        { 21, "cs16.fiveseven", "Five-Seven", 30, 120, 20, 40, 1, 2400, 100, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_fiveseven.obj", NULL, NULL, NULL, "weapons/fiveseven-1", "weapons/fiveseven_clipout", NULL, 0, 0, "fn57" },
+        { 22, "cs16.elites", "Dual Elites", 28, 120, 30, 60, 1, 3500, 120, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "pistol", "models/p_fiveseven.obj", NULL, NULL, NULL, "weapons/elite_fire", "weapons/elite_clipout", NULL, 0, 0, "elite" },
 
         /* Shotguns (Slot 0 -> key 1) */
-        { 23, "cs16.m3", "M3 Super 90", 26, 850, 8, 16, 0, 2800, 32, 0, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "shotgun", "models/p_m3.obj", NULL, NULL, NULL },
-        { 24, "cs16.xm1014", "XM1014", 22, 250, 7, 14, 0, 2600, 32, 1, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "shotgun", "models/p_xm1014.obj", NULL, NULL, NULL },
+        { 23, "cs16.m3", "M3 Super 90", 26, 850, 8, 16, 0, 2800, 32, 0, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "shotgun", "models/p_m3.obj", NULL, NULL, NULL, "weapons/m3-1", "weapons/generic_shot_reload", NULL, 0, 0 },
+        { 24, "cs16.xm1014", "XM1014", 22, 250, 7, 14, 0, 2600, 32, 1, 6, 3, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "shotgun", "models/p_xm1014.obj", NULL, NULL, NULL, "weapons/xm1014-1", "weapons/generic_shot_reload", NULL, 0, 0 },
 
         /* SMGs (Slot 0 -> key 1) */
-        { 25, "cs16.mp5", "MP5 Navy", 26, 80, 30, 60, 0, 2600, 120, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL },
-        { 26, "cs16.tmp", "TMP", 22, 75, 30, 60, 0, 2100, 120, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL },
-        { 27, "cs16.mac10", "MAC-10", 29, 75, 30, 60, 0, 3100, 100, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL },
-        { 28, "cs16.ump45", "UMP45", 30, 105, 25, 50, 0, 3400, 100, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL },
-        { 29, "cs16.p90", "ES P90", 24, 70, 50, 100, 0, 3000, 100, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_p90.obj", NULL, NULL, NULL },
+        { 25, "cs16.mp5", "MP5 Navy", 26, 80, 30, 60, 0, 2600, 120, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL, "weapons/mp5-1", "weapons/mp5_clipout", NULL, 0, 0 },
+        { 26, "cs16.tmp", "TMP", 22, 75, 30, 60, 0, 2100, 120, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL, "weapons/tmp-1", "weapons/generic_reload", NULL, 0, 0 },
+        { 27, "cs16.mac10", "MAC-10", 29, 75, 30, 60, 0, 3100, 100, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL, "weapons/mac10-1", "weapons/mac10_clipout", NULL, 0, 0 },
+        { 28, "cs16.ump45", "UMP45", 30, 105, 25, 50, 0, 3400, 100, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_mp5.obj", NULL, NULL, NULL, "weapons/ump45-1", "weapons/ump45_clipout", NULL, 0, 0 },
+        { 29, "cs16.p90", "ES P90", 24, 70, 50, 100, 0, 3000, 100, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 35, 64, 0, "smg", "models/p_p90.obj", NULL, NULL, NULL, "weapons/p90-1", "weapons/p90_clipout", NULL, 0, 0 },
 
         /* Rifles & Snipers (Slot 0 -> key 1) */
-        { 30, "cs16.galil", "IDF Defender", 30, 90, 35, 70, 0, 2600, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_galil.obj", NULL, NULL, NULL },
-        { 31, "cs16.famas", "Clarion 5.56", 30, 85, 25, 50, 0, 2600, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_famas.obj", NULL, NULL, NULL },
-        { 32, "cs16.ak47", "AK-47", 36, 100, 30, 60, 0, 2500, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_ak47.obj", NULL, NULL, NULL },
-        { 33, "cs16.m4a1", "M4A1 Carbine", 33, 90, 30, 60, 0, 3100, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_m4a1.obj", NULL, NULL, NULL },
-        { 34, "cs16.aug", "Bullpup", 32, 95, 30, 60, 0, 3300, 90, 1, 1, 1, 1, 55, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_m4a1.obj", NULL, NULL, NULL },
-        { 35, "cs16.sg552", "Krieg 552", 33, 95, 30, 60, 0, 3000, 90, 1, 1, 1, 1, 55, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_ak47.obj", NULL, NULL, NULL },
-        { 36, "cs16.scout", "Schmidt Scout", 75, 1250, 10, 30, 0, 2000, 90, 0, 1, 0, 1, 30, 0, 0, 0, 0, 0, 0, 40, 64, 0, "sniper", "models/p_scout.obj", NULL, "textures/ui/scope_sniper", "cs16" },
-        { 37, "cs16.awp", "AWP", 115, 1450, 10, 20, 0, 2800, 30, 0, 1, 0, 1, 20, 0, 0, 0, 0, 0, 0, 40, 64, 0, "sniper", "models/p_awp.obj", NULL, "textures/ui/scope_sniper", "cs16" },
-        { 38, "cs16.m249", "M249 Para", 32, 85, 100, 200, 0, 4600, 200, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "heavy", "models/p_m4a1.obj", NULL, NULL, NULL },
+        { 30, "cs16.galil", "IDF Defender", 30, 90, 35, 70, 0, 2600, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_galil.obj", NULL, NULL, NULL, "weapons/galil-1", "weapons/galil_clipout", NULL, 0, 0, "defender,idf" },
+        { 31, "cs16.famas", "Clarion 5.56", 30, 85, 25, 50, 0, 2600, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_famas.obj", NULL, NULL, NULL, "weapons/famas-1", "weapons/famas_clipout", NULL, 0, 0, "clarion" },
+        { 32, "cs16.ak47", "AK-47", 36, 100, 30, 60, 0, 2500, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_ak47.obj", NULL, NULL, NULL, "weapons/ak47-1", "weapons/ak47_clipout", NULL, 0, 0, "cv47,cv-47" },
+        { 33, "cs16.m4a1", "M4A1 Carbine", 33, 90, 30, 60, 0, 3100, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_m4a1.obj", NULL, NULL, NULL, "weapons/m4a1_unsil-1", "weapons/m4a1_clipout", NULL, 0, 0 },
+        { 34, "cs16.aug", "Bullpup", 32, 95, 30, 60, 0, 3300, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_m4a1.obj", NULL, NULL, NULL, "weapons/aug-1", "weapons/aug_clipout", NULL, 0, 0, "bullpup" },
+        { 35, "cs16.sg552", "Krieg 552", 33, 95, 30, 60, 0, 3000, 90, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "rifle", "models/p_ak47.obj", NULL, NULL, NULL, "weapons/sg552-1", "weapons/sg552_clipout", NULL, 0, 0, "krieg552,sg-552" },
+        { 36, "cs16.scout", "Schmidt Scout", 75, 1250, 10, 30, 0, 2000, 90, 0, 1, 0, 1, 30, 0, 0, 0, 0, 0, 0, 40, 64, 0, "sniper", "models/p_scout.obj", NULL, "sprites/scope_arc.tga", "cs16", "weapons/scout_fire-1.wav", "weapons/scout_clipout", NULL, 0, 0 },
+        { 37, "cs16.awp", "AWP", 115, 1450, 10, 20, 0, 2800, 30, 0, 1, 0, 1, 20, 0, 0, 0, 0, 0, 0, 40, 64, 0, "sniper", "models/p_awp.obj", NULL, "sprites/scope_arc.tga", "cs16", "weapons/awp1", "weapons/awp_clipout", NULL, 0, 0 },
+        { 38, "cs16.m249", "M249 Para", 32, 85, 100, 200, 0, 4600, 200, 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 40, 64, 0, "heavy", "models/p_m4a1.obj", NULL, NULL, NULL, "weapons/m249-1", "weapons/m249_boxout.wav", NULL, 0, 0 },
+        { 44, "cs16.g3sg1", "D3/AU-1", 80, 250, 20, 60, 0, 4600, 90, 1, 1, 0, 1, 30, 0, 0, 0, 0, 0, 0, 40, 64, 0, "sniper", "models/p_g3sg1.obj", NULL, "sprites/scope_arc.tga", "cs16", "weapons/g3sg1-1", "weapons/g3sg1_clipout", NULL, 0, 0, "d3au1,g3,d3au-1" },
+        { 45, "cs16.sg550", "Krieg 550 Commando", 70, 240, 30, 90, 0, 3300, 90, 1, 1, 0, 1, 30, 0, 0, 0, 0, 0, 0, 40, 64, 0, "sniper", "models/p_sg550.obj", NULL, "sprites/scope_arc.tga", "cs16", "weapons/sg550-1", "weapons/sg550_clipout", NULL, 0, 0, "krieg550,sg-550" },
 
-        /* Equipment (Slot 2/3 -> key 4) */
-        { 39, "cs16.c4", "C4 Explosive", 0, 500, 1, 1, 2, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 1, "grenade", "models/p_c4.obj", NULL, NULL, NULL },
-        { 41, "cs16.hegrenade", "HE Grenade", 98, 800, 1, 1, 2, 0, 1, 0, 1, 0, 0, 0, 2, 720, 2000, 260, 98, 1, 0, 64, 0, "grenade", "models/p_hegrenade.obj", "models/w_hegrenade.obj", NULL, NULL }
+        /* Equipment (Slot 3 -> key 4/5) */
+        { 39, "cs16.c4", "C4 Explosive", 0, 500, 1, 1, 3, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 64, 1, "grenade", "models/p_c4.obj", NULL, NULL, NULL, "weapons/c4_plant", NULL, "weapons/c4_explode1.wav", 3500, 0 },
+        { 41, "cs16.hegrenade", "HE Grenade", 98, 800, 1, 1, 3, 0, 1, 0, 1, 0, 0, 0, 2, 720, 2000, 260, 98, 1, 0, 64, 0, "grenade", "models/p_hegrenade.obj", "models/w_hegrenade.obj", NULL, NULL, "weapons/pinpull", NULL, "weapons/explode3", 0, 0 },
+        { 42, "cs16.flashbang", "Flashbang", 0, 800, 1, 1, 3, 0, 1, 0, 1, 0, 0, 0, 2, 720, 2200, 0, 0, 1, 0, 64, 0, "grenade", "models/p_flashbang.obj", "models/w_flashbang.obj", NULL, NULL, "weapons/pinpull", NULL, "weapons/flashbang-1", 0, 0 },
+        { 43, "cs16.smokegrenade", "Smoke Grenade", 0, 800, 1, 1, 3, 0, 1, 0, 1, 0, 0, 0, 2, 720, 3000, 0, 0, 1, 0, 64, 0, "grenade", "models/p_smokegrenade.obj", "models/w_smokegrenade.obj", NULL, NULL, "weapons/pinpull", NULL, "weapons/sg_explode", 0, 0 }
+    };
+
+    static const struct {
+        int base_id;
+        int id;
+        const char* name;
+        const char* display;
+        int damage;
+        int fire_delay_ms;
+        int automatic;
+        int switch_ms;
+        int burst_interval_ms;
+        const char* fire_sound;
+    } kModes[] = {
+        { 17, 46, "cs16.glock18_burst", "Glock-18 (Burst)", 28, 400, 0, 100, 65, NULL },
+        { 18, 47, "cs16.usp_silenced", "USP .45 (Silenced)", 30, 140, 0, 3108, 0, "weapons/usp1" },
+        { 31, 48, "cs16.famas_burst", "Clarion 5.56 (Burst)", 34, 450, 0, 100, 55, NULL },
+        { 33, 49, "cs16.m4a1_silenced", "M4A1 Carbine (Silenced)", 32, 90, 1, 2000, 0, "weapons/m4a1-1" },
     };
 
     const size_t num_weapons = sizeof(kWeapons) / sizeof(kWeapons[0]);
@@ -160,8 +194,8 @@ static int cs16_define_weapons(const hxHostFacade* host) {
         w.clip_only = kWeapons[i].clip_only;
         w.ads = kWeapons[i].ads;
         w.ads_fov = kWeapons[i].ads_fov ? kWeapons[i].ads_fov : 55;
-        w.ads_in_ms = 200;
-        w.ads_out_ms = 200;
+        w.ads_in_ms = 1;
+        w.ads_out_ms = 1;
         w.projectile_type = kWeapons[i].proj_type;
         w.projectile_speed = kWeapons[i].proj_speed;
         w.fuse_ms = kWeapons[i].fuse_ms;
@@ -173,14 +207,75 @@ static int cs16_define_weapons(const hxHostFacade* host) {
         w.projectile_model = kWeapons[i].proj_model;
         w.scope = kWeapons[i].scope;
         w.reticle = kWeapons[i].reticle;
+        w.fire_sound = kWeapons[i].fire_sound;
+        w.reload_sound = kWeapons[i].reload_sound;
+        w.explosion_sound = kWeapons[i].explosion_sound;
+        w.channel_ms = kWeapons[i].channel_ms;
+        w.flip_viewmodel = kWeapons[i].flip_viewmodel;
+        w.lookup = kWeapons[i].lookup;
+        if (kWeapons[i].id == 16) {
+            w.melee_slash = 25;
+            w.melee_slash_back = 40;
+            w.melee_stab = 65;
+            w.melee_stab_back = 195;
+            w.melee_stab_ms = 1000;
+            w.melee_slash_sound = "weapons/knife_slash1";
+            w.melee_slash2_sound = "weapons/knife_slash2";
+            w.melee_stab_sound = "weapons/knife_stab";
+        }
 
+        hxWeaponDesc alternate = {0};
+        for (size_t j = 0; j < sizeof(kModes) / sizeof(kModes[0]); ++j) {
+            if (kModes[j].base_id != w.id) continue;
+            w.alternate = kModes[j].name;
+            w.alt_raise_ms = kModes[j].switch_ms;
+            alternate = w;
+            alternate.id = kModes[j].id;
+            alternate.name = kModes[j].name;
+            alternate.alternate = w.name;
+            alternate.display_name = kModes[j].display;
+            alternate.damage = kModes[j].damage;
+            alternate.fire_delay_ms = kModes[j].fire_delay_ms;
+            alternate.automatic = kModes[j].automatic;
+            alternate.burst_interval_ms = kModes[j].burst_interval_ms;
+            alternate.burst_count = alternate.burst_interval_ms ? 3 : 0;
+            if (kModes[j].fire_sound) alternate.fire_sound = kModes[j].fire_sound;
+            alternate.lookup = NULL;
+            break;
+        }
         if (!host->pack->define_weapon(host->pack->context, &w)) return 0;
+        if (alternate.id && !host->pack->define_weapon(host->pack->context, &alternate)) return 0;
+        if (w.id >= 17 && w.id <= 21) {
+            static const char* const down[] = {"cs16.shield_glock18","cs16.shield_usp",
+                "cs16.shield_p228","cs16.shield_deagle","cs16.shield_fiveseven"};
+            static const char* const up[] = {"cs16.shield_glock18_up","cs16.shield_usp_up",
+                "cs16.shield_p228_up","cs16.shield_deagle_up","cs16.shield_fiveseven_up"};
+            static const char* const world[] = {"models/shield/p_shield_glock18.obj",
+                "models/shield/p_shield_usp.obj","models/shield/p_shield_p228.obj",
+                "models/shield/p_shield_deagle.obj","models/shield/p_shield_fiveseven.obj"};
+            const int j = w.id - 17;
+            w.lookup = NULL;
+            w.id = 50 + 2 * j;
+            w.name = down[j];
+            w.alternate = up[j];
+            w.world_model = world[j];
+            w.alt_raise_ms = 480;
+            if (!host->pack->define_weapon(host->pack->context, &w)) return 0;
+            w.id++;
+            w.name = up[j];
+            w.alternate = down[j];
+            w.damage = w.melee_damage = 0;
+            if (!host->pack->define_weapon(host->pack->context, &w)) return 0;
+        }
     }
     return 1;
 }
 
 static int cs16_define_items(const hxHostFacade* host) {
-    if (!host->pack || !host->pack->define_item) return 0;
+    /* define_item is optional. A short or empty table skips items. */
+    if (!pack_field_ready(host->pack, offsetof(hxPackService, define_item) + sizeof(host->pack->define_item)) ||
+        !host->pack->define_item)
+        return 1;
 
     static const struct {
         const char* name;
@@ -216,7 +311,12 @@ static int cs16_define_items(const hxHostFacade* host) {
 }
 
 static int cs16_setup_simulation(const hxHostFacade* host) {
-    if (!host->simulation || !host->simulation->register_controller) return 1;
+    if (host->struct_size < offsetof(hxHostFacade, simulation) + sizeof(host->simulation))
+        return 1;
+    if (!host->simulation ||
+        host->simulation->struct_size < offsetof(hxSimulationService, register_controller) + sizeof(host->simulation->register_controller) ||
+        !host->simulation->register_controller)
+        return 1;
 
     Cs16SimState* state = (Cs16SimState*)calloc(1, sizeof(Cs16SimState));
     if (!state) return 0;
@@ -244,18 +344,56 @@ static int cs16_setup(const hxHostFacade* host, int is_server) {
         return 0;
     }
 
+    /* 0. VFS layers & discard */
+    if (host->vfs && host->vfs->struct_size >= offsetof(hxVfsService, discard_name) + sizeof(host->vfs->discard_name)) {
+        if (host->vfs->add_game_layer) host->vfs->add_game_layer(host->vfs->context, "valve");
+        if (host->vfs->discard_prefix_on) {
+            host->vfs->discard_prefix_on(host->vfs->context, "valve", "maps");
+            host->vfs->discard_prefix_on(host->vfs->context, "valve", "cl_dlls");
+            host->vfs->discard_prefix_on(host->vfs->context, "basehelix", "maps");
+        }
+        if (host->vfs->discard_name) {
+            host->vfs->discard_name(host->vfs->context, "config.cfg");
+        }
+    }
+
     /* 1. Rules */
-    if (host->pack && host->pack->struct_size >= offsetof(hxPackService, set_rules) + sizeof(host->pack->set_rules) &&
+    if (pack_field_ready(host->pack, offsetof(hxPackService, set_rules) + sizeof(host->pack->set_rules)) &&
         host->pack->set_rules) {
         static const char kCs16Rules[] =
             "gametype=de\n"
             "teamplay=1\n"
+            "voiceffa=dm\n"
+            "sound2d=radio/\n"
             "timelimit=25\n"
             "fraglimit=0\n"
             "maxhealth=100\n"
             "maxarmor=100\n"
-            "speed=250\n";
-        host->pack->set_rules(host->pack->context, kCs16Rules);
+            "speed=250\n"
+            "mapprefixes=de_:de,cs_:cs,as_:as\n"
+            "viewfx=he_sprite:cs16.hegrenade,flash:flash,smoke:cs16.smokegrenade,nightvision:ui_cs16_nvg,bomb_led:particle/cs16_c4_led,flashlight:ui_cs16_flashlight,lighting:classic\n"
+            "stance=noprone\n"
+            "plant=1\n"
+            "breakflags=triggeronly\n"
+            "spawnclass=class1:info_player_deathmatch,class2:info_player_start\n"
+            "playercmd=buy,buymenu,drop,buyammo1,buyammo2,autobuy,rebuy,jointeam,joinclass,chooseteam,spectate,spec_mode,spec_menu,votemap,listmaps,team_auto,team_t,team_ct,slot4,slot5,weap3,weap5,cycle_grenade,invnextnade,nightvision,flashlight,weapon_hegrenade,weapon_flashbang,weapon_smokegrenade,weapon_c4\n"
+            "quickmessage=radio1,radio2,radio3\n"
+            "keycmd=F:flashlight,N:nightvision,V:quickmessage,Z:quickmessage radio1,X:quickmessage radio2,C:quickmessage radio3,B:buymenu,M:chooseteam,Q:lastinv,G:drop,comma:buy primammo,period:buy secammo\n"
+            "controls=ads,aim:mouse2,weap3:4,pistol:3\n"
+            "mapcvar=ui_voice_allies,ui_voice_axis\n"
+            "voicecvar=team:1:ui_voice_axis,default:ui_voice_allies,menu:weapon_\n"
+            "gametypename=de:Bomb Defusal,cs:Hostage Rescue,as:VIP Assassination\n"
+            "reticle=cs16:full\n"
+            "scopearc=sprites/scope_arc_nw.tga:sprites/scope_arc_ne.tga:sprites/scope_arc_sw.tga:sprites/scope_arc.tga\n"
+            "spectator=ui_cs16_spectator_target\n"
+            "hudreset=ui_cs16_armor:0,ui_cs16_motd:,ui_cs16_flashlight_charge:100,ui_cs16_carrier:0,ui_cs16_slot1:,ui_cs16_slot2:,ui_cs16_slot3:,ui_cs16_slot4:,ui_cs16_flash:,ui_cs16_smoke:,ui_cs16_flash2:,ui_cs16_kit:0\n"
+            "weaponroll=cs16.\n"
+            "weaponswitch=cs16.\n"
+            "botpenetration=1\n"
+            "penetration=prefix:cs16.,name:cs16.awp:52,category:sniper:42,category:rifle:32,category:heavy:32,name:cs16.deagle:24\n"
+            "viewmodel=prefix:cs16.,suffix:_burst,suffix:_silenced,rename:elites:elite,fallback:glock18:v_glock,fallback:glock18_burst:v_glock,breathe:1\n"
+            "viewclip=prefix:cs16.,suffix:_silenced,idle:cs16.glock18,idle:cs16.glock18_burst,idle:cs16.famas,idle:cs16.famas_burst\n";
+        if (!host->pack->set_rules(host->pack->context, kCs16Rules)) return 0;
     }
 
     /* 2. Weapons */

@@ -9,6 +9,7 @@
  */
 
 #include "helix/fs/iasset_plugin.h"
+#include "helix/game/ihost_facade.h"
 #include "archive/archive.h"
 #include "bsp/names.h"
 #include "bsp/read.h"
@@ -322,25 +323,25 @@ static void tc_free_buf(hxAssetPlugin* self, unsigned char* buf) {
     free(buf);
 }
 
-static void tc_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
+static int tc_collect_names(hxAssetPlugin* self, char*** names, unsigned int* count) {
     TcPlugin* p = (TcPlugin*)self;
     char** src = NULL;
     unsigned int scount = 0, i;
     char** out = NULL;
     unsigned int total = 0, cap = 0;
 
-    if (!names || !count) return;
     *names = NULL;
     *count = 0;
-    if (!p || !p->archive) return;
+    if (!p || !p->archive) return 0;
 
     tc_archive_list(p->archive, &src, &scount);
     for (i = 0; i < scount; i++) {
         char alias[512];
         if (total == cap) {
             cap = cap ? cap * 2 : 32;
-            out = (char**)realloc(out, (size_t)cap * sizeof(char*));
-            if (!out) goto fail;
+            char** grown = (char**)realloc(out, (size_t)cap * sizeof(char*));
+            if (!grown) goto fail;
+            out = grown;
         }
         out[total++] = src[i];
         src[i] = NULL;
@@ -348,10 +349,13 @@ static void tc_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
         if (bsp_hxmap_alias(out[total - 1], alias, sizeof(alias))) {
             if (total == cap) {
                 cap = cap ? cap * 2 : 32;
-                out = (char**)realloc(out, (size_t)cap * sizeof(char*));
-                if (!out) goto fail;
+                char** grown = (char**)realloc(out, (size_t)cap * sizeof(char*));
+                if (!grown) goto fail;
+                out = grown;
             }
-            out[total++] = tc_strdup(alias);
+            out[total] = tc_strdup(alias);
+            if (!out[total]) goto fail;
+            total++;
         }
     }
     free(src);
@@ -359,7 +363,7 @@ static void tc_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
     if (total > 1) qsort(out, (size_t)total, sizeof(char*), cmp_str);
     *names = out;
     *count = total;
-    return;
+    return 1;
 
 fail:
     if (src) {
@@ -370,6 +374,11 @@ fail:
         for (i = 0; i < total; i++) free(out[i]);
         free(out);
     }
+    return 0;
+}
+
+static void tc_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
+    if (names && count) tc_collect_names(self, names, count);
 }
 
 static void tc_free_list(hxAssetPlugin* self, char** names, unsigned int count) {
@@ -414,4 +423,83 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->api.close       = tc_close;
     p->api.destroy     = tc_destroy;
     return &p->api;
+}
+
+static int HELIX_HOST_CALL tc_vfs_create(void* userdata, void** instance) {
+    (void)userdata;
+    *instance = helix_asset_plugin_create();
+    return *instance != NULL;
+}
+
+static void HELIX_HOST_CALL tc_vfs_destroy(void* userdata, void* instance) {
+    (void)userdata;
+    tc_destroy(instance);
+}
+
+static int HELIX_HOST_CALL tc_vfs_open(void* instance, const char* path) {
+    return tc_open_dir(instance, path) > 0;
+}
+
+static void HELIX_HOST_CALL tc_vfs_close(void* instance) {
+    tc_close(instance);
+}
+
+static int HELIX_HOST_CALL tc_vfs_read(void* instance, const char* path,
+                                     unsigned char** bytes, uint32_t* size) {
+    unsigned int length = 0;
+    if (!tc_contains(instance, path)) return 0;
+    if (!tc_read(instance, path, bytes, &length)) return -1;
+    *size = length;
+    return 1;
+}
+
+static void HELIX_HOST_CALL tc_vfs_free(void* instance, unsigned char* bytes) {
+    tc_free_buf(instance, bytes);
+}
+
+static int HELIX_HOST_CALL tc_vfs_enumerate(void* instance, hxVfsEmitFn emit, void* context) {
+    char** names = NULL;
+    unsigned int count = 0;
+    int ok = 1;
+    if (!tc_collect_names(instance, &names, &count)) return 0;
+    for (unsigned int i = 0; i < count; ++i) {
+        if (!emit(context, names[i])) {
+            ok = 0;
+            break;
+        }
+    }
+    tc_free_list(instance, names, count);
+    return ok;
+}
+
+static int tc_pack_setup(const hxHostFacade* host) {
+    static const char type[] = "tc.install";
+    static const hxTypeProvider provider = {
+        HELIX_TYPE_PROVIDER_VERSION, sizeof(hxTypeProvider), NULL,
+        tc_vfs_create, tc_vfs_destroy
+    };
+    static const hxVfsOps ops = {
+        HELIX_VFS_OPS_VERSION, sizeof(hxVfsOps), tc_vfs_open, tc_vfs_close,
+        tc_vfs_read, tc_vfs_free, tc_vfs_enumerate
+    };
+    if (!host || host->version != HELIX_HOST_FACADE_VERSION ||
+        host->struct_size < offsetof(hxHostFacade, vfs) + sizeof(host->vfs)) return 0;
+    const hxVfsService* vfs = host->vfs;
+    if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
+        vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
+        !vfs->mount || !vfs->register_provider) return 0;
+    const char* root = getenv("HELIX_TC_ROOT");
+    if (!root || !*root) root = "../truecombat";
+    /* A listen server enters both roles and shares the existing mount. */
+    if (vfs->mount(vfs->context, type, root)) return 1;
+    return vfs->register_provider(vfs->context, type, &provider, &ops) &&
+           vfs->mount(vfs->context, type, root) != 0;
+}
+
+HXFS_EXPORT int HELIX_HOST_CALL helix_game_server(const hxHostFacade* host) {
+    return tc_pack_setup(host);
+}
+
+HXFS_EXPORT int HELIX_HOST_CALL helix_game_client(const hxHostFacade* host) {
+    return tc_pack_setup(host);
 }

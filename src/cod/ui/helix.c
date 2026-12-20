@@ -16,6 +16,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int type_blocked(const char* cod) {
     (void)cod;
@@ -176,9 +177,51 @@ typedef struct LocEntry {
     char* value;
 } LocEntry;
 
-static LocEntry* g_loc = NULL;
-static int g_loc_n = 0;
-static int g_loc_cap = 0;
+typedef struct CodLocTable {
+    LocEntry* entries;
+    int n;
+    int cap;
+} CodLocTable;
+
+static CodLocTable g_loc_default;
+static CodLocTable* g_loc_stack[8];
+static int g_loc_depth = 0;
+
+static CodLocTable* loc_current(void) {
+    return g_loc_depth ? g_loc_stack[g_loc_depth - 1] : &g_loc_default;
+}
+
+CodLocTable* ui_loc_table_create(void) {
+    return (CodLocTable*)calloc(1, sizeof(CodLocTable));
+}
+
+void ui_loc_table_clear(CodLocTable* table) {
+    int i;
+    if (!table) return;
+    for (i = 0; i < table->n; i++) {
+        free(table->entries[i].key);
+        free(table->entries[i].value);
+    }
+    free(table->entries);
+    table->entries = NULL;
+    table->n = 0;
+    table->cap = 0;
+}
+
+void ui_loc_table_destroy(CodLocTable* table) {
+    ui_loc_table_clear(table);
+    free(table);
+}
+
+int ui_loc_table_push(CodLocTable* table) {
+    if (!table || g_loc_depth >= 8) return 0;
+    g_loc_stack[g_loc_depth++] = table;
+    return 1;
+}
+
+void ui_loc_table_pop(void) {
+    if (g_loc_depth) g_loc_depth--;
+}
 
 static char* loc_dup(const char* s) {
     size_t n = strlen(s);
@@ -194,13 +237,14 @@ static void loc_upper(char* s) {
 }
 
 const char* ui_loc_find(const char* key) {
+    CodLocTable* table = loc_current();
     char tmp[192];
     int i;
     if (!key || !key[0]) return NULL;
     snprintf(tmp, sizeof(tmp), "%s", key[0] == '@' ? key + 1 : key);
     loc_upper(tmp);
-    for (i = 0; i < g_loc_n; i++) {
-        if (strcmp(g_loc[i].key, tmp) == 0) return g_loc[i].value;
+    for (i = 0; i < table->n; i++) {
+        if (strcmp(table->entries[i].key, tmp) == 0) return table->entries[i].value;
     }
     return NULL;
 }
@@ -220,42 +264,44 @@ static int loc_emit_quoted(CodEmit* e,const char* text) {
     return cod_emit_add(e,"\"");
 }
 int ui_loc_export(unsigned char** out,unsigned int* size) {
+    CodLocTable* table = loc_current();
     CodEmit e;int i;
     const char* aliases[2][2]={{"hint.use_turret","CGAME_USEMG42"},{"hint.pickup_weapon","CGAME_PICKUPNEWWEAPON"}};
     if(!out||!size||!cod_emit_init(&e))return 0;
-    for(i=0;i<g_loc_n+2;i++) {
-        const char* key=i<g_loc_n?g_loc[i].key:aliases[i-g_loc_n][0];
-        const char* value=i<g_loc_n?g_loc[i].value:ui_loc_find(aliases[i-g_loc_n][1]);
+    for(i=0;i<table->n+2;i++) {
+        const char* key=i<table->n?table->entries[i].key:aliases[i-table->n][0];
+        const char* value=i<table->n?table->entries[i].value:ui_loc_find(aliases[i-table->n][1]);
         if(!value)continue;
         if(!loc_emit_quoted(&e,key)||!cod_emit_add(&e," ")||!loc_emit_quoted(&e,value)||!cod_emit_add(&e,"\n")){cod_emit_free(&e);return 0;}
     }
     return cod_emit_take(&e,out,size);
 }
 static int loc_store(const char* key, const char* value) {
+    CodLocTable* table = loc_current();
     char k[192];
     int i;
     LocEntry* grown;
     if (!key || !key[0] || !value) return 0;
     snprintf(k, sizeof(k), "%s", key);
     loc_upper(k);
-    for (i = 0; i < g_loc_n; i++) {
-        if (strcmp(g_loc[i].key, k) == 0) {
-            free(g_loc[i].value);
-            g_loc[i].value = loc_dup(value);
-            return g_loc[i].value != NULL;
+    for (i = 0; i < table->n; i++) {
+        if (strcmp(table->entries[i].key, k) == 0) {
+            free(table->entries[i].value);
+            table->entries[i].value = loc_dup(value);
+            return table->entries[i].value != NULL;
         }
     }
-    if (g_loc_n + 1 > g_loc_cap) {
-        int ncap = g_loc_cap ? g_loc_cap * 2 : 32;
-        grown = (LocEntry*)realloc(g_loc, (size_t)ncap * sizeof(LocEntry));
+    if (table->n + 1 > table->cap) {
+        int ncap = table->cap ? table->cap * 2 : 32;
+        grown = (LocEntry*)realloc(table->entries, (size_t)ncap * sizeof(LocEntry));
         if (!grown) return 0;
-        g_loc = grown;
-        g_loc_cap = ncap;
+        table->entries = grown;
+        table->cap = ncap;
     }
-    g_loc[g_loc_n].key = loc_dup(k);
-    g_loc[g_loc_n].value = loc_dup(value);
-    if (!g_loc[g_loc_n].key || !g_loc[g_loc_n].value) return 0;
-    g_loc_n++;
+    table->entries[table->n].key = loc_dup(k);
+    table->entries[table->n].value = loc_dup(value);
+    if (!table->entries[table->n].key || !table->entries[table->n].value) return 0;
+    table->n++;
     return 1;
 }
 
@@ -557,15 +603,56 @@ static int emit_graphics_status_menu(CodEmit* e,const CodUiMenu* source) {
 }
 
 
-static const CodArchive* g_gametype_archive;
-void ui_menu_set_gametype_archive(const CodArchive* archive) { g_gametype_archive=archive; }
+typedef struct MenuMacro {
+    char name[64];
+    char value[192];
+} MenuMacro;
+
+struct CodMenuContext {
+    const CodArchive* gametype;
+    UiIncludeFn include_fn;
+    void* include_user;
+    MenuMacro* macros;
+    int nmac;
+    int cmac;
+};
+
+static CodMenuContext g_menu_default;
+static CodMenuContext* g_menu_stack[8];
+static int g_menu_depth;
+
+static CodMenuContext* menu_current(void) {
+    return g_menu_depth ? g_menu_stack[g_menu_depth - 1] : &g_menu_default;
+}
+
+CodMenuContext* ui_menu_context_create(void) {
+    return (CodMenuContext*)calloc(1, sizeof(CodMenuContext));
+}
+
+void ui_menu_context_destroy(CodMenuContext* context) {
+    if (!context) return;
+    free(context->macros);
+    free(context);
+}
+
+int ui_menu_context_push(CodMenuContext* context) {
+    if (!context || g_menu_depth >= 8) return 0;
+    g_menu_stack[g_menu_depth++] = context;
+    return 1;
+}
+
+void ui_menu_context_pop(void) {
+    if (g_menu_depth) g_menu_depth--;
+}
+
+void ui_menu_set_gametype_archive(const CodArchive* archive) { menu_current()->gametype=archive; }
 static int gametype_name_compare(const void* a,const void* b) {
     return cod_strcasecmp(*(const char* const*)a,*(const char* const*)b);
 }
 static int emit_gametype_choices(CodEmit* e) {
     char** names=NULL; unsigned count=0,i; int ok=1;
-    if(!g_gametype_archive)return 1;
-    cod_archive_list(g_gametype_archive,&names,&count);
+    if(!menu_current()->gametype)return 1;
+    cod_archive_list(menu_current()->gametype,&names,&count);
     if(count>1)qsort(names,count,sizeof(*names),gametype_name_compare);
     ok=cod_emit_add(e,"        choices { ");
     for(i=0;ok && i<count;i++) {
@@ -581,7 +668,7 @@ static int emit_gametype_choices(CodEmit* e) {
         for(j=0;id[j];j++)id[j]=(char)tolower((unsigned char)id[j]);
         snprintf(path,sizeof(path),"maps/mp/gametypes/%s.txt",id);
         snprintf(key,sizeof(key),"%s",id);
-        if(cod_archive_read(g_gametype_archive,path,&raw,&size)) {
+        if(cod_archive_read(menu_current()->gametype,path,&raw,&size)) {
             size_t pos=0,k=0;int quoted;
             while(pos<size && isspace(raw[pos]))pos++;
             if(pos<size && raw[pos]=='&')pos++;
@@ -990,50 +1077,42 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
     return 1;
 }
 
-typedef struct MenuMacro {
-    char name[64];
-    char value[192];
-} MenuMacro;
-
-static MenuMacro* g_mac;
-static int g_nmac;
-static int g_cmac;
-static UiIncludeFn g_inc_fn;
-static void* g_inc_user;
-
 void ui_menu_set_include(UiIncludeFn fn, void* user) {
-    g_inc_fn = fn;
-    g_inc_user = user;
+    CodMenuContext* menu = menu_current();
+    menu->include_fn = fn;
+    menu->include_user = user;
 }
 
 static const char* mac_find(const char* name) {
+    CodMenuContext* menu = menu_current();
     int i;
-    for (i = 0; i < g_nmac; i++) {
-        if (strcmp(g_mac[i].name, name) == 0) return g_mac[i].value;
+    for (i = 0; i < menu->nmac; i++) {
+        if (strcmp(menu->macros[i].name, name) == 0) return menu->macros[i].value;
     }
     return NULL;
 }
 
 static void mac_store(const char* name, const char* value) {
+    CodMenuContext* menu = menu_current();
     int i;
     MenuMacro* grown;
     if (!name || !name[0]) return;
-    for (i = 0; i < g_nmac; i++) {
-        if (strcmp(g_mac[i].name, name) == 0) {
-            snprintf(g_mac[i].value, sizeof(g_mac[i].value), "%s", value ? value : "");
+    for (i = 0; i < menu->nmac; i++) {
+        if (strcmp(menu->macros[i].name, name) == 0) {
+            snprintf(menu->macros[i].value, sizeof(menu->macros[i].value), "%s", value ? value : "");
             return;
         }
     }
-    if (g_nmac >= g_cmac) {
-        int ncap = g_cmac ? g_cmac * 2 : 64;
-        grown = (MenuMacro*)realloc(g_mac, (size_t)ncap * sizeof(MenuMacro));
+    if (menu->nmac >= menu->cmac) {
+        int ncap = menu->cmac ? menu->cmac * 2 : 64;
+        grown = (MenuMacro*)realloc(menu->macros, (size_t)ncap * sizeof(MenuMacro));
         if (!grown) return;
-        g_mac = grown;
-        g_cmac = ncap;
+        menu->macros = grown;
+        menu->cmac = ncap;
     }
-    snprintf(g_mac[g_nmac].name, sizeof(g_mac[g_nmac].name), "%s", name);
-    snprintf(g_mac[g_nmac].value, sizeof(g_mac[g_nmac].value), "%s", value ? value : "");
-    g_nmac++;
+    snprintf(menu->macros[menu->nmac].name, sizeof(menu->macros[menu->nmac].name), "%s", name);
+    snprintf(menu->macros[menu->nmac].value, sizeof(menu->macros[menu->nmac].value), "%s", value ? value : "");
+    menu->nmac++;
 }
 
 static int emit_bytes(CodEmit* e, const char* s, size_t n) {
@@ -1096,12 +1175,13 @@ static int inline_includes(const char* s, size_t n, CodEmit* out,
             i++;
         }
         if (depth < 8 && line_include(s + line, end - line, path, sizeof(path)) &&
-            !stack_has(stack, depth, path) && g_inc_fn) {
+            !stack_has(stack, depth, path) && menu_current()->include_fn) {
             unsigned char* inc = NULL;
             unsigned int isz = 0;
             const char* next[8];
             int d;
-            if (g_inc_fn(g_inc_user, path, &inc, &isz) && inc) {
+            CodMenuContext* menu = menu_current();
+            if (menu->include_fn(menu->include_user, path, &inc, &isz) && inc) {
                 for (d = 0; d < depth && d < 8; d++) next[d] = stack[d];
                 next[depth] = path;
                 if (!inline_includes((const char*)inc, isz, out, next, depth + 1)) {
@@ -1122,7 +1202,7 @@ static int inline_includes(const char* s, size_t n, CodEmit* out,
 
 static void collect_defines(const char* s, size_t n) {
     size_t i = 0;
-    g_nmac = 0;
+    menu_current()->nmac = 0;
     if (!s) return;
     while (i < n) {
         size_t line = i;

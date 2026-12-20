@@ -10,6 +10,7 @@
 
 #include "zbot.h"
 #include "cod_nav.h"
+#include "helix/game/iworld_collision.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,8 @@
 #define PI 3.14159265358979323846f
 /* Static movement collision: solid | playerclip, excluding transient bodies. */
 #define ZBOT_MOVE_MASK 17
+/* Helix SOLID | BODY | SHOTCLIP, matching weapon collision. */
+#define ZBOT_SHOT_MASK 131
 #define DEG2RAD(a) ((a) * (PI / 180.0f))
 #define RAD2DEG(a) ((a) * (180.0f / PI))
 
@@ -57,8 +60,8 @@ static float angle_normalize180(float a) {
 
 ZBotSkill zbot_parse_skill(const char* str) {
     if (!str || !str[0]) return ZBOT_SKILL_MID;
-    if (!strcmp(str, "low") || !strcmp(str, "0")) return ZBOT_SKILL_LOW;
-    if (!strcmp(str, "mid") || !strcmp(str, "medium") || !strcmp(str, "1")) return ZBOT_SKILL_MID;
+    if (!strcmp(str, "low") || !strcmp(str, "easy") || !strcmp(str, "0")) return ZBOT_SKILL_LOW;
+    if (!strcmp(str, "mid") || !strcmp(str, "medium") || !strcmp(str, "normal") || !strcmp(str, "1")) return ZBOT_SKILL_MID;
     if (!strcmp(str, "high") || !strcmp(str, "pro") || !strcmp(str, "hard") || !strcmp(str, "expert") || !strcmp(str, "2")) return ZBOT_SKILL_PRO;
     if (!strcmp(str, "random") || !strcmp(str, "3")) return ZBOT_SKILL_RANDOM;
     return ZBOT_SKILL_MID;
@@ -215,10 +218,11 @@ static int find_nearest_waypoint(const ZBotManager* mgr, const float pos[3]) {
 }
 
 static int zbot_walk_sweep(ZBotManager*,const float*,const float*);
-static int zbot_route_start(ZBotManager* mgr,const float* origin){
+static int zbot_route_start(ZBotManager* mgr,const float* origin,int avoid){
     int candidate[8],i,j,k;float distance[8];
     for(i=0;i<8;i++){candidate[i]=-1;distance[i]=1e30f;}
     for(i=0;i<mgr->wp_count;i++){
+        if(i==avoid)continue;
         float dsq=vec3_dist_sq(origin,mgr->waypoints[i].origin);
         if(fabsf(origin[2]-mgr->waypoints[i].origin[2])>64)continue;
         for(j=0;j<8;j++)if(dsq<distance[j]){for(k=7;k>j;k--){distance[k]=distance[k-1];candidate[k]=candidate[k-1];}distance[j]=dsq;candidate[j]=i;break;}
@@ -825,10 +829,13 @@ static int zbot_cover_point(ZBotManager* mgr,int anchor,int client,int revision)
     }
     return best;
 }
+static int zbot_is_bomb_mode(const ZBotManager* mgr) {
+    return mgr && (!strcmp(mgr->gametype, "sd") || !strcmp(mgr->gametype, "de"));
+}
 static void zbot_plan_sd(ZBotManager* mgr) {
     int i,old_site=mgr->attack_site,old_planter=mgr->planter,old_defuser=mgr->defuser;
     float best=1e12f;int planter=-1,defuser=-1;
-    if((strcmp(mgr->gametype,"sd") && strcmp(mgr->gametype,"de")) || !mgr->site_count || mgr->now_ms<mgr->next_plan_ms)return;
+    if(!zbot_is_bomb_mode(mgr) || !mgr->site_count || mgr->now_ms<mgr->next_plan_ms)return;
     mgr->next_plan_ms=mgr->now_ms+2500;
     if(mgr->attack_site<0){
         int pick=zbot_rand_int(mgr,mgr->site_count);
@@ -885,7 +892,7 @@ void zbot_set_objective(ZBotManager* mgr,int client,const ZBotObjectiveTask* tas
     ZBotAgent* bot;ZBotObjectiveTask empty={0};int changed;
     if(!mgr || client<0 || client>=ZBOT_MAX_CLIENTS)return;
     if(!task)task=&empty;
-    if(task->kind<0 || task->kind>ZBOT_OBJECTIVE_RE_DELIVER || !isfinite(task->radius) || task->radius<0)return;
+    if(task->kind<0 || task->kind>ZBOT_OBJECTIVE_C4_SUPPORT || !isfinite(task->radius) || task->radius<0)return;
     if(!isfinite(task->origin[0]) || !isfinite(task->origin[1]) || !isfinite(task->origin[2]))return;
     bot=&mgr->bots[client];
     changed=bot->objective.kind!=task->kind || bot->objective.entity!=task->entity || bot->objective.model!=task->model ||
@@ -932,7 +939,7 @@ static int zbot_objective_anchor(ZBotManager* mgr,ZBotAgent* bot){
 static void zbot_decide_role_and_goal(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotState* st) {
     int i;
     ZBotRole previous_role=bot->role;
-    int is_sd = !strcmp(mgr->gametype, "sd");
+    int is_sd = zbot_is_bomb_mode(mgr);
     int is_hq = !strcmp(mgr->gametype, "hq");
     int is_re = !strcmp(mgr->gametype, "re");
 
@@ -940,13 +947,16 @@ static void zbot_decide_role_and_goal(ZBotManager* mgr, ZBotAgent* bot, const hx
     if(is_sd){
         if(bot->objective.kind){
             if(st->team==mgr->attacking_team)bot->role=mgr->bomb_planted?ZBOT_ROLE_DEFEND_OBJ:(bot->objective.kind==ZBOT_OBJECTIVE_HQ?ZBOT_ROLE_PLANT:ZBOT_ROLE_ESCORT);
-            else bot->role=mgr->bomb_planted?ZBOT_ROLE_DEFUSE:ZBOT_ROLE_DEFEND_OBJ;
+            else bot->role=mgr->bomb_planted && bot->objective.kind==ZBOT_OBJECTIVE_HQ ?
+                ZBOT_ROLE_DEFUSE : bot->objective.kind==ZBOT_OBJECTIVE_C4_SUPPORT ?
+                ZBOT_ROLE_ATTACK_OBJ : ZBOT_ROLE_DEFEND_OBJ;
         }else if(st->team==mgr->attacking_team)bot->role=mgr->bomb_planted?ZBOT_ROLE_DEFEND_OBJ:(bot->client_num==mgr->planter?ZBOT_ROLE_PLANT:ZBOT_ROLE_ESCORT);
         else bot->role=mgr->bomb_planted?(bot->client_num==mgr->defuser?ZBOT_ROLE_DEFUSE:ZBOT_ROLE_DEFEND_OBJ):ZBOT_ROLE_DEFEND_OBJ;
     }else if(bot->objective.kind)bot->role=bot->objective.kind==ZBOT_OBJECTIVE_GUARD?ZBOT_ROLE_DEFEND_OBJ:ZBOT_ROLE_ATTACK_OBJ;
     else bot->role=ZBOT_ROLE_ROAM;
     if(bot->plan_revision!=mgr->plan_revision){bot->path_len=0;bot->assigned_goal=bot->flank_wp=-1;bot->plan_revision=mgr->plan_revision;}
-    if(bot->order_kind && (mgr->now_ms>=bot->order_until_ms || bot->role==ZBOT_ROLE_DEFUSE)){
+    if(bot->order_kind && (mgr->now_ms>=bot->order_until_ms || bot->role==ZBOT_ROLE_DEFUSE ||
+                          bot->objective.kind==ZBOT_OBJECTIVE_C4_SUPPORT)){
         bot->order_kind=0;bot->has_target_pos=0;bot->path_len=0;
     }
     if(bot->order_kind==1 && mgr->now_ms>=bot->next_goal_ms){hxSGBotState leader;
@@ -961,7 +971,9 @@ static void zbot_decide_role_and_goal(ZBotManager* mgr, ZBotAgent* bot, const hx
     if(mgr->now_ms<bot->unstuck_until_ms || mgr->now_ms<bot->next_path_ms || mgr->nav_plans_this_frame>=2)return;
     mgr->nav_plans_this_frame++;bot->next_path_ms=mgr->now_ms+250;
     /* Pick goal waypoint based on role */
-    bot->current_wp = zbot_route_start(mgr, st->origin);
+    const int avoid = mgr->external_objectives && mgr->now_ms < bot->route_retry_until_ms
+                      ? bot->route_retry_wp : -1;
+    bot->current_wp = zbot_route_start(mgr, st->origin, avoid);
     if(bot->current_wp<0){bot->path_len=bot->path_idx=0;bot->unstuck_until_ms=mgr->now_ms+400;bot->unstuck_dir=(int)bot->look_yaw+90;return;}
 
     bot->goal_wp = -1;
@@ -974,7 +986,7 @@ static void zbot_decide_role_and_goal(ZBotManager* mgr, ZBotAgent* bot, const hx
         if(anchor<0){bot->path_len=bot->path_idx=0;bot->next_path_ms=mgr->now_ms+1000;return;}
         if(bot->role==ZBOT_ROLE_PLANT || bot->role==ZBOT_ROLE_DEFUSE || bot->role==ZBOT_ROLE_ATTACK_OBJ)bot->goal_wp=anchor;
         else{bot->goal_wp=zbot_cover_point(mgr,anchor,bot->client_num,mgr->plan_revision+mgr->now_ms/12000);bot->next_goal_ms=mgr->now_ms+12000;}
-    }else if(is_sd && mgr->site_count){
+    }else if(is_sd && mgr->site_count && !mgr->external_objectives){
         int ordinal=0,anchor;
         for(i=0;i<bot->client_num;i++){hxSGBotState teammate;if(mgr->bots[i].active && mgr->imp->bot_state(mgr->eng,i,&teammate) && teammate.health>0 && teammate.team==st->team)ordinal++;}
         anchor=mgr->bomb_planted?find_nearest_waypoint(mgr,mgr->planted_pos):st->team==mgr->attacking_team?mgr->attack_site:mgr->sites[ordinal%mgr->site_count];
@@ -1137,14 +1149,21 @@ static void zbot_grenade(ZBotManager* m,ZBotAgent* b,const hxSGBotState* st,int*
     }else if(b->grenade_phase==3 && m->now_ms>=b->grenade_until_ms)b->grenade_phase=0;
 }
 
-static void zbot_sensor_combat(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotState* st) {
+typedef struct {
+    hxSGBotState players[ZBOT_MAX_CLIENTS];
+    unsigned char available[ZBOT_MAX_CLIENTS];
+    int populated;
+} ZBotSightFrame;
+
+static void zbot_sensor_combat(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotState* st,
+                              ZBotSightFrame* sight) {
     int i,count=0,order[ZBOT_MAX_CLIENTS],clients[ZBOT_MAX_CLIENTS];
     int best_enemy = -1;
     float distances[ZBOT_MAX_CLIENTS];
     hxSGBotState candidates[ZBOT_MAX_CLIENTS],enemy_st;
 
     if (mgr->now_ms < bot->next_scan_ms) {
-        if (bot->enemy_client >= 0 && mgr->imp->bot_state(mgr->eng, bot->enemy_client, &enemy_st) && enemy_st.health > 0 && enemy_st.team != st->team) {
+        if (!mgr->external_objectives && bot->enemy_client >= 0 && mgr->imp->bot_state(mgr->eng, bot->enemy_client, &enemy_st) && enemy_st.health > 0 && enemy_st.team != st->team) {
             bot->enemy_seen_ms = mgr->now_ms;
         }
         return;
@@ -1155,21 +1174,34 @@ static void zbot_sensor_combat(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         bot->next_scan_ms = mgr->now_ms + 110 + (bot->client_num % 5) * 13;
     }
 
-    /* Scan other clients */
+    /* CS sight scans share one frame of host player states. Traces still use live collision. */
+    if (sight && !sight->populated) {
+        for (i = 0; i < ZBOT_MAX_CLIENTS; ++i)
+            sight->available[i] = mgr->imp->bot_state(mgr->eng, i, &sight->players[i]) != 0;
+        sight->populated = 1;
+    }
+    const float range = mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW
+                          ? 900.f : 3000.f;
     for (i = 0; i < ZBOT_MAX_CLIENTS; ++i) {
         hxSGBotState other;
         float dsq;
         if (i == bot->client_num) continue;
-        if (!mgr->imp->bot_state(mgr->eng, i, &other)) continue;
+        if (sight) {
+            if (!sight->available[i]) continue;
+            other = sight->players[i];
+        } else if (!mgr->imp->bot_state(mgr->eng, i, &other)) {
+            continue;
+        }
         if (other.health <= 0) continue;
         if (strcmp(mgr->gametype,"dm") && other.team == st->team && st->team >= 0) continue; /* Same team */
 
         dsq = vec3_dist_sq(st->origin, other.origin);
-        if (!(dsq < 3000.0f * 3000.0f)) continue;
+        if (!(dsq < range * range)) continue;
         {
             int at=count;
-            candidates[count]=other;distances[count]=dsq;clients[count]=i;
-            while(at>0 && distances[order[at-1]]>dsq){order[at]=order[at-1];at--;}
+            const float priority = mgr->external_objectives && i == bot->enemy_client ? -1.f : dsq;
+            candidates[count]=other;distances[count]=priority;clients[count]=i;
+            while(at>0 && distances[order[at-1]]>priority){order[at]=order[at-1];at--;}
             order[at]=count++;
         }
     }
@@ -1197,14 +1229,18 @@ static void zbot_sensor_combat(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         if (bot->enemy_client != best_enemy) {
             int react_delay = 250;
             if (bot->skill == ZBOT_SKILL_PRO) react_delay = 90 + zbot_rand_int(mgr, 50);
-            else if (bot->skill == ZBOT_SKILL_LOW) react_delay = 420 + zbot_rand_int(mgr, 120);
-            else react_delay = 220 + zbot_rand_int(mgr, 80);
+            else if (bot->skill == ZBOT_SKILL_LOW)
+                react_delay = mgr->external_objectives ? 1000 + zbot_rand_int(mgr, 300)
+                                                       : 420 + zbot_rand_int(mgr, 120);
+            else react_delay = mgr->external_objectives ? 300 + zbot_rand_int(mgr, 150)
+                                                      : 220 + zbot_rand_int(mgr, 80);
 
             bot->enemy_client = best_enemy;
             bot->enemy_seen_ms = mgr->now_ms;
             bot->enemy_react_ms = mgr->now_ms + react_delay;
             zbot_send_vsay(mgr, bot, ZBOT_VSAY_SPOT);
         }
+        if (mgr->external_objectives) bot->enemy_seen_ms = mgr->now_ms;
         bot->enemy_last_pos[0] = enemy_st.origin[0];
         bot->enemy_last_pos[1] = enemy_st.origin[1];
         bot->enemy_last_pos[2] = enemy_st.eye[2] - 8.0f; /* aim at chest/head */
@@ -1235,11 +1271,14 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
     if (mgr->now_ms >= bot->next_err_ms) {
         float err_scale = 1.0f;
         if (bot->skill == ZBOT_SKILL_PRO) err_scale = 0.35f;
-        else if (bot->skill == ZBOT_SKILL_LOW) err_scale = 3.5f;
+        else if (bot->skill == ZBOT_SKILL_LOW) err_scale = mgr->external_objectives ? 9.0f : 3.5f;
+        else if (bot->skill == ZBOT_SKILL_MID && mgr->external_objectives) err_scale = 2.5f;
 
         bot->err_pitch = (zbot_rand_float(mgr) * 2.0f - 1.0f) * err_scale;
         bot->err_yaw = (zbot_rand_float(mgr) * 2.0f - 1.0f) * err_scale;
-        bot->next_err_ms = mgr->now_ms + 150 + zbot_rand_int(mgr, 150);
+        int err_dur = mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW
+            ? 300 + zbot_rand_int(mgr, 250) : 150 + zbot_rand_int(mgr, 150);
+        bot->next_err_ms = mgr->now_ms + err_dur;
     }
 
     if(bot->role==ZBOT_ROLE_DEFUSE && mgr->bomb_planted && vec3_dist(st->origin,mgr->planted_pos)<100){
@@ -1251,11 +1290,20 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         max_ang_step = (bot->skill == ZBOT_SKILL_PRO) ? 38.0f : (bot->skill == ZBOT_SKILL_LOW) ? 14.0f : 24.0f;
     } else if (mgr->now_ms<bot->heard_until_ms) {
         memcpy(aim_target,bot->heard_pos,sizeof(aim_target));max_ang_step=12;
+    } else if (mgr->external_objectives && mgr->bomb_planted &&
+               st->team == mgr->attacking_team &&
+               bot->objective.kind == ZBOT_OBJECTIVE_GUARD &&
+               vec3_dist_sq(st->origin, mgr->planted_pos) <=
+                   bot->objective.radius * bot->objective.radius) {
+        /* Watch the use position even if a route waypoint remains inside the guard radius. */
+        memcpy(aim_target, mgr->planted_pos, sizeof(aim_target));
+        aim_target[2] += 36.f;
+        max_ang_step = 16.f;
     } else if (bot->path_len > 1 && bot->path_idx < bot->path_len) {
         int wp = bot->path[bot->path_idx];
         aim_target[0] = mgr->waypoints[wp].origin[0];
         aim_target[1] = mgr->waypoints[wp].origin[1];
-        aim_target[2] = mgr->waypoints[wp].origin[2] + 48.0f;
+        aim_target[2] = mgr->external_objectives ? eye[2] : mgr->waypoints[wp].origin[2] + 48.0f;
         max_ang_step = 16.0f;
     } else if(bot->role==ZBOT_ROLE_DEFEND_OBJ && bot->goal_wp>=0){
         float scan=bot->watch_yaw+sinf((float)mgr->now_ms*.0004f+bot->client_num)*65;
@@ -1265,6 +1313,10 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         aim_target[1] = eye[1] + sinf(DEG2RAD(bot->look_yaw)) * 200.0f;
         aim_target[2] = eye[2];
         max_ang_step = 12.0f;
+    }
+
+    if (mgr->external_objectives && bot->role == ZBOT_ROLE_PLANT && bot->interact_until_ms > 0) {
+        aim_target[2] = eye[2] - 50.0f; /* Pitch down toward floor during planting hold */
     }
 
     dx = aim_target[0] - eye[0];
@@ -1295,6 +1347,9 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         bot->look_pitch = desired_pitch;
     }
 
+    if (mgr->external_objectives && !is_combat && !st->on_ladder &&
+        bot->role != ZBOT_ROLE_DEFUSE && !bot->interact_until_ms)
+        bot->look_pitch = fmaxf(-12.0f, fminf(12.0f, bot->look_pitch));
     *out_pitch = (int)(bot->look_pitch * 100.0f);
     *out_yaw = (int)(bot->look_yaw * 100.0f);
 
@@ -1306,6 +1361,8 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
             const float* c=mgr->waypoints[bot->path[bot->path_idx+1]].origin;
             float x=b[0]-a[0],y=b[1]-a[1],u=c[0]-b[0],v=c[1]-b[1],length=hypotf(x,y);
             if(length<1 || fabsf(x*v-y*u)>1 || x*u+y*v<=0 || fabsf(a[2]-c[2])>8 || fabsf((st->origin[0]-a[0])*y-(st->origin[1]-a[1])*x)>8*length)break;
+            if (mgr->external_objectives && mgr->imp->trace_query &&
+                !zbot_walk_sweep(mgr, st->origin, c)) break;
             bot->path_idx++;
         }
     }
@@ -1317,6 +1374,12 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
 
     if (bot->path_len > 1 && bot->path_idx < bot->path_len) {
         int wp = bot->path[bot->path_idx];
+        if (mgr->external_objectives && bot->path_idx + 1 < bot->path_len &&
+            hypotf(st->origin[0]-mgr->waypoints[wp].origin[0],st->origin[1]-mgr->waypoints[wp].origin[1]) < 22.f &&
+            fabsf(st->origin[2]-mgr->waypoints[wp].origin[2]) < 24.f &&
+            (!mgr->imp->trace_query || zbot_walk_sweep(mgr, st->origin,
+                mgr->waypoints[bot->path[bot->path_idx + 1]].origin)))
+            wp = bot->path[++bot->path_idx];
         float wp_dist = vec3_dist(st->origin, mgr->waypoints[wp].origin);
         float wp_yaw = RAD2DEG(atan2f(mgr->waypoints[wp].origin[1] - st->origin[1],
                                       mgr->waypoints[wp].origin[0] - st->origin[0]));
@@ -1324,13 +1387,17 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
 
         if (hypotf(st->origin[0]-mgr->waypoints[wp].origin[0],st->origin[1]-mgr->waypoints[wp].origin[1])<18 && fabsf(st->origin[2]-mgr->waypoints[wp].origin[2])<24) {
             bot->path_idx++;
+            if (mgr->external_objectives && bot->path_idx == bot->path_len) wp_dist = 0.f;
         }
 
-        if (mgr->waypoints[wp].flags & ZBOT_WP_LADDER) {
+        if (mgr->external_objectives && st->on_ladder) {
+            *out_fwd = 127;
+            *out_up = mgr->waypoints[wp].origin[2] < st->origin[2] - 8.f ? -127 : 127;
+        } else if (!mgr->external_objectives && (mgr->waypoints[wp].flags & ZBOT_WP_LADDER)) {
             *out_pitch = -6000; /* Look up ladder */
             *out_fwd = 127;
             *out_buttons |= ZBOT_BTN_USE;
-        } else {
+        } else if (!mgr->external_objectives || wp_dist > 0.f) {
             *out_fwd = (int)(cosf(move_ang) * 127.0f);
             *out_right = (int)(-sinf(move_ang) * 127.0f);
         }
@@ -1341,23 +1408,69 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
 
     /* Combat movements & shooting */
     if (is_combat) {
-        float f_diff = fabsf(yaw_diff);
-        *out_buttons |= ZBOT_BTN_ADS;
+        float f_diff = mgr->external_objectives ? fmaxf(fabsf(yaw_diff), fabsf(pitch_diff)) : fabsf(yaw_diff);
+        const char* weapon = st->weapon_name ? st->weapon_name : "";
+        const int scoped = !strcmp(weapon, "cs16.scout") || !strcmp(weapon, "cs16.awp") ||
+                           !strcmp(weapon, "cs16.g3sg1") || !strcmp(weapon, "cs16.sg550");
+        if (!mgr->external_objectives || (scoped && bot->skill != ZBOT_SKILL_LOW))
+            *out_buttons |= ZBOT_BTN_ADS;
 
         if (mgr->now_ms >= bot->next_strafe_ms) {
             bot->strafe_dir = (zbot_rand_int(mgr, 3) - 1); /* -1, 0, 1 */
             bot->next_strafe_ms = mgr->now_ms + 900 + zbot_rand_int(mgr, 1100);
         }
-        if(!*out_fwd && !*out_right)*out_right = bot->strafe_dir * 110;
+        if(!*out_fwd && !*out_right && !(mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW))
+            *out_right = bot->strafe_dir * 110;
 
         /* Burst fire logic */
         if (mgr->now_ms >= bot->next_burst_ms) {
-            bot->burst_until_ms = mgr->now_ms + 180 + zbot_rand_int(mgr, 220);
-            bot->next_burst_ms = bot->burst_until_ms + 120 + zbot_rand_int(mgr, 200);
+            const int easy = mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW;
+            int burst_dur = easy ? 120 + zbot_rand_int(mgr, 100) : 180 + zbot_rand_int(mgr, 220);
+            int burst_pause = easy ? 720 + zbot_rand_int(mgr, 350)
+                : 120 + zbot_rand_int(mgr, 200);
+            bot->burst_until_ms = mgr->now_ms + burst_dur;
+            bot->next_burst_ms = bot->burst_until_ms + burst_pause;
         }
 
-        if (f_diff < 12.0f && mgr->now_ms < bot->burst_until_ms) {
-            *out_buttons |= ZBOT_BTN_ATTACK;
+        int can_hit = 1;
+        const float max_aim_diff = mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW
+                                     ? 7.f : 12.f;
+        if (f_diff < max_aim_diff && mgr->now_ms < bot->burst_until_ms) {
+            if (mgr->external_objectives) {
+                hxSGBotState target;
+                hxSGTrace hit;
+                const float zero[3] = {0};
+                const float pitch = DEG2RAD(bot->look_pitch);
+                const float yaw = DEG2RAD(bot->look_yaw);
+                const float distance = sqrtf(dist2d * dist2d + dz * dz) + 32.f;
+                const float end[3] = {
+                    eye[0] + distance * cosf(pitch) * cosf(yaw),
+                    eye[1] + distance * cosf(pitch) * sinf(yaw),
+                    eye[2] - distance * sinf(pitch)
+                };
+                const int traced = mgr->imp->trace_query &&
+                    mgr->imp->bot_state(mgr->eng, bot->enemy_client, &target) &&
+                    target.health > 0 && target.team != st->team &&
+                    mgr->imp->trace_query(mgr->eng, eye, end, zero, zero, ZBOT_SHOT_MASK,
+                                          -3 - bot->client_num, &hit) &&
+                    !hit.startsolid;
+                can_hit = traced && hit.entity == -3 - bot->enemy_client;
+                if (!can_hit && mgr->imp->api_version >= 20 &&
+                    mgr->imp->services && mgr->imp->services->query) {
+                    const hxSGHostServices* services = mgr->imp->services;
+                    const hxSGWorldCollision* collision = services->query(services->context,
+                        HELIX_WORLD_COLLISION_SERVICE, HELIX_WORLD_COLLISION_VERSION,
+                        sizeof(hxSGWorldCollision));
+                    if (collision && collision->struct_size >= sizeof(*collision) &&
+                        collision->bot_shot_reaches) {
+                        const int allow_penetration = bot->skill != ZBOT_SKILL_LOW &&
+                            bot->enemy_seen_ms > 0 && mgr->now_ms - bot->enemy_seen_ms <= 450;
+                        can_hit = collision->bot_shot_reaches(collision->context,
+                            bot->client_num, bot->enemy_client, eye, end, allow_penetration);
+                    }
+                }
+            }
+            if (can_hit) *out_buttons |= ZBOT_BTN_ATTACK;
         }
     }
 
@@ -1433,7 +1546,7 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         if(best>=0){float angle=DEG2RAD(best_yaw-bot->look_yaw);*out_fwd=(int)(cosf(angle)*127);*out_right=(int)(-sinf(angle)*127);}
     }
 
-    if(!is_combat && !bot->order_kind && !strcmp(mgr->gametype,"sd") && !mgr->bomb_planted && st->team==mgr->attacking_team &&
+    if(!is_combat && !bot->order_kind && zbot_is_bomb_mode(mgr) && !mgr->bomb_planted && st->team==mgr->attacking_team &&
        mgr->now_ms<1200+(bot->client_num%4)*850){*out_fwd=*out_right=0;}
 
     if(st->locked){*out_fwd=*out_right=*out_up=0;bot->unstuck_until_ms=0;}
@@ -1446,8 +1559,12 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
                 ZBotWaypoint* from=&mgr->waypoints[bot->path[bot->path_idx-1]];int edge;
                 for(edge=0;edge<from->edge_count;edge++)if(from->edges[edge]==bot->path[bot->path_idx] && !zbot_walk_sweep(mgr,from->origin,mgr->waypoints[from->edges[edge]].origin))from->blocked_until[edge]=mgr->now_ms+10000;
             }
+            if (mgr->external_objectives && bot->path_len) {
+                bot->route_retry_wp = bot->path[0];
+                bot->route_retry_until_ms = mgr->now_ms + 1600;
+            }
             bot->path_len=bot->path_idx=0;bot->next_goal_ms=0;
-            bot->unstuck_until_ms = mgr->now_ms + 1500;
+            bot->unstuck_until_ms = mgr->now_ms + (mgr->external_objectives ? 350 : 1500);
             bot->unstuck_dir = (int)bot->look_yaw + (zbot_rand_int(mgr, 2) == 0 ? -90 : 90);
         }
         bot->last_check_pos[0] = st->origin[0];
@@ -1457,7 +1574,8 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
     }
 
     if (mgr->now_ms < bot->unstuck_until_ms) {
-        *out_buttons |= ZBOT_BTN_JUMP;
+        if (!mgr->external_objectives)
+            *out_buttons |= ZBOT_BTN_JUMP;
         /* Keep the collision-tested escape direction selected above. */
     }
 }
@@ -1470,6 +1588,25 @@ static void zbot_objective_control(ZBotManager* mgr,ZBotAgent* bot,const hxSGBot
         inside=mgr->imp->trace_query(mgr->eng,st->origin,st->origin,mins,maxs,5,-1024-task->model,&hit) &&
             (hit.startsolid || hit.allsolid || hit.fraction<1);
     }else inside=vec3_dist_sq(st->origin,task->origin)<=task->radius*task->radius && fabsf(st->origin[2]-task->origin[2])<48;
+    if (mgr->external_objectives && mgr->bomb_planted && mgr->imp->trace_query &&
+        (bot->role == ZBOT_ROLE_DEFUSE || task->kind == ZBOT_OBJECTIVE_C4_SUPPORT)) {
+        const float standing[3] = {task->origin[0], task->origin[1], task->origin[2] + 24.f};
+        if (inside) {
+            const float zero[3] = {0};
+            const float bomb[3] = {task->origin[0], task->origin[1], task->origin[2] + 4.f};
+            hxSGTrace hit;
+            inside = mgr->imp->trace_query(mgr->eng, st->eye, bomb, zero, zero, 1,
+                     -3 - bot->client_num, &hit) && !hit.startsolid && hit.fraction >= .99f;
+        }
+        if (!inside && !(*buttons & ZBOT_BTN_ATTACK) &&
+            vec3_dist_sq(st->origin, standing) < 200.f * 200.f &&
+            zbot_walk_sweep(mgr, st->origin, standing)) {
+            const float yaw = RAD2DEG(atan2f(standing[1] - st->origin[1], standing[0] - st->origin[0]));
+            const float turn = DEG2RAD(angle_normalize180(yaw - bot->look_yaw));
+            *fwd = (int)(cosf(turn) * 110.f);
+            *right = (int)(-sinf(turn) * 110.f);
+        }
+    }
     if(task->kind==ZBOT_OBJECTIVE_RE_DELIVER){*buttons&=~ZBOT_BTN_USE;bot->grenade_phase=0;}
     if(inside){
         *fwd=*right=*up=0;bot->unstuck_until_ms=0;*buttons&=~ZBOT_BTN_JUMP;
@@ -1523,7 +1660,7 @@ typedef struct {
 static void zbot_think_one(ZBotManager* mgr, int i, const hxSGBotState* st, ZBotFrameOut* out) {
     ZBotAgent* bot = &mgr->bots[i];
     int fwd = 0, right = 0, up = 0, pitch = 0, yaw = 0, buttons = 0;
-    zbot_sensor_combat(mgr, bot, st);
+    zbot_sensor_combat(mgr, bot, st, NULL);
     zbot_aim_and_steer(mgr, bot, st, &fwd, &right, &up, &pitch, &yaw, &buttons);
     if(bot->objective.kind!=ZBOT_OBJECTIVE_RE_DELIVER)zbot_grenade(mgr,bot,st,&fwd,&right,&buttons);
     else bot->grenade_phase=0;
@@ -1576,6 +1713,22 @@ static void zbot_pool_init(void) {
 }
 #endif
 
+void zbot_set_bomb_state(ZBotManager* mgr, int planted, const float* origin) {
+    if (planted && origin)
+        memcpy(mgr->planted_pos, origin, sizeof(mgr->planted_pos));
+    if (mgr->bomb_planted == planted) return;
+    mgr->bomb_planted = planted;
+    mgr->next_plan_ms = 0;
+    mgr->plan_revision++;
+    for (int i = 0; i < ZBOT_MAX_CLIENTS; ++i) {
+        mgr->bots[i].path_len = 0;
+        if (mgr->external_objectives)
+            mgr->bots[i].path_idx = 0;
+        mgr->bots[i].role = ZBOT_ROLE_NONE;
+        mgr->bots[i].interact_until_ms = 0;
+    }
+}
+
 void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
     int i;
     int dt_ms;
@@ -1609,31 +1762,32 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         }
     }
 
-    { int was_planted=mgr->bomb_planted;
-    if((!strcmp(mgr->gametype,"sd") || !strcmp(mgr->gametype,"de")) && mgr->imp->entity_find && mgr->imp->entity_key){
+    if(!mgr->external_objectives && zbot_is_bomb_mode(mgr) && mgr->imp->entity_find && mgr->imp->entity_key){
         int ids[16],n=mgr->imp->entity_find(mgr->eng,"model","xmodel/mp_bomb1_defuse",ids,16),j;
         if(!n)n=mgr->imp->entity_find(mgr->eng,"model","models/w_c4.obj",ids,16);
-        mgr->bomb_planted=0;
-        for(j=0;j<n && j<16;j++)if(!atoi(mgr->imp->entity_key(mgr->eng,ids[j],"_hx_deleted"))){
+        int planted=0;float pos[3];
+        for(j=0;j<n && j<16;j++){
+            const char* deleted=mgr->imp->entity_key(mgr->eng,ids[j],"_hx_deleted");
+            if(deleted && atoi(deleted))continue;
             const char* origin=mgr->imp->entity_key(mgr->eng,ids[j],"origin");
-            if(origin && sscanf(origin,"%f %f %f",mgr->planted_pos,mgr->planted_pos+1,mgr->planted_pos+2)==3){mgr->bomb_planted=1;break;}
+            if(origin && sscanf(origin,"%f %f %f",pos,pos+1,pos+2)==3){planted=1;break;}
         }
+        zbot_set_bomb_state(mgr,planted,pos);
     }
-    if(was_planted!=mgr->bomb_planted){mgr->next_plan_ms=0;mgr->plan_revision++;}
-    if(was_planted!=mgr->bomb_planted)for(i=0;i<ZBOT_MAX_CLIENTS;i++){mgr->bots[i].path_len=0;mgr->bots[i].role=ZBOT_ROLE_NONE;mgr->bots[i].interact_until_ms=0;}
+    if (!mgr->external_objectives) {
+        zbot_manage_quota(mgr);
+        zbot_plan_sd(mgr);
     }
-    zbot_manage_quota(mgr);
-    zbot_plan_sd(mgr);
 
-    static int s_frame = 0;
+    static unsigned legacy_frame;
+    const unsigned frame = mgr->external_objectives ? ++mgr->frame_number : ++legacy_frame;
     int parallel = 0;
     if (mgr->imp->cvar_string) {
         const char* pv = mgr->imp->cvar_string(mgr->eng, "bot_parallel");
         if (pv && atoi(pv) != 0) parallel = 1;
     }
-    s_frame++;
 #ifdef _WIN32
-    if (parallel) {
+    if (parallel && !mgr->external_objectives) {
         hxSGBotState par_states[ZBOT_MAX_CLIENTS];
         ZBotFrameOut par_outputs[ZBOT_MAX_CLIENTS];
         int par_indices[ZBOT_MAX_CLIENTS];
@@ -1664,7 +1818,7 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
                    (mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_GET_CLIP,0,primary,0)>0 || mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_GET_STOCK,0,primary,0)>0))
                     mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_SWITCH,0,primary,0);
             }
-            if (((i + s_frame) & 1) && bot->was_alive) {
+            if (!mgr->external_objectives && ((i + frame) & 1) && bot->was_alive) {
                 if (mgr->imp->bot_command)
                     mgr->imp->bot_command(mgr->eng, i, dt_ms, bot->last_fwd, bot->last_right, bot->last_up, bot->last_pitch*.01f, bot->last_yaw*.01f, bot->last_buttons, 0);
                 continue;
@@ -1703,6 +1857,8 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         return;
     }
 #endif
+    ZBotSightFrame sight;
+    sight.populated = 0;
     for (i = 0; i < ZBOT_MAX_CLIENTS; ++i) {
         ZBotAgent* bot = &mgr->bots[i];
         hxSGBotState st;
@@ -1728,7 +1884,7 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
             bot->grenade_phase=0;bot->heard_until_ms=0;bot->interact_until_ms=0;
             bot->was_alive = 0;bot->role=ZBOT_ROLE_NONE;bot->path_len=bot->path_idx=0;
             zbot_check_events(mgr, bot, &st);
-            if(mgr->imp->bot_command)mgr->imp->bot_command(mgr->eng,i,dt_ms,0,0,0,st.pitch,st.yaw,ZBOT_BTN_USE,st.weapon);
+            if(mgr->imp->bot_command)mgr->imp->bot_command(mgr->eng,i,mgr->command_msec ? mgr->command_msec : dt_ms,0,0,0,st.pitch,st.yaw,ZBOT_BTN_USE,st.weapon);
             continue;
         }
 
@@ -1739,7 +1895,7 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
                (mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_GET_CLIP,0,primary,0)>0 || mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_GET_STOCK,0,primary,0)>0))
                 mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_SWITCH,0,primary,0);
         }
-        if (((i + s_frame) & 1) && bot->was_alive) {
+        if (!mgr->external_objectives && ((i + frame) & 1) && bot->was_alive) {
             if (mgr->imp && mgr->imp->bot_command) {
                 mgr->imp->bot_command(mgr->eng, i, dt_ms, bot->last_fwd, bot->last_right, bot->last_up, bot->last_pitch*.01f, bot->last_yaw*.01f, bot->last_buttons, 0);
             }
@@ -1748,13 +1904,18 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         bot->was_alive = 1;
         zbot_check_events(mgr, bot, &st);
         zbot_decide_role_and_goal(mgr, bot, &st);
-        zbot_sensor_combat(mgr, bot, &st);
+        zbot_sensor_combat(mgr, bot, &st, mgr->external_objectives ? &sight : NULL);
         zbot_aim_and_steer(mgr, bot, &st, &fwd, &right, &up, &pitch, &yaw, &buttons);
 
         if(bot->objective.kind!=ZBOT_OBJECTIVE_RE_DELIVER)zbot_grenade(mgr,bot,&st,&fwd,&right,&buttons);
         else bot->grenade_phase=0;
         if(bot->grenade_phase){pitch=(int)(bot->look_pitch*100);yaw=(int)(bot->look_yaw*100);}
         zbot_objective_control(mgr,bot,&st,&fwd,&right,&up,&buttons);
+        if (mgr->external_objectives && !st.on_ladder && !bot->grenade_phase &&
+            (fwd || right) && !(buttons & ZBOT_BTN_ATTACK)) {
+            if (pitch < -1200) pitch = -1200;
+            if (pitch > 1200) pitch = 1200;
+        }
 
         /* Random ambient voice chatter */
         if (mgr->now_ms >= bot->next_random_vsay_ms) {
@@ -1765,9 +1926,30 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         bot->last_fwd = fwd; bot->last_right = right; bot->last_up = up;
         bot->last_pitch = pitch; bot->last_yaw = yaw; bot->last_buttons = buttons;
         if (mgr->imp && mgr->imp->bot_command) {
-            mgr->imp->bot_command(mgr->eng, i, dt_ms, fwd, right, up, pitch*.01f, yaw*.01f, buttons, 0);
+            mgr->imp->bot_command(mgr->eng, i, mgr->command_msec ? mgr->command_msec : dt_ms, fwd, right, up, pitch*.01f, yaw*.01f, buttons, 0);
         }
 
+    }
+}
+
+void zbot_run_cs16_frame(ZBotManager* mgr, int time_ms, int msec, int decide) {
+    if (msec <= 0) return;
+    if (decide) {
+        mgr->command_msec = msec;
+        zbot_run_frame(mgr, time_ms);
+        mgr->command_msec = 0;
+        return;
+    }
+    if (!mgr->imp->bot_command) return;
+    for (int i = 0; i < ZBOT_MAX_CLIENTS; ++i) {
+        ZBotAgent* bot = &mgr->bots[i];
+        if (bot->active && bot->joined && bot->was_alive) {
+            /* A firearm shot needs a fresh trace. Keep a grenade hold intact. */
+            const int buttons = bot->grenade_phase == 2 ? bot->last_buttons
+                                                         : bot->last_buttons & ~ZBOT_BTN_ATTACK;
+            mgr->imp->bot_command(mgr->eng, i, msec, bot->last_fwd, bot->last_right,
+                bot->last_up, bot->last_pitch * .01f, bot->last_yaw * .01f, buttons, 0);
+        }
     }
 }
 

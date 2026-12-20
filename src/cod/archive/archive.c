@@ -166,7 +166,8 @@ int cod_archive_read(const CodArchive* a, const char* name,
         return 1;
     }
     for (i = a->zcount - 1; i >= 0; i--) {
-        if (zip_read(a->zips[i], name, out_buf, out_size)) return 1;
+        if (zip_contains(a->zips[i], name))
+            return zip_read(a->zips[i], name, out_buf, out_size);
     }
     return 0;
 }

@@ -1,5 +1,6 @@
 /*
- * CoD1 IBSP reader. Bytes and lump directory only; no Helix text.
+ * CoD1 IBSP reader. The lump directory lives in src/iw. This header keeps
+ * the CoD1 lump indexes.
  * Copyright (C) 2026 Helix-Public contributors
  *
  * This program is free software; you can redistribute it and/or modify
@@ -11,6 +12,8 @@
 #ifndef BSP_READ_H
 #define BSP_READ_H
 
+#include "iw/bsp.h"
+
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -20,10 +23,7 @@ extern "C" {
 #define BSP_LUMP_COUNT 33
 #define BSP_LUMP_ENTITIES 29
 
-typedef struct BspLump {
-    unsigned int length;
-    unsigned int offset;
-} BspLump;
+typedef IwBspLump BspLump;
 
 /* 1 when the buffer is IBSP version 59 with a full lump directory. */
 int bsp_read_valid(const void* data, size_t size);

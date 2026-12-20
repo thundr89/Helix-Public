@@ -1,0 +1,4 @@
+title "Call of Duty 4: Modern Warfare"
+default_map "mp_backlot"
+pack "hxfs_cod4"
+asset_pack "1"

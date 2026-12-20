@@ -19,6 +19,14 @@ extern "C" {
 
 typedef struct WadFile WadFile;
 
+/* Ordered WAD1 directory, including markers and duplicate names. */
+typedef struct {
+    char name[9];
+    unsigned int filepos, size;
+} Wad1Entry;
+int wad_take_wad1(WadFile* w, unsigned char** data, size_t* length,
+                  Wad1Entry** entries, unsigned int* count);
+
 /* Takes a copy of `bytes`. Returns NULL on parse failure. */
 WadFile* wad_open_mem(const void* bytes, size_t len);
 

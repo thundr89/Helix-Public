@@ -1,0 +1,5 @@
+title "Doom"
+default_map "e1m1"
+pack "hxfs_doom"
+sgame "doom_sgame"
+asset_pack "1"

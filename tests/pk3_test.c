@@ -327,7 +327,7 @@ static void test_plugin_open_replace(void) {
 
     plug = helix_asset_plugin_create();
     CHECK(plug != NULL);
-    CHECK(plug->api_version == HELIX_ASSET_PLUGIN_API_VERSION);
+    CHECK(plug->api_version == HELIX_ASSET_PLUGIN_API_LAYERS);
     CHECK(plug->format_name && strcmp(plug->format_name, "pk3") == 0);
     CHECK(plug->open(plug, "definitely_missing_hxfs_pk3.pk3") == 0);
     CHECK(plug->open(plug, path_a) == 1);

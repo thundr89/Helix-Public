@@ -1,4 +1,5 @@
 #include "helix/fs/iasset_plugin.h"
+#include "helix/game/ihost_facade.h"
 #include "doom_wad.h"
 #include "doom_map.h"
 #include "doom_tex.h"
@@ -82,6 +83,10 @@ static int dm_open_dir(hxAssetPlugin* self, const char* dir_path) {
     if (!p->doom1) {
         snprintf(path, sizeof(path), "%s/DOOM.WAD", dir_path);
         p->doom1 = doom_wad_open(path);
+    }
+    if (!p->doom2) {
+        snprintf(path, sizeof(path), "%s/DOOM2.WAD", dir_path);
+        p->doom2 = doom_wad_open(path);
     }
     if (!p->doom2) {
         snprintf(path, sizeof(path), "%s/doom2/DOOM2.WAD", dir_path);
@@ -223,4 +228,84 @@ DOOM_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->base.open_many = dm_open_many;
     p->base.open_dir = dm_open_dir;
     return &p->base;
+}
+
+static int HELIX_HOST_CALL dm_vfs_create(void* userdata, void** instance) {
+    (void)userdata;
+    *instance = helix_asset_plugin_create();
+    return *instance != NULL;
+}
+
+static void HELIX_HOST_CALL dm_vfs_destroy(void* userdata, void* instance) {
+    (void)userdata;
+    dm_destroy(instance);
+}
+
+static int HELIX_HOST_CALL dm_vfs_open(void* instance, const char* path) {
+    return dm_open_dir(instance, path);
+}
+
+static void HELIX_HOST_CALL dm_vfs_close(void* instance) {
+    dm_close(instance);
+}
+
+static int HELIX_HOST_CALL dm_vfs_read(void* instance, const char* path,
+                                     unsigned char** bytes, uint32_t* size) {
+    unsigned int length = 0;
+    if (!dm_contains(instance, path)) return 0;
+    if (!dm_read(instance, path, bytes, &length)) return -1;
+    *size = length;
+    return 1;
+}
+
+static void HELIX_HOST_CALL dm_vfs_free(void* instance, unsigned char* bytes) {
+    dm_free_buf(instance, bytes);
+}
+
+static int HELIX_HOST_CALL dm_vfs_enumerate(void* instance, hxVfsEmitFn emit, void* context) {
+    char** names = NULL;
+    unsigned int count = 0;
+    dm_list(instance, &names, &count);
+    if (!names) return 0;
+    int ok = 1;
+    for (unsigned int i = 0; i < count; ++i) {
+        if (!names[i] || !emit(context, names[i])) {
+            ok = 0;
+            break;
+        }
+    }
+    dm_free_list(instance, names, count);
+    return ok;
+}
+
+static int dm_pack_setup(const hxHostFacade* host) {
+    static const char type[] = "doom.install";
+    static const hxTypeProvider provider = {
+        HELIX_TYPE_PROVIDER_VERSION, sizeof(hxTypeProvider), NULL,
+        dm_vfs_create, dm_vfs_destroy
+    };
+    static const hxVfsOps ops = {
+        HELIX_VFS_OPS_VERSION, sizeof(hxVfsOps), dm_vfs_open, dm_vfs_close,
+        dm_vfs_read, dm_vfs_free, dm_vfs_enumerate
+    };
+    if (!host || host->version != HELIX_HOST_FACADE_VERSION ||
+        host->struct_size < offsetof(hxHostFacade, vfs) + sizeof(host->vfs)) return 0;
+    const hxVfsService* vfs = host->vfs;
+    if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
+        vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
+        !vfs->mount || !vfs->register_provider) return 0;
+    const char* root = getenv("HELIX_DOOM_ROOT");
+    if (!root || !*root) root = ".";
+    /* A listen server enters both roles and shares a single WAD mount. */
+    if (vfs->mount(vfs->context, type, root)) return 1;
+    return vfs->register_provider(vfs->context, type, &provider, &ops) &&
+           vfs->mount(vfs->context, type, root) != 0;
+}
+
+DOOM_EXPORT int HELIX_HOST_CALL helix_game_server(const hxHostFacade* host) {
+    return dm_pack_setup(host);
+}
+
+DOOM_EXPORT int HELIX_HOST_CALL helix_game_client(const hxHostFacade* host) {
+    return dm_pack_setup(host);
 }

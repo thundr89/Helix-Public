@@ -17,7 +17,7 @@
 #include "xmodel/helix.h"
 #include "xanim/read.h"
 #include "xanim/helix.h"
-#include "sound/read.h"
+#include "sound/helix.h"
 #include "sound/helix.h"
 #include "ui/read.h"
 #include "ui/helix.h"
@@ -2897,7 +2897,7 @@ static void test_native_spawn_metadata(void) {
     memcpy(bsp+hdr,entities,strlen(entities));
     expect(bsp_to_helix(bsp,total,"spawnmeta",&out,&n),"spawn metadata conversion");
     expect(out && strstr((char*)out,"\"classname\" \"info_player_deathmatch\""),"host spawn class retained");
-    expect(out && strstr((char*)out,"\"cod_classname\" \"mp_deathmatch_spawn\""),"native spawn class retained");
+    expect(out && strstr((char*)out,"\"source_classname\" \"mp_deathmatch_spawn\""),"native spawn class retained");
     expect(out && strstr((char*)out,"\"cod_origin\" \"10 20 100\""),"native feet retained");
     expect(out && strstr((char*)out,"\"origin\" \"10.0 20.0 132.0\""),"legacy fallback centre retained before placement");
     expect(out && strstr((char*)out,"\"spawn_anchor\" \"1\""),"generic anchor tag");
@@ -3081,14 +3081,19 @@ static void test_gsc_start_callbacks(void){GscRuntime* r;
 #undef CB_CHECK
 static void test_native_weapon_catalog(void){
     int before=checkpoint();CodArchive* ar=cod_archive_create();unsigned char* output=NULL;unsigned size=0,a=0,b=0;
-    const char* raw="WEAPONFILE\\damage\\68\\fireTime\\0.12\\clipSize\\30\\startAmmo\\180\\weaponType\\bullet\\weaponClass\\rifle\\gunModel\\viewmodel_mp44\\idleAnim\\viewmodel_mp44_idle";
+    const char* raw="WEAPONFILE\\damage\\68\\fireTime\\0.12\\clipSize\\30\\startAmmo\\180\\weaponType\\bullet\\weaponClass\\rifle\\gunModel\\viewmodel_mp44\\idleAnim\\viewmodel_mp44_idle\\semiAuto\\0\\altWeapon\\mp44_semi_mp";
     cod_archive_add_blob(ar,"weapons/mp/mp44_mp",raw,(unsigned)strlen(raw));
+    const char* semi="WEAPONFILE\\weaponType\\bullet\\weaponClass\\rifle\\semiAuto\\1\\altWeapon\\mp44_mp";
+    cod_archive_add_blob(ar,"weapons/mp/mp44_semi_mp",semi,(unsigned)strlen(semi));
     {const char* grenade="WEAPONFILE\\weaponType\\grenade\\weaponClass\\grenade\\worldModel\\xmodel/weapon_grenade\\projectileModel\\xmodel/projectile_grenade";
      const char* rocket="WEAPONFILE\\weaponType\\projectile\\weaponClass\\rocketlauncher";
      cod_archive_add_blob(ar,"weapons/mp/fraggrenade_mp",grenade,(unsigned)strlen(grenade));
      cod_archive_add_blob(ar,"weapons/mp/panzerfaust_mp",rocket,(unsigned)strlen(rocket));}
     expect(cod_weapon_catalog(ar,&output,&size),"native catalog exported");
     expect(output && strstr((char*)output,"name \"mp44_mp\"") && strstr((char*)output,"damage 68") && strstr((char*)output,"startAmmo 180"),"retail fields preserved without heuristic rows");
+    expect(output && strstr((char*)output,"semiAuto 0") && strstr((char*)output,"alternate \"mp44_semi_mp\""),"automatic mode links to the retail alternate");
+    const char* semi_row=output ? strstr((char*)output,"name \"mp44_semi_mp\"") : NULL;
+    expect(semi_row && strstr(semi_row,"semiAuto 1") && strstr(semi_row,"alternate \"mp44_mp\""),"semi-automatic mode preserves trigger and reverse link");
     expect(output && strstr((char*)output,"projectile \"xmodel/projectile_grenade\"") && !strstr((char*)output,"xmodel/xmodel/"),"native model prefixes occur exactly once");
     expect(output && strstr((char*)output,"disposable 1"),"native single-use launcher metadata exported");free(output);
     expect(cod_weapon_view_exists(ar,"cod/viewhands/mp44_mp/4/profile.txt"),"valid weapon view path");
@@ -3266,13 +3271,23 @@ static void test_gsc_strict_frontend(void) {
                              "main(){switch(1){default:;default:;}}",
                              "main(){x=\"unfinished;}",
                              "main(){/* unfinished}",
-                             "main(a,a){}",
+                             "main(a,a){return a;}",
                              "main(){} MAIN(){}", "if(){}", "main(level){}", "main(){x=else;}"};
     for (i = 0; i < (int)(sizeof(invalid) / sizeof(invalid[0])); i++) {
-        expect(!gsc_compile_runtime_options(invalid[i], strlen(invalid[i]), &p, NULL, &error),
-               "invalid GSC rejects the entire program");
+        int compiled = gsc_compile_runtime_options(invalid[i], strlen(invalid[i]), &p, NULL, &error);
+        if (compiled)
+            fprintf(stderr, "Unexpectedly accepted invalid GSC: %s\n", invalid[i]);
+        expect(!compiled, "invalid GSC rejects the entire program");
         expect(p.ncode == 0 && p.nfunc == 0 && p.code == NULL && error.message[0],
                "failed GSC emits no executable partial program");
+        gsc_prog_free(&p);
+    }
+    {
+        const char *source = "main(name,val,val,val){}";
+        int compiled = gsc_compile_runtime_options(source, strlen(source), &p, NULL, &error);
+        expect(compiled && p.nfunc == 1 && p.funcs[0].nparams == 4,
+               "empty retail IW3 helper preserves duplicate positional parameters");
+        gsc_prog_free(&p);
     }
     {
         const char *source = "main(){\n return (1+);\n}";
@@ -3522,9 +3537,10 @@ static void test_generic_native_animation(void){
     if(cod_xanim_generic(input,sizeof(input)-1,&output,&size)){free(output);fprintf(stderr,"FAIL: truncated native pose accepted\n");exit(1);}
 }
 static void test_animated_shader_material(void) {
-    const char* source="textures/test/flow { { map textures/test/flow.dds tcMod scroll .125 -.25 tcMod rotate 45 tcMod scale 2 3 tcMod turb 0 .03 .5 .25 } }";
+    const char* source="textures/test/flow { { map /textures/test/flow.dds tcMod scroll .125 -.25 tcMod rotate 45 tcMod scale 2 3 tcMod turb 0 .03 .5 .25 } }";
     unsigned char* text=NULL; unsigned size=0;
     expect(shader_source_to_helix(source,strlen(source),&text,&size),"animated shader converts");
+    expect(text && strstr((char*)text,"albedo_map textures/test/flow.dds"),"archive-rooted image maps to a relative path");
     expect(text && strstr((char*)text,"uvScroll 0.125 -0.25"),"scroll parameters exported");
     expect(text && strstr((char*)text,"uvRotate 45"),"rotation exported");
     expect(text && strstr((char*)text,"uvTransform 2 0 0 3 0 0"),"scale uses native transform order");

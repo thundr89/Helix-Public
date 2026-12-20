@@ -323,7 +323,7 @@ static void test_plugin_open_replace(void) {
 
     p = helix_asset_plugin_create();
     CHECK(p != NULL);
-    CHECK(p->api_version == HELIX_ASSET_PLUGIN_API_VERSION);
+    CHECK(p->api_version == HELIX_ASSET_PLUGIN_API_LAYERS);
     CHECK(p->format_name && strcmp(p->format_name, "wad") == 0);
     CHECK(p->open(p, "definitely_missing_hxfs_wad.wad") == 0);
     CHECK(p->open(p, path_a) == 1);

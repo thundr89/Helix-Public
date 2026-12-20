@@ -465,11 +465,31 @@ static int check_retail(const char* path,int ui,const char* dest,const char* loc
  if(ok && dest){f=fopen(dest,"wb");if(!f)ok=0;else {ok=fwrite(out,1,out_n,f)==out_n;fclose(f);}}
  printf("%s: %s, %u output bytes\n",path,ok?"ok":"FAILED",out_n);free(out);free(d);return ok?0:1;
 }
+static void test_trigger_brush_not_world_collision(void) {
+    unsigned char brush[80] = {0};
+    WorldGeom world = {0};
+    Buf out = {0};
+    f32(brush+16,64); f32(brush+20,64); f32(brush+24,64);
+    world.brushes = brush;
+    world.brush_n = 1;
+    u32(brush+12,0x08000001);
+    assert(!emit_clip_brushes(&out,&world,1));
+    assert(out.n == 0);
+    u32(brush+12,1);
+    assert(emit_clip_brushes(&out,&world,1));
+    assert(out.n > 0 && strstr(out.p,"contents solid"));
+    free(out.p);
+}
+
 int main(int argc,char** argv){
  if(argc>=4 && !strcmp(argv[1],"--localized-menu"))return check_retail(argv[2],1,argc>4?argv[4]:NULL,argv[3]);
  if(argc>=3 && (!strcmp(argv[1],"--ff") || !strcmp(argv[1],"--ui") || !strcmp(argv[1],"--loc") || !strcmp(argv[1],"--ui-materials") || !strcmp(argv[1],"--tables")))return check_retail(argv[2],!strcmp(argv[1],"--tables")?4:!strcmp(argv[1],"--ui-materials")?3:!strcmp(argv[1],"--loc")?2:!strcmp(argv[1],"--ui"),argc>3?argv[3]:NULL,NULL);
- test_ui_string_table_export();test_ui_menu_screen_anchor();test_zone_children();test_asset_name_copy();test_ui_shared_strings();test_ui_constant_expression();test_ui_localization();test_ui_localized_text();test_ui_action_translation();test_ui_2d_material();test_ui_shared_image_name();test_ui_common_children();test_ui_external_material();test_ui_shared_expressions();test_ui_text_alignment();test_ui_multi_widget_bindings();test_ui_edit_widget_limits();test_ui_numeric_choices_and_screen_anchors();test_ui_conditional_dvar_commands();test_ui_item_uses_parent_relative_rect();test_ui_video_enum();test_world_image_pointer_relocations();test_patch_collision();test_surface_asset_slots();test_playerclip_brush();test_world_vertex_export();
+ test_trigger_brush_not_world_collision();test_ui_string_table_export();test_ui_menu_screen_anchor();test_zone_children();test_asset_name_copy();test_ui_shared_strings();test_ui_constant_expression();test_ui_localization();test_ui_localized_text();test_ui_action_translation();test_ui_2d_material();test_ui_shared_image_name();test_ui_common_children();test_ui_external_material();test_ui_shared_expressions();test_ui_text_alignment();test_ui_multi_widget_bindings();test_ui_edit_widget_limits();test_ui_numeric_choices_and_screen_anchors();test_ui_conditional_dvar_commands();test_ui_item_uses_parent_relative_rect();test_ui_video_enum();test_world_image_pointer_relocations();test_patch_collision();test_surface_asset_slots();test_playerclip_brush();test_world_vertex_export();
  ColorMap row={0};char out[160];row.tint[0]=row.tint[1]=row.tint[2]=2;
+ assert(!strcmp(known_model_image("mc/mtl_sign_shakar"),"me_sign_shakar"));
+ assert(!strcmp(known_model_image("mc/mtl_cafe_light_on"),"cafe_light_col"));
+ assert(decorate_model_image(",spotlight_lensflare",NULL,out,sizeof(out)));
+ assert(!strcmp(out,"images/spotlight_lensflare"));
  assert(decorate_image("test",&row,out,sizeof(out)));assert(strstr(out,"*{2.000"));
  test_world_layers_keep_import_policy();test_shared_image_keeps_state();test_shared_model_image();test_visible_pass_state();test_collision_coordinates();test_collision_contents();test_authored_decals();test_instance_export();test_lod();test_alpha(0x800|2|(1<<4),0);test_alpha(0x3000|2|(1<<4),0);
  test_alpha(0x800|5|(6<<4),1);test_ladder();puts("cod4_ffmap_regression_test: ok");return 0;

@@ -259,7 +259,7 @@ static int append_entities(Buf* b, const unsigned char* data, unsigned ent_at, u
             unsigned cap = (unsigned)(i - start) + 160u;
             if (anchor && bn > 0 && block[bn - 1] == '}' && bn < cap) {
                 int add = snprintf(block + bn - 1, (size_t)cap - (bn - 1),
-                                   "\"spawn_anchor\" \"1\"\n\"cod_classname\" \"%s\"\n}", anchor);
+                                   "\"spawn_anchor\" \"1\"\n\"source_classname\" \"%s\"\n}", anchor);
                 if (add < 0 || (unsigned)add >= cap - (bn - 1)) {
                     free(block);
                     return 0;

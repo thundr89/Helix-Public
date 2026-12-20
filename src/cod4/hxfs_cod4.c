@@ -16,13 +16,16 @@
  */
 
 #include "helix/fs/iasset_plugin.h"
+#include "helix/game/ihost_facade.h"
 #include "cod4_bsp.h"
+#include "cod4_console.h"
 #include "cod4_ffmap.h"
 #include "cod4_iwi_wavelet.h"
 #include "ff_file.h"
 #include "zip_file.h"
 
 #include <ctype.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -689,7 +692,9 @@ static FfFile* find_raw(Cod4Plugin* p, const char* name) {
         Cod4Zone* z = zone_by_base(p, shared[i]);
         FfFile* f;
         if (!z) continue;
-        if (i < 2) z->pin = 1;
+        /* A miss visits all six shared zones. Cycling four of them through
+         * three LRU slots used to reinflate them on every missing path. */
+        z->pin = 1;
         f = zone_file(p, z);
         if (f && ff_contains(f, name)) return f;
     }
@@ -940,10 +945,11 @@ static void cod4_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
         unsigned int pn = 0;
         zip_list(p->packs[i].zip, &part, &pn);
         for (j = 0; j < pn; j++) {
-            unsigned int k;
+            int k;
             int found = 0;
-            for (k = 0; k < n; k++) {
-                if (hxfs_strcasecmp(all[k], part[j]) == 0) {
+            /* zip_list is unique within one pack. Probe only higher priority indexes. */
+            for (k = p->count - 1; k > i; --k) {
+                if (zip_contains(p->packs[k].zip, part[j])) {
                     found = 1;
                     break;
                 }
@@ -953,7 +959,12 @@ static void cod4_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
                 char* copy;
                 if (n == cap) {
                     cap = cap ? cap * 2 : 16;
-                    all = (char**)realloc(all, cap * sizeof(char*));
+                    char** grown = (char**)realloc(all, cap * sizeof(char*));
+                    if (!grown) {
+                        zip_free_list(part, pn);
+                        goto done;
+                    }
+                    all = grown;
                 }
                 copy = (char*)malloc(len + 1);
                 if (copy) {
@@ -979,6 +990,7 @@ static void cod4_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
         memcpy(copy, p->bsps[i].vname, len + 1);
         all[n++] = copy;
     }
+done:
     *names = all;
     *count = n;
 }
@@ -1016,4 +1028,125 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->api.open_dir = cod4_open_dir;
     p->api.destroy = cod4_destroy;
     return &p->api;
+}
+
+static int HELIX_HOST_CALL cod4_vfs_create(void* userdata, void** instance) {
+    (void)userdata;
+    *instance = helix_asset_plugin_create();
+    return *instance != NULL;
+}
+
+static void HELIX_HOST_CALL cod4_vfs_destroy(void* userdata, void* instance) {
+    (void)userdata;
+    cod4_destroy(instance);
+}
+
+static int HELIX_HOST_CALL cod4_vfs_open(void* instance, const char* path) {
+    return cod4_open_dir(instance, path) > 0;
+}
+
+static void HELIX_HOST_CALL cod4_vfs_close(void* instance) {
+    cod4_close(instance);
+}
+
+static int HELIX_HOST_CALL cod4_vfs_verify(void* instance, const char* path, uint64_t* bytes) {
+    Cod4Plugin* p = (Cod4Plugin*)instance;
+    Cod4Bsp* map = find_bsp(p, path);
+    unsigned char* raw = NULL;
+    unsigned length = 0;
+    int i;
+    if (map) {
+        int ok;
+        if (!map->from_ff) return 0;
+        if (!read_whole(map->path, &raw, &length)) return -1;
+        ok = cod4_ff_verify(raw, length, bytes);
+        free(raw);
+        return ok ? 1 : -1;
+    }
+    for (i = p->count - 1; i >= 0; --i) {
+        if (!zip_contains(p->packs[i].zip, path)) continue;
+        if (!zip_read(p->packs[i].zip, path, &raw, &length)) return -1;
+        free(raw);
+        *bytes = length;
+        return 1;
+    }
+    return 0;
+}
+
+static int HELIX_HOST_CALL cod4_vfs_read(void* instance, const char* path,
+                                       unsigned char** bytes, uint32_t* size) {
+    unsigned int length = 0;
+    if (!cod4_contains(instance, path)) return 0;
+    if (!cod4_read(instance, path, bytes, &length)) return -1;
+    *size = length;
+    return 1;
+}
+
+static void HELIX_HOST_CALL cod4_vfs_free(void* instance, unsigned char* bytes) {
+    cod4_free_buf(instance, bytes);
+}
+
+static int HELIX_HOST_CALL cod4_vfs_enumerate(void* instance, hxVfsEmitFn emit, void* context) {
+    char** names = NULL;
+    unsigned int count = 0;
+    int ok = 1;
+    cod4_list(instance, &names, &count);
+    for (unsigned int i = 0; i < count; ++i) {
+        if (!emit(context, names[i])) {
+            ok = 0;
+            break;
+        }
+    }
+    cod4_free_list(instance, names, count);
+    return ok;
+}
+
+static int cod4_pack_setup(const hxHostFacade* host) {
+    static const char type[] = "cod4.install";
+    static const hxTypeProvider provider = {
+        HELIX_TYPE_PROVIDER_VERSION, sizeof(hxTypeProvider), NULL,
+        cod4_vfs_create, cod4_vfs_destroy
+    };
+    static const hxVfsOps ops = {
+        HELIX_VFS_OPS_VERSION, sizeof(hxVfsOps), cod4_vfs_open, cod4_vfs_close,
+        cod4_vfs_read, cod4_vfs_free, cod4_vfs_enumerate, cod4_vfs_verify
+    };
+    const hxVfsService* vfs;
+    const char* root;
+    if (!host || host->version != HELIX_HOST_FACADE_VERSION ||
+        host->struct_size < offsetof(hxHostFacade, vfs) + sizeof(host->vfs)) return 0;
+    vfs = host->vfs;
+    if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
+        vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
+        !vfs->mount || !vfs->register_provider) return 0;
+    if (host->struct_size >= offsetof(hxHostFacade, pack) + sizeof(host->pack)) {
+        const hxPackService* pack = host->pack;
+        if (pack && pack->struct_size >= offsetof(hxPackService, set_rules) + sizeof(pack->set_rules) && pack->set_rules) {
+            static const char kCod4Rules[] =
+                "quickmessage=quickmessage\n"
+                "keycmd=V:quickmessage\n"
+                "menus=ui_mp/menus.txt\n"
+                "viewmodel=fitstock:1,stockmaterial:images/me_metal_grey01_col\n"
+                "spawnclass=dm:mp_deathmatch_spawn,tdm:mp_teamdeathmatch_spawn\n"
+                "menu_roots=joinserver,createserver,options_multi,options_menu,mods_menu\n"
+                "iw3ui=1\n";
+            (void)pack->set_rules(pack->context, kCod4Rules);
+        }
+    }
+
+    root = getenv("HELIX_COD4_ROOT");
+    if (!root || !*root) root = "retail";
+    /* A listen server enters both roles. Reuse the server's existing mount. */
+    if (vfs->mount(vfs->context, type, root)) return 1;
+    return vfs->register_provider(vfs->context, type, &provider, &ops) &&
+           vfs->mount(vfs->context, type, root) != 0;
+}
+
+HXFS_EXPORT int HELIX_HOST_CALL helix_game_server(const hxHostFacade* host) {
+    return cod4_pack_setup(host);
+}
+
+HXFS_EXPORT int HELIX_HOST_CALL helix_game_client(const hxHostFacade* host) {
+    if (!cod4_pack_setup(host)) return 0;
+    return cod4_register_console(host);
 }

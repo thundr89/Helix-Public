@@ -9,6 +9,7 @@
  */
 
 #include "helix/fs/iasset_plugin.h"
+#include "../common/hxfs_v3_common.h"
 #include "zip_file.h"
 
 #include <stdio.h>
@@ -42,6 +43,7 @@ typedef struct {
     ZipFile** files;
     int count;
     int cap;
+    HxfsV3State v3;
 } HxfsIwd;
 
 static void hxfs_close_all(HxfsIwd* p) {
@@ -56,6 +58,7 @@ static void hxfs_close_all(HxfsIwd* p) {
     p->files = NULL;
     p->count = 0;
     p->cap = 0;
+    hxfs_v3_clear_file_layers(&p->v3);
 }
 
 static int hxfs_add_file(HxfsIwd* p, const char* path) {
@@ -72,6 +75,7 @@ static int hxfs_add_file(HxfsIwd* p, const char* path) {
         p->cap = ncap;
     }
     p->files[p->count++] = next;
+    hxfs_v3_push_file_layer(&p->v3, path);
     return 1;
 }
 
@@ -174,6 +178,7 @@ static int hxfs_contains(hxAssetPlugin* self, const char* name) {
     int i;
     if (!p) return 0;
     for (i = p->count - 1; i >= 0; i--) {
+        if (hxfs_v3_is_discarded(&p->v3, name, hxfs_v3_file_layer_at(&p->v3, i))) continue;
         if (zip_contains(p->files[i], name)) return 1;
     }
     return 0;
@@ -184,6 +189,7 @@ static int hxfs_read(hxAssetPlugin* self, const char* name, unsigned char** out_
     int i;
     if (!p) return 0;
     for (i = p->count - 1; i >= 0; i--) {
+        if (hxfs_v3_is_discarded(&p->v3, name, hxfs_v3_file_layer_at(&p->v3, i))) continue;
         if (zip_read(p->files[i], name, out_buf, out_size)) return 1;
     }
     return 0;
@@ -214,6 +220,7 @@ static void hxfs_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
         for (j = 0; j < tcount; j++) {
             unsigned int k;
             int found = 0;
+            if (hxfs_v3_is_discarded(&p->v3, tnames[j], hxfs_v3_file_layer_at(&p->v3, i))) continue;
             for (k = 0; k < all_count; k++) {
                 if (hxfs_strcasecmp(all_names[k], tnames[j]) == 0) {
                     found = 1;
@@ -247,17 +254,30 @@ static void hxfs_close(hxAssetPlugin* self) {
     hxfs_close_all((HxfsIwd*)self);
 }
 
+static void hxfs_set_layers(hxAssetPlugin* self, const char** paths, int count) {
+    HxfsIwd* p = (HxfsIwd*)self;
+    if (!p) return;
+    hxfs_v3_set_layers(&p->v3, paths, count);
+}
+
+static void hxfs_set_discard(hxAssetPlugin* self, const hxAssetDiscard* rules, int count) {
+    HxfsIwd* p = (HxfsIwd*)self;
+    if (!p) return;
+    hxfs_v3_set_discard(&p->v3, rules, count);
+}
+
 static void hxfs_destroy(hxAssetPlugin* self) {
     HxfsIwd* p = (HxfsIwd*)self;
     if (!p) return;
     hxfs_close_all(p);
+    hxfs_v3_free(&p->v3);
     free(p);
 }
 
 HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     HxfsIwd* p = (HxfsIwd*)calloc(1, sizeof(HxfsIwd));
     if (!p) return NULL;
-    p->api.api_version = HELIX_ASSET_PLUGIN_API_VERSION;
+    p->api.api_version = HELIX_ASSET_PLUGIN_API_LAYERS;
     p->api.format_name = "iwd";
     p->api.open = hxfs_open;
     p->api.contains = hxfs_contains;
@@ -268,6 +288,10 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->api.close = hxfs_close;
     p->api.open_many = hxfs_open_many;
     p->api.open_dir = hxfs_open_dir;
+    p->api.set_layers = hxfs_set_layers;
+    p->api.set_discard = hxfs_set_discard;
     p->api.destroy = hxfs_destroy;
     return &p->api;
 }
+
+HXFS_DEFINE_HOST_VFS_PROVIDER("iwd")

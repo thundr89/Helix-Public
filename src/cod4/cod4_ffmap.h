@@ -1,9 +1,11 @@
 #ifndef COD4_FFMAP_H
 #define COD4_FFMAP_H
+#include <stdint.h>
 
 /* PC fastfile (IWffu100) clipmap brushes -> Helix map text.
  * Draw triangles are the fallback when the brush array is absent.
  * The caller frees *out_buf. */
+int cod4_ff_verify(const unsigned char* data, unsigned size, uint64_t* bytes);
 int cod4_ff_to_hxmap(const unsigned char* data, unsigned int size, const char* map_name,
                      unsigned char** out_buf, unsigned int* out_size);
 

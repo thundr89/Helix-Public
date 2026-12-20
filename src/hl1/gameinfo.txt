@@ -1,0 +1,5 @@
+title "Half-Life"
+default_map "c1a0"
+pack "hl1_pack"
+sgame "hl1_sgame"
+asset_pack "1"

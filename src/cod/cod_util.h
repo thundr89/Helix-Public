@@ -1,5 +1,5 @@
 /*
- * Shared helpers for the modular hxfs_cod plugin.
+ * CoD names for the shared text helpers in src/iw.
  * Copyright (C) 2026 Helix-Public contributors
  *
  * This program is free software; you can redistribute it and/or modify
@@ -11,15 +11,9 @@
 #ifndef COD_UTIL_H
 #define COD_UTIL_H
 
-#include <string.h>
+#include "../iw/text.h"
 
-#if defined(_MSC_VER)
-#define cod_strcasecmp _stricmp
-#define cod_strdup _strdup
-#else
-#include <strings.h>
-#define cod_strcasecmp strcasecmp
-#define cod_strdup strdup
-#endif
+#define cod_strcasecmp iw_strcasecmp
+#define cod_strdup iw_strdup
 
 #endif /* COD_UTIL_H */

@@ -1,5 +1,5 @@
 /*
- * CoD1 xanim reader. Identifies an export or a binary clip; no frames.
+ * CoD1 xanim entry. The identifier lives in src/iw.
  * Copyright (C) 2026 Helix-Public contributors
  *
  * This program is free software; you can redistribute it and/or modify
@@ -11,21 +11,20 @@
 #ifndef XANIM_READ_H
 #define XANIM_READ_H
 
+#include "iw/xanim.h"
+
 #include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef enum XanimKind {
-    XANIM_NONE = 0,
-    XANIM_TEXT = 1,
-    XANIM_BINARY = 2
-} XanimKind;
+typedef IwXanimKind XanimKind;
+#define XANIM_NONE IW_XANIM_NONE
+#define XANIM_TEXT IW_XANIM_TEXT
+#define XANIM_BINARY IW_XANIM_BINARY
 
 XanimKind xanim_identify(const void* data, size_t size);
-
-/* Little-endian u16 version. 0 when the buffer is not a binary clip. */
 int xanim_binary_version(const void* data, size_t size);
 
 #ifdef __cplusplus

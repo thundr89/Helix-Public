@@ -28,6 +28,14 @@ void shader_note_invisible(const CodShaderFile* file);
 int shader_is_invisible(const char* name);
 const char* shader_skybox(const char* name);
 const char* shader_sunfile(const char* name);
+/* One note set belongs to one mounted archive. The process default remains
+ * for callers that do not push a set. Push and pop are paired. */
+typedef struct CodShaderNotes CodShaderNotes;
+CodShaderNotes* shader_notes_create(void);
+void shader_notes_clear(CodShaderNotes* notes);
+void shader_notes_destroy(CodShaderNotes* notes);
+int shader_notes_push(CodShaderNotes* notes);
+void shader_notes_pop(void);
 
 #ifdef __cplusplus
 }

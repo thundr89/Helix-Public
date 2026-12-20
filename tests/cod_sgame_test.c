@@ -6,12 +6,35 @@
 #include <string.h>
 #include <math.h>
 
-static int ai_trace_calls,ai_arc_calls;
+static int ai_sight_traces,ai_arc_calls;
 static int ai_buttons,ai_visible=1,ai_same_team,ai_client_buttons[64];
 static int ai_state(hxSGEngine* e,int id,hxSGBotState* out){(void)e;if(id>1)return 0;memset(out,0,sizeof(*out));out->health=100;out->team=ai_same_team?0:id;out->origin[0]=1000+id*300;out->origin[1]=2000;out->origin[2]=30;out->eye[0]=out->origin[0];out->eye[1]=2000;out->eye[2]=56;out->clip_ammo=0;out->reserve_ammo=10;return 1;}
-static int ai_trace(hxSGEngine* e,const float* a,const float* b,const float* c,const float* d,int mask,int ignore,hxSGTrace* out){(void)e;(void)a;(void)b;(void)c;(void)d;(void)mask;(void)ignore;ai_trace_calls++;if(c[0]==-2 && d[0]==2)ai_arc_calls++;memset(out,0,sizeof(*out));out->fraction=ai_visible?1.f:.2f;out->entity=-1;return 1;}
+static int ai_trace(hxSGEngine* e, const float* start, const float* end,
+                    const float* mins, const float* maxs, int mask, int ignore,
+                    hxSGTrace* out) {
+    (void)e;
+    (void)start;
+    (void)end;
+    (void)ignore;
+    /* The fixture also receives hull sweeps for navigation recovery. */
+    if (mask == 1 && !mins[0] && !mins[1] && !mins[2] && !maxs[0] && !maxs[1] && !maxs[2])
+        ai_sight_traces++;
+    if (mins[0] == -2 && maxs[0] == 2)
+        ai_arc_calls++;
+    memset(out, 0, sizeof(*out));
+    out->fraction = ai_visible ? 1.f : .2f;
+    out->entity = -1;
+    return 1;
+}
 static int ai_command(hxSGEngine* e,int id,int ms,int f,int r,int u,float p,float y,int buttons,int w){(void)e;(void)id;(void)ms;(void)f;(void)r;(void)u;(void)p;(void)y;(void)w;ai_buttons=buttons;if(id>=0&&id<64)ai_client_buttons[id]=buttons;return 1;}
 static int crowded_state(hxSGEngine* e,int id,hxSGBotState* out){(void)e;memset(out,0,sizeof(*out));out->health=100;out->team=id?1:0;out->origin[0]=out->eye[0]=id?1000-id*10:0;out->origin[2]=24;out->eye[2]=50;return 1;}
+/* CoD runs each slot's expensive decisions on alternating frames. Keep the
+ * fixtures independent of the process-wide parity left by earlier cases. */
+static void run_bot_decision(ZBotManager* manager, int time_ms) {
+    zbot_run_frame(manager, time_ms - 16);
+    zbot_run_frame(manager, time_ms);
+}
+
 static int grid_switches,grid_locked;
 static int grid_find(hxSGEngine* e,const char* key,const char* value,int* ids,int cap){
  (void)e;if(cap && ((!strcmp(key,"spawn_anchor")&&!strcmp(value,"1"))||(!strcmp(key,"targetname")&&!strcmp(value,"bombzone_A")))){ids[0]=!strcmp(key,"targetname");return 1;}return 0;
@@ -161,6 +184,14 @@ static void release(hxSGEngine* e,unsigned char* p){(void)e;free(p);}
 static const char* get(hxSGEngine* e,const char* n){(void)e;if(!strcmp(n,"g_gsc_runtime")){const char* mode=getenv("GSC_TEST_RUNTIME");return mode?mode:"";}return !strcmp(n,"g_gametype")?"dm":"";}
 static int use_triggered,trig_use_avail,ops_tested;static char trig_use_text[128];
 static void set(hxSGEngine* e,const char* n,const char* v){if(!strcmp(n,"g_gsc_runtime_active"))snprintf(runtime_active,sizeof(runtime_active),"%s",v);if(!strcmp(n,"g_gsc_linked"))runtime_linked=atoi(v);if(!strcmp(n,"ops_tested"))ops_tested=atoi(v);if(!strcmp(n,"archive_field_value"))archive_field_value=atoi(v);if(!strcmp(n,"look_hits"))look_hits=atoi(v);if(!strcmp(n,"plant_state"))plant_state=atoi(v);if(!strcmp(n,"use_triggered"))use_triggered=atoi(v);if(!strcmp(n,"ui_trigger_use_available"))trig_use_avail=atoi(v);if(!strcmp(n,"ui_trigger_use_text"))snprintf(trig_use_text,sizeof(trig_use_text),"%s",v);if(!strcmp(n,"script_score"))script_score=atoi(v);if(!strcmp(n,"reused_defined"))reused_defined=atoi(v);if(!strcmp(n,"old_alias_defined"))old_alias_defined=atoi(v);if(!strcmp(n,"deleted_defined"))deleted_defined=atoi(v);if(!strcmp(n,"deleted_field"))deleted_field=atoi(v);if(!strcmp(n,"r_fogEnd"))fog_end=(float)atof(v);if(!strcmp(n,"r_fogRed"))fog_red=(float)atof(v);if(!strcmp(n,"ui_default_use_key"))snprintf(use_default,sizeof(use_default),"%s",v);(void)e;if(!strcmp(n,"g_ambient"))snprintf(ambient,sizeof(ambient),"%s",v);if(!strcmp(n,"g_allies"))snprintf(allies,sizeof(allies),"%s",v);if(!strcmp(n,"g_axis"))snprintf(axis,sizeof(axis),"%s",v);}
+static int view_variants[64];
+static int write_player_variant(hxSGEngine* engine,int client,const hxSGPlayerState* input,hxSGPlayerState* output) {
+    (void)engine;
+    (void)output;
+    if(!input || !(input->mask & HX_PLAYER_VIEW_VARIANT)) return 0;
+    view_variants[client]=input->view_variant;
+    return 1;
+}
 static int teams[64],counts[64];static char inventories[64][3][64];
 static void set_team(hxSGEngine* e,int c,int t){(void)e;team=t;teams[c]=t;}
 static void take(hxSGEngine* e,int c){(void)e;counts[c]=0;}
@@ -204,7 +235,7 @@ static int native_find(hxSGEngine* e,const char* key,const char* value,int* ids,
 static void native_sound(hxSGEngine* e,const char* name,float x,float y,float z){
  (void)e;if(!strcmp(name,"minefield_click")&&x==0&&y==0&&z==0){mine_sounds++;return;}check(!strcmp(name,"native_sound")&&x==0&&y==0&&z==30,"GSC sound alias and entity position reach effects import");native_sounds++;}
 static void native_print(hxSGEngine* e,const char* text){(void)e;if(!strcmp(text,"native_print"))native_prints++;}
-int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_version=HELIX_SGAME_API_VERSION;imp.fs_read=read_script;imp.fs_free=release;imp.cvar_string=get;imp.cvar_set=set;imp.player_set_team=set_team;imp.player_take_weapons=take;imp.player_give_weapon=give;imp.precache_asset=icon_prepare;
+int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_version=HELIX_SGAME_API_VERSION;imp.fs_read=read_script;imp.fs_free=release;imp.cvar_string=get;imp.cvar_set=set;imp.player_set_team=set_team;imp.player_state=write_player_variant;imp.player_take_weapons=take;imp.player_give_weapon=give;imp.precache_asset=icon_prepare;
  check(g && g->api_version==HELIX_SGAME_API_VERSION,"SDK matches module");if(!g)return 1;
  /* The engine runs menu frames after DLL creation, before map init/imports. */
  g->run_frame(g,0);g->run_frame(g,16);g->client_disconnect(g,0);g->shutdown(g,0);
@@ -215,12 +246,16 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
  check(g->client_connect(g,0,"player")==0,"client accepted");g->client_begin(g,0);check(team==-1&&counts[0]==0,"client begins as unarmed spectator");
  check(g->console_command(g,"team axis"),"module handles command");check(team==1,"team command invokes engine import");
  check(counts[0]==3&&!strcmp(inventories[0][1],"mp40_mp"),"axis gets national primary pistol and grenade");
+ check(view_variants[0]==4,"axis view variant comes from the game module");
  g->client_begin(g,1);g->client_command(g,1,"team allies");g->client_command(g,1,"weapon thompson");
  check(!strcmp(inventories[1][1],"thompson_mp")&&!strcmp(inventories[0][1],"mp40_mp"),"client weapon choices remain independent");
+ check(view_variants[1]==1,"American allies use their own view variant");
  g->client_command(g,1,"weapon mp44");check(!strcmp(inventories[1][1],"thompson_mp"),"enemy weapon selection rejected");
  g->client_command(g,0,"team spectator");check(teams[0]==-1&&counts[0]==0,"spectator takes all weapons");
+ check(view_variants[0]==0,"spectator clears the view variant");
  g->client_command(g,0,"weapon mp44");check(counts[0]==0,"spectator weapon request rejected");
  g->client_command(g,0,"team axis");check(teams[0]==1&&counts[0]==3,"rejoining restores a playable loadout");
+ imp.player_state=NULL;
  g->init(g,NULL,&imp,"mp_two",1);check(!strcmp(ambient,"ambient_two")&&!allies[0]&&!axis[0],"map restart resets metadata and executes new main");g->run_frame(g,16);g->client_disconnect(g,0);g->shutdown(g,0);
  imp.entity_find=find_gun;imp.entity_key=gun_key;imp.trace=trace_floor;imp.player_view=player_view;imp.player_view_lock=player_lock;imp.player_hitscan=fire;imp.level_time_ms=clock_ms;imp.model_joint_angles=joint;
  view.health=100;view.grounded=1;view.origin[0]=view.eye[0]=-60;view.origin[2]=24;view.eye[2]=50;
@@ -322,15 +357,15 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
          ai_visible=0;zbot_run_frame(&mgr,1000);
          check(mgr.bots[0].enemy_client==-1,"occluded enemies do not engage combat or override navigation");
          check((ai_buttons&ZBOT_BTN_RELOAD)!=0 && !(ai_buttons&ZBOT_BTN_ATTACK),"empty bot clip requests reload without firing");
-         ai_visible=1;zbot_run_frame(&mgr,1050);
+         ai_visible=1;run_bot_decision(&mgr,1200);
          check(mgr.bots[0].enemy_client==1 && mgr.bots[0].enemy_last_pos[2]==48.f,"visible target uses host eye height");
-         ai_same_team=1;zbot_run_frame(&mgr,1100);check(mgr.bots[0].enemy_client==1,"deathmatch treats same-team slot values as opponents");
-         strcpy(mgr.gametype,"tdm");zbot_run_frame(&mgr,1150);check(mgr.bots[0].enemy_client==-1,"team deathmatch excludes teammates");ai_same_team=0;
-         api.bot_state=crowded_state;mgr.wp_count=0;mgr.bots[0].look_yaw=mgr.bots[0].look_pitch=0;ai_trace_calls=0;
-         mgr.bots[0].path_len=0;mgr.bots[0].unstuck_until_ms=0;mgr.bots[0].last_check_ms=1200;
-         zbot_run_frame(&mgr,1200);
+         ai_same_team=1;run_bot_decision(&mgr,2200);check(mgr.bots[0].enemy_client==1,"deathmatch treats same-team slot values as opponents");
+         strcpy(mgr.gametype,"tdm");run_bot_decision(&mgr,3200);check(mgr.bots[0].enemy_client==-1,"team deathmatch excludes teammates");ai_same_team=0;
+         api.bot_state=crowded_state;mgr.wp_count=0;mgr.bots[0].look_yaw=mgr.bots[0].look_pitch=0;ai_sight_traces=0;
+         mgr.bots[0].path_len=0;mgr.bots[0].unstuck_until_ms=0;mgr.bots[0].last_check_ms=4200;
+         run_bot_decision(&mgr,4200);
          check(mgr.bots[0].enemy_client==63,"crowded server chooses nearest visible enemy in slot 63");
-         check(ai_trace_calls==1,"nearest-first sensing uses one sight trace when nearest enemy is visible");
+         check(ai_sight_traces==1,"nearest-first sensing uses one sight trace when nearest enemy is visible");
          mgr.bots[0].active=0;
          disconnect_manager=&mgr;bot_disconnect_calls=0;mgr.bots[1].active=1;
          zbot_client_disconnect(&mgr,1);
@@ -406,7 +441,7 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
          check(m->bots[2].role==ZBOT_ROLE_DEFEND_OBJ && m->bots[3].role==ZBOT_ROLE_DEFEND_OBJ && m->bots[2].goal_wp!=m->bots[4].goal_wp,"other defenders cover approaches rather than crowd bomb");
          check(zbot_voice_order(m,2,"fall_back") && m->bots[4].order_kind==0,"urgent defuse overrides conflicting retreat radio order");
          tactical_states[4].health=0;m->next_plan_ms=0;zbot_run_frame(m,8000);check(m->defuser>=0 && m->defuser!=first_defuser,"dead defuser is replaced by a living teammate");
-         tactical_states[0].health=100;zbot_run_frame(m,20000);check(m->bots[0].order_kind==0,"temporary radio order expires and returns to objective plan");
+         tactical_states[0].health=100;run_bot_decision(m,20000);check(m->bots[0].order_kind==0,"temporary radio order expires and returns to objective plan");
          api.cvar_string=tactical_cvar;tactical_skill="high";zbot_run_frame(m,20050);
          check(m->bots[0].skill==ZBOT_SKILL_PRO && m->bots[2].skill==ZBOT_SKILL_PRO,"live skill cvar updates already connected bots");
          strcpy(m->gametype,"dm");check(!zbot_voice_order(m,5,"follow_me"),"deathmatch radio does not command opposing players as teammates");
@@ -421,14 +456,15 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
          tactical_states[63].origin[0]=tactical_states[63].eye[0]=-600;
          tactical_states[0].origin[2]=tactical_states[63].origin[2]=24;tactical_states[0].eye[2]=tactical_states[63].eye[2]=50;
          m->bots[0].active=m->bots[0].joined=m->bots[0].was_alive=1;m->bots[0].enemy_client=-1;
-         zbot_run_frame(m,1000);check(m->bots[0].enemy_client==-1,"rear enemy in slot 63 is outside the vision cone");
-         zbot_hear_sound(m,63,sound,900);zbot_run_frame(m,1050);
+         run_bot_decision(m,1000);check(m->bots[0].enemy_client==-1,"rear enemy in slot 63 is outside the vision cone");
+         zbot_hear_sound(m,63,sound,900);run_bot_decision(m,1050);
          check(m->bots[0].heard_until_ms>1050 && m->bots[0].enemy_client==-1 && !(ai_buttons&ZBOT_BTN_ATTACK),"near rear sound turns attention without identifying or shooting an unseen enemy");
-         m->bots[0].heard_until_ms=0;m->bots[0].look_yaw=180;tactical_states[63].eye[2]=2000;zbot_run_frame(m,1075);
+         m->bots[0].heard_until_ms=0;m->bots[0].look_yaw=180;tactical_states[63].eye[2]=2000;run_bot_decision(m,1160);
          check(m->bots[0].enemy_client==-1,"vision cone also excludes enemies far above the view");tactical_states[63].eye[2]=50;
-         m->bots[0].look_yaw=180;zbot_run_frame(m,1100);check(m->bots[0].enemy_client==63,"turning to a visible enemy acquires high client slots");
          {float p[3]={-600,0,24};zbot_add_waypoint(m,p,0,-1);}
-         m->bots[0].next_sighting_ms=0;zbot_run_frame(m,1150);check(m->heat[0][0]>0 && m->heat[1][0]==0,"only observing team learns an enemy hotspot");
+         m->bots[0].look_yaw=180;run_bot_decision(m,1300);
+         check(m->bots[0].enemy_client==63,"turning to a visible enemy acquires high client slots");
+         check(m->heat[0][0]>0 && m->heat[1][0]==0,"only observing team learns an enemy hotspot");
          {float heat=m->heat[0][0];zbot_restart_round(m);check(m->heat[0][0]>heat*.79f,"hotspot evidence survives round restart");}
          m->bots[0].enemy_client=-1;m->bots[0].heard_until_ms=0;ai_visible=0;
          zbot_hear_sound(m,63,sound,900);check(m->bots[0].heard_until_ms==0,"wall attenuation prevents distant sound detection");
@@ -438,10 +474,10 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
          m->wp_count=0;m->bots[0].heard_until_ms=0;m->bots[0].was_alive=1;m->bots[0].look_yaw=0;
          for(i=0;i<3;i++){float p[3]={i*300.f,0,24};zbot_add_waypoint(m,p,0,-1);}
          zbot_link_waypoints(m);m->heat[0][2]=80;api.player_weapon=grid_weapon;api.player_weapon_name=hearing_weapon;
-         zbot_run_frame(m,3000);check(m->bots[0].grenade_phase==1,"learned hotspot selects an opening grenade without a visible enemy");
-         tactical_states[0].weapon_name="fraggrenade_mp";zbot_run_frame(m,3050);
+         run_bot_decision(m,3000);check(m->bots[0].grenade_phase==1,"learned hotspot selects an opening grenade without a visible enemy");
+         tactical_states[0].weapon_name="fraggrenade_mp";run_bot_decision(m,3050);
          check(m->bots[0].grenade_phase==2 && (ai_buttons&ZBOT_BTN_ATTACK),"selected grenade pulls its pin through real attack input");
-         zbot_run_frame(m,3400);check(m->bots[0].grenade_phase==3 && !(ai_buttons&ZBOT_BTN_ATTACK),"grenade release clears attack before returning to primary");
+         run_bot_decision(m,3400);check(m->bots[0].grenade_phase==3 && !(ai_buttons&ZBOT_BTN_ATTACK),"grenade release clears attack before returning to primary");
          m->bots[0].grenade_phase=0;m->bots[0].next_grenade_ms=0;tactical_states[1].health=100;tactical_states[1].origin[0]=600;
          zbot_run_frame(m,5000);check(m->bots[0].grenade_phase==0,"nearby teammate vetoes hotspot grenade");
          tactical_states[1].health=0;ai_visible=0;m->bots[0].next_grenade_ms=0;zbot_run_frame(m,8000);
@@ -471,7 +507,7 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
          for(i=0;i<3;i++){float p[3]={i==2?2000.f:i*400.f,0,24};zbot_add_waypoint(m,p,i==2?ZBOT_WP_OBJECTIVE:0,-1);}
          m->waypoints[0].edge_count=1;m->waypoints[0].edges[0]=1;m->waypoints[0].dists[0]=400;m->sites[0]=2;m->site_count=1;
          m->bots[0].active=m->bots[0].joined=m->bots[0].was_alive=1;m->bots[0].enemy_client=-1;
-         zbot_run_frame(m,1000);check(m->bots[0].goal_wp==2 && m->bots[0].path_len==2 && m->bots[0].path[1]==1,"unreachable objective uses reachable staging point without replacing real bombsite");
+         run_bot_decision(m,1000);check(m->bots[0].goal_wp==2 && m->bots[0].path_len==2 && m->bots[0].path[1]==1,"unreachable objective uses reachable staging point without replacing real bombsite");
          m->bots[0].path_idx=m->bots[0].path_len;tactical_states[0].origin[0]=400;tactical_states[0].eye[0]=400;zbot_run_frame(m,2000);
          check(!(ai_client_buttons[0]&ZBOT_BTN_USE),"attacker at fallback endpoint does not stop forever planting outside bombzone");
          tactical_states[0].origin[0]=tactical_states[0].eye[0]=0;m->bots[0].path_len=2;m->bots[0].path_idx=1;m->bots[0].path[0]=0;m->bots[0].path[1]=1;m->bots[0].last_check_ms=2000;memset(m->bots[0].last_check_pos,0,sizeof(m->bots[0].last_check_pos));m->bots[0].last_check_pos[2]=24;
@@ -480,7 +516,7 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
          strcpy(m->gametype,"tdm");m->site_count=0;m->wp_count=0;memset(m->bots,0,sizeof(m->bots));
          m->wp_count=2000;memset(m->waypoints,0,2000*sizeof(m->waypoints[0]));for(i=0;i<2000;i++){m->waypoints[i].origin[0]=600+(i%40)*4;m->waypoints[i].origin[1]=(i/40)*4;m->waypoints[i].origin[2]=24;m->heat[0][i]=80;}
          for(i=0;i<2;i++){m->bots[i].active=m->bots[i].joined=m->bots[i].was_alive=1;m->bots[i].client_num=i;m->bots[i].enemy_client=-1;}
-         api.player_weapon=grid_weapon;api.player_weapon_name=hearing_weapon;ai_visible=0;ai_trace_calls=ai_arc_calls=0;
+         api.player_weapon=grid_weapon;api.player_weapon_name=hearing_weapon;ai_visible=0;ai_sight_traces=ai_arc_calls=0;
          zbot_run_frame(m,5000);check(ai_arc_calls<=4 && m->grenade_checks_this_frame==1,"thousands of occluded hot cells and multiple bots have a bounded grenade trace budget");
          check(m->nav_plans_this_frame<=2,"route planning is limited per simulation frame");ai_visible=1;free(m);
      }

@@ -7,12 +7,8 @@
 extern "C" {
 #endif
 
-typedef struct {
-    char name[9];
-    unsigned int filepos;
-    unsigned int size;
-} DoomLump;
-
+#include "../wad/wad_file.h"
+typedef Wad1Entry DoomLump;
 typedef struct {
     unsigned char* data;
     size_t size;

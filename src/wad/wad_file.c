@@ -42,6 +42,8 @@ typedef struct {
 struct WadFile {
     unsigned char* bytes;
     size_t length;
+    Wad1Entry* directory;
+    unsigned int directory_count;
     WadLump* lumps;
     int count;
 };
@@ -206,6 +208,11 @@ static WadFile* wad_parse_owned(unsigned char* bytes, size_t len) {
     if ((size_t)dirofs > len) return wad_fail(w);
     if (num > 0 && (len - (size_t)dirofs) / (size_t)entsize < (size_t)num) return wad_fail(w);
 
+    if (kind == WAD_KIND_WAD1) {
+        w->directory = (Wad1Entry*)calloc((size_t)num + 1, sizeof(Wad1Entry));
+        if (!w->directory) return wad_fail(w);
+        w->directory_count = num;
+    }
     w->lumps = (WadLump*)calloc((size_t)num + 1u, sizeof(WadLump));
     if (num > 0 && !w->lumps) return wad_fail(w);
     out = 0;
@@ -225,6 +232,9 @@ static WadFile* wad_parse_owned(unsigned char* bytes, size_t len) {
         if (kind == WAD_KIND_WAD1) {
             size = wad_rd_u32(e + 4);
             disksize = size;
+            memcpy(w->directory[i].name, e + 8, 8);
+            w->directory[i].filepos = filepos;
+            w->directory[i].size = size;
             wad_copy_raw_name(raw, sizeof(raw), e + 8, 8);
         } else {
             disksize = wad_rd_u32(e + 4);
@@ -347,8 +357,21 @@ WadFile* wad_open_file(const char* path) {
     return wad_parse_owned(buf, (size_t)sz);
 }
 
+int wad_take_wad1(WadFile* w, unsigned char** data, size_t* length,
+                  Wad1Entry** entries, unsigned int* count) {
+    if (!w || !w->directory || !data || !length || !entries || !count) return 0;
+    *data = w->bytes;
+    *length = w->length;
+    *entries = w->directory;
+    *count = w->directory_count;
+    w->bytes = NULL;
+    w->directory = NULL;
+    return 1;
+}
+
 void wad_close(WadFile* w) {
     if (!w) return;
+    free(w->directory);
     free(w->bytes);
     free(w->lumps);
     free(w);

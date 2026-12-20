@@ -554,6 +554,8 @@ static const char* known_model_image(const char* name) {
     if (strcmp(tail, "mtl_grey_oak") == 0) return "tree_grey_oak_col";
     if (strcmp(tail, "mtl_folding_table_metal") == 0) return "folding_table_color";
     if (strcmp(tail, "mtl_pine") == 0) return "pine02_col";
+    if (strcmp(tail, "mtl_sign_shakar") == 0) return "me_sign_shakar";
+    if (strcmp(tail, "mtl_cafe_light_on") == 0) return "cafe_light_col";
     if (strcmp(tail, "gfx_floodlight_beam_godray85") == 0 || strcmp(tail, "gfx_spotlight_lensflare_godray50") == 0)
         return "godray_streak";
     return NULL;
@@ -565,6 +567,8 @@ static const ColorMap* color_row(const ColorMap* colors, unsigned n, const char*
 static int decorate_model_image(const char* image, const ColorMap* row, char* out, int cap) {
     char path[120];
     int n, tinted;
+    // FastFile marks references to shared images with a leading comma.
+    if (image && image[0] == ',') ++image;
     if (!image || !image[0] || !out || cap < 16) return 0;
     if (strncmp(image, "images/", 7) == 0 || strncmp(image, "textures/", 9) == 0)
         snprintf(path, sizeof(path), "%s", image);
@@ -2058,7 +2062,7 @@ static int append_entities(Buf* b, const unsigned char* data, unsigned ent_n, co
             }
             if (anchor && bn > 0 && block[bn - 1] == '}' && bn < cap) {
                 int add = snprintf(block + bn - 1, (size_t)cap - (bn - 1),
-                                   "\"spawn_anchor\" \"1\"\n\"cod_classname\" \"%s\"\n}", anchor);
+                                   "\"spawn_anchor\" \"1\"\n\"source_classname\" \"%s\"\n}", anchor);
                 if (add < 0 || (unsigned)add >= cap - (bn - 1)) {
                     free(block);
                     return 0;
@@ -2677,6 +2681,9 @@ static int emit_clip_brushes(Buf* b, const WorldGeom* w, int hide) {
             clip_mat_name(w->cmats, w->cmat_n, (short)rd_u16(br + 36u + s * 2u), name, sizeof(name));
             if (strcmp(mat_tail(name), "ladder") == 0) ladder = 1;
         }
+        // A trigger can also carry SOLID in the source clip map. It is an
+        // entity volume, and must not be emitted as world collision.
+        if (contents & 0x08000000) continue;
         if (contents & 0x800) continue;
         if ((contents & 0x10011) == 0 && !ladder) continue;
         if (!finite_f(x0) || !finite_f(y0) || !finite_f(z0) || !finite_f(x1) || !finite_f(y1) || !finite_f(z1)) continue;
@@ -3242,6 +3249,26 @@ static int inflate_zlib(const unsigned char* src, unsigned slen, unsigned char**
     *out = buf;
     *olen = (unsigned)s.total_out;
     return 1;
+}
+
+/* Consume the complete zlib stream, including its Adler-32 trailer, without
+ * building a render mesh or retaining the decompressed zone. */
+int cod4_ff_verify(const unsigned char* data, unsigned size, uint64_t* bytes) {
+    unsigned char scratch[32768];
+    z_stream stream = {0};
+    int status;
+    if (!data || !bytes || size < 16 || memcmp(data, "IWffu100", 8) || rd_u32(data + 8) != 5) return 0;
+    stream.next_in = (Bytef*)data + 12;
+    stream.avail_in = size - 12;
+    if (inflateInit(&stream) != Z_OK) return 0;
+    do {
+        stream.next_out = scratch;
+        stream.avail_out = sizeof(scratch);
+        status = inflate(&stream, Z_NO_FLUSH);
+    } while (status == Z_OK && stream.total_out <= FF_ZONE_MAX);
+    *bytes = stream.total_out;
+    inflateEnd(&stream);
+    return status == Z_STREAM_END && *bytes >= 64 && *bytes <= FF_ZONE_MAX;
 }
 
 int cod4_ff_to_hxmap(const unsigned char* data, unsigned int size, const char* map_name, unsigned char** out_buf,

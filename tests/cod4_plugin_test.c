@@ -8,11 +8,13 @@
  * (at your option) any later version.
  */
 #include "helix/fs/iasset_plugin.h"
+#include "helix/game/ihost_facade.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
+#include "../src/cod4/cod4_ffmap.h"
 
 #if defined(_WIN32)
 #include <direct.h>
@@ -23,6 +25,8 @@
 #endif
 
 extern hxAssetPlugin* helix_asset_plugin_create(void);
+extern int HELIX_HOST_CALL helix_game_server(const hxHostFacade*);
+extern int HELIX_HOST_CALL helix_game_client(const hxHostFacade*);
 
 static int g_fails;
 
@@ -105,6 +109,55 @@ static int write_stored(const char* path,const char* name,const char* data) {
     return write_stored_bytes(path,name,data,(unsigned)strlen(data));
 }
 
+static int HELIX_HOST_CALL capture_provider(void* context, const char* type,
+                                          const hxTypeProvider* provider, const hxVfsOps* ops) {
+    hxVfsOps* captured = context;
+    void* instance = NULL;
+    unsigned char* bytes = NULL;
+    uint32_t size = 0;
+    CHECK(strcmp(type, "cod4.install") == 0);
+    CHECK(captured->open == NULL);
+    *captured = *ops;
+    CHECK(provider->create(provider->userdata, &instance) == 1);
+    if (!instance) return 0;
+    CHECK(ops->open(instance, "cod4_plugin_test_tmp") == 1);
+    CHECK(ops->read(instance, "images/white.iwi", &bytes, &size) == 1);
+    CHECK(size == 3 && bytes && memcmp(bytes, "loc", 3) == 0);
+    ops->free_buffer(instance, bytes);
+    CHECK(ops->read(instance, "missing.wav", &bytes, &size) == 0);
+    ops->close(instance);
+    provider->destroy(provider->userdata, instance);
+    return 1;
+}
+
+static uint64_t HELIX_HOST_CALL mount_provider(void* context, const char* type, const char* path) {
+    const hxVfsOps* captured = context;
+    const char* configured = getenv("HELIX_COD4_ROOT");
+    CHECK(strcmp(type, "cod4.install") == 0);
+    CHECK(strcmp(path, configured && *configured ? configured : "retail") == 0);
+    return captured->open != NULL;
+}
+
+static void test_pack_entries(void) {
+    hxVfsOps captured = {0};
+    hxVfsService vfs = {0};
+    hxHostFacade host = {0};
+    host.version = HELIX_HOST_FACADE_VERSION;
+    host.struct_size = sizeof(host);
+    host.vfs = &vfs;
+    vfs.version = HELIX_VFS_SERVICE_VERSION;
+    vfs.struct_size = sizeof(vfs);
+    vfs.context = &captured;
+    vfs.register_provider = capture_provider;
+    vfs.mount = mount_provider;
+    CHECK(helix_game_server(&host) == 1);
+    CHECK(helix_game_client(&host) == 1);
+    captured.open = NULL;
+    CHECK(helix_game_client(&host) == 1);
+    vfs.struct_size = offsetof(hxVfsService, mount);
+    CHECK(helix_game_server(&host) == 0);
+}
+
 static void test_stock_order_skips_mods(void) {
     const char* root = "cod4_plugin_test_tmp";
     hxAssetPlugin* plug;
@@ -136,6 +189,7 @@ static void test_stock_order_skips_mods(void) {
     CHECK(plug->open_dir(plug, "cod4_plugin_test_tmp/Mods/promod") == 0);
     CHECK(plug->contains(plug, "images/white.iwi") == 0);
     plug->destroy(plug);
+    test_pack_entries();
 
     remove("cod4_plugin_test_tmp/main/iw_00.iwd");
     remove("cod4_plugin_test_tmp/main/iw_02.iwd");
@@ -420,6 +474,17 @@ static void test_zone_name(void) {
 }
 
 int main(int argc, char** argv) {
+    {
+        unsigned char zone[65536] = {0}, ff[1024] = "IWffu100";
+        uLongf len = sizeof(ff) - 12;
+        uint64_t bytes = 0;
+        ff[8] = 5;
+        CHECK(compress(ff + 12, &len, zone, sizeof(zone)) == Z_OK);
+        CHECK(cod4_ff_verify(ff, (unsigned)len + 12, &bytes) && bytes == sizeof(zone));
+        CHECK(!cod4_ff_verify(ff, (unsigned)len + 11, &bytes));
+        ff[len + 11] ^= 1;
+        CHECK(!cod4_ff_verify(ff, (unsigned)len + 12, &bytes));
+    }
     if(argc==5 && !strcmp(argv[1],"--read")) {
         hxAssetPlugin* plug=helix_asset_plugin_create();unsigned char* data=NULL;unsigned n=0;int ok=0;FILE* out;
         if(!plug)return 1;

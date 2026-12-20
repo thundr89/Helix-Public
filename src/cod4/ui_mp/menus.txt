@@ -1,0 +1,6 @@
+{
+    loadMenu { "ui_mp/cod4_original.hxmenu" }
+    loadMenu { "ui/settings_video.hxmenu" }
+    loadMenu { "ui/settings_sound.hxmenu" }
+    loadMenu { "ui/settings_input.hxmenu" }
+}

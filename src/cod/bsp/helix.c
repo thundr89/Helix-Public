@@ -666,7 +666,7 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                         strcmp(mapped_class, "info_player_start") == 0) {
                         sb_append(&sb, "entity {\n");
                         sb_append_f(&sb, "  \"classname\" \"%s\"\n", mapped_class);
-                        sb_append_f(&sb, "  \"cod_classname\" \"%s\"\n", classname);
+                        sb_append_f(&sb, "  \"source_classname\" \"%s\"\n", classname);
                         sb_append(&sb,"  \"spawn_anchor\" \"1\"\n");
                         if(origin[0])sb_append_f(&sb,"  \"cod_origin\" \"%s\"\n",origin);
                         if (origin[0]) {
@@ -724,7 +724,7 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                             if(!strcmp(w,"kar98ksniper"))w="kar98k_sniper";
                             if(!strcmp(w,"mosinnagant"))w="mosin_nagant";
                             if(!strcmp(w,"mosinnagantsniper"))w="mosin_nagant_sniper";
-                            sb_append_f(&sb,"  \"classname\" \"item_weapon_native\"\n  \"cod_classname\" \"%s\"\n  \"weapon\" \"%s_mp\"\n  \"runtime_only\" \"0\"\n",classname,w);
+                            sb_append_f(&sb,"  \"classname\" \"item_weapon_native\"\n  \"source_classname\" \"%s\"\n  \"weapon\" \"%s_mp\"\n  \"runtime_only\" \"0\"\n",classname,w);
                             sb_append(&sb,"  \"drop_to_floor\" \"1\"\n");
                         }
                         if(model[0]=='*') {

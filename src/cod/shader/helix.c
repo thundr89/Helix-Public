@@ -13,45 +13,97 @@
 #include "emit.h"
 #include "cod_util.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #define INVISIBLE_MAX 256
-static char g_invisible[INVISIBLE_MAX][128];
-static int g_invisible_n = 0;
-static char g_sky_names[256][128],g_sky_boxes[256][128],g_sun_files[256][128];static int g_sky_count;
-const char* shader_skybox(const char* name){int i;for(i=0;i<g_sky_count;i++)if(!strcmp(name,g_sky_names[i]))return g_sky_boxes[i];return "";}
+struct CodShaderNotes {
+    char invisible[INVISIBLE_MAX][128];
+    int invisible_n;
+    char sky_names[256][128];
+    char sky_boxes[256][128];
+    char sun_files[256][128];
+    int sky_count;
+};
 
-const char* shader_sunfile(const char* name){int i;for(i=0;i<g_sky_count;i++)if(!strcmp(name,g_sky_names[i]))return g_sun_files[i];return "";}
+static CodShaderNotes g_shader_default;
+static CodShaderNotes* g_shader_stack[8];
+static int g_shader_depth = 0;
+
+static CodShaderNotes* notes_current(void) {
+    return g_shader_depth ? g_shader_stack[g_shader_depth - 1] : &g_shader_default;
+}
+
+CodShaderNotes* shader_notes_create(void) {
+    return (CodShaderNotes*)calloc(1, sizeof(CodShaderNotes));
+}
+
+void shader_notes_clear(CodShaderNotes* notes) {
+    if (!notes) return;
+    memset(notes, 0, sizeof(*notes));
+}
+
+void shader_notes_destroy(CodShaderNotes* notes) {
+    free(notes);
+}
+
+int shader_notes_push(CodShaderNotes* notes) {
+    if (!notes || g_shader_depth >= 8) return 0;
+    g_shader_stack[g_shader_depth++] = notes;
+    return 1;
+}
+
+void shader_notes_pop(void) {
+    if (g_shader_depth) g_shader_depth--;
+}
+
+const char* shader_skybox(const char* name){
+    CodShaderNotes* notes = notes_current();
+    int i;
+    if (!name) return "";
+    for(i=0;i<notes->sky_count;i++)if(!strcmp(name,notes->sky_names[i]))return notes->sky_boxes[i];
+    return "";
+}
+
+const char* shader_sunfile(const char* name){
+    CodShaderNotes* notes = notes_current();
+    int i;
+    if (!name) return "";
+    for(i=0;i<notes->sky_count;i++)if(!strcmp(name,notes->sky_names[i]))return notes->sun_files[i];
+    return "";
+}
 
 void shader_note_invisible(const CodShaderFile* file) {
+    CodShaderNotes* notes = notes_current();
     int i;
     if (!file) return;
     for (i = 0; i < file->count; i++) {
         int k;
         int seen = 0;
         if(file->shaders[i].skybox[0]){
-            for(k=0;k<g_sky_count;k++)if(!strcmp(g_sky_names[k],file->shaders[i].name))break;
-            if(k<256){snprintf(g_sky_names[k],128,"%s",file->shaders[i].name);snprintf(g_sky_boxes[k],128,"%s",file->shaders[i].skybox);snprintf(g_sun_files[k],128,"%s",file->shaders[i].sunfile);if(k==g_sky_count)g_sky_count++;}
+            for(k=0;k<notes->sky_count;k++)if(!strcmp(notes->sky_names[k],file->shaders[i].name))break;
+            if(k<256){snprintf(notes->sky_names[k],128,"%s",file->shaders[i].name);snprintf(notes->sky_boxes[k],128,"%s",file->shaders[i].skybox);snprintf(notes->sun_files[k],128,"%s",file->shaders[i].sunfile);if(k==notes->sky_count)notes->sky_count++;}
         }
         if (!file->shaders[i].invisible || !file->shaders[i].name[0]) continue;
-        for (k = 0; k < g_invisible_n; k++) {
-            if (strcmp(g_invisible[k], file->shaders[i].name) == 0) {
+        for (k = 0; k < notes->invisible_n; k++) {
+            if (strcmp(notes->invisible[k], file->shaders[i].name) == 0) {
                 seen = 1;
                 break;
             }
         }
-        if (seen || g_invisible_n >= INVISIBLE_MAX) continue;
-        strncpy(g_invisible[g_invisible_n], file->shaders[i].name, 127);
-        g_invisible[g_invisible_n][127] = '\0';
-        g_invisible_n++;
+        if (seen || notes->invisible_n >= INVISIBLE_MAX) continue;
+        strncpy(notes->invisible[notes->invisible_n], file->shaders[i].name, 127);
+        notes->invisible[notes->invisible_n][127] = '\0';
+        notes->invisible_n++;
     }
 }
 
 int shader_is_invisible(const char* name) {
+    CodShaderNotes* notes = notes_current();
     int i;
     if (!name || !name[0]) return 0;
-    for (i = 0; i < g_invisible_n; i++) {
-        if (strcmp(g_invisible[i], name) == 0) return 1;
+    for (i = 0; i < notes->invisible_n; i++) {
+        if (strcmp(notes->invisible[i], name) == 0) return 1;
     }
     return 0;
 }
@@ -68,6 +120,8 @@ static void image_path(const char* in, char* out, size_t cap) {
     if (!out || cap == 0) return;
     out[0] = '\0';
     if (!in) return;
+    /* Retail shader image paths can be rooted at the virtual archive. */
+    while (*in == '/' || *in == '\\') ++in;
     for (i = 0; in[i] && i + 1 < cap; i++) out[i] = (in[i] == '\\') ? '/' : in[i];
     out[i] = '\0';
 }

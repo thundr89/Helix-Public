@@ -174,6 +174,8 @@ target_include_directories(hxfs_iwd_test PRIVATE
 target_link_libraries(hxfs_iwd_test PRIVATE ZLIB::ZLIB)
 
 set(HXFS_COD4_SOURCES
+    src/cod4/cod4_settings.c
+    src/cod4/cod4_console.c
     src/cod4/cod4_iwi_wavelet.c
     ${HXFS_ZIP_CORE}
     src/ff/ff_file.c
@@ -181,12 +183,17 @@ set(HXFS_COD4_SOURCES
     src/cod4/cod4_ffmap.c
     src/cod4/hxfs_cod4.c)
 
-add_library(hxfs_cod4 SHARED ${HXFS_COD4_SOURCES})
+add_library(hxfs_cod4 SHARED ${HXFS_COD4_SOURCES} src/cod4/cod4_handshake.c)
 target_include_directories(hxfs_cod4 PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/zip"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/ff")
-target_link_libraries(hxfs_cod4 PRIVATE ZLIB::ZLIB)
+if(WIN32 AND ZLIB_STATIC_LIB)
+    target_include_directories(hxfs_cod4 PRIVATE ${ZLIB_INCLUDE_DIRS})
+    target_link_libraries(hxfs_cod4 PRIVATE "${ZLIB_STATIC_LIB}")
+else()
+    target_link_libraries(hxfs_cod4 PRIVATE ZLIB::ZLIB)
+endif()
 set_target_properties(hxfs_cod4 PROPERTIES
     PREFIX ""
     OUTPUT_NAME "hxfs_cod4"
@@ -196,6 +203,14 @@ if(WIN32)
     target_compile_definitions(hxfs_cod4 PRIVATE HXFS_COD4_EXPORTS)
 endif()
 hx_deploy_module(hxfs_cod4 cod4)
+add_custom_command(TARGET hxfs_cod4 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/gameinfo.txt"
+        "${HELIX_ENGINE_BUILD}/cod4/gameinfo.txt"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${HELIX_ENGINE_BUILD}/cod4/ui_mp"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui_mp/menus.txt"
+        "${HELIX_ENGINE_BUILD}/cod4/ui_mp/menus.txt")
 
 add_executable(hxfs_cod4_test
     tests/cod4_plugin_test.c
@@ -210,6 +225,42 @@ if(NOT WIN32)
     target_link_libraries(hxfs_cod4_test PRIVATE m)
 endif()
 add_test(NAME hxfs_cod4_test COMMAND hxfs_cod4_test)
+
+add_executable(cod4_settings_test tests/cod4_settings_test.c src/cod4/cod4_settings.c)
+target_include_directories(cod4_settings_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+add_test(NAME cod4_settings_test COMMAND cod4_settings_test)
+
+add_executable(cod4_console_test tests/cod4_console_test.c src/cod4/cod4_console.c src/cod4/cod4_settings.c)
+target_include_directories(cod4_console_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+add_test(NAME cod4_console_test COMMAND cod4_console_test)
+
+add_executable(iw_sound_test tests/iw_sound_test.c src/iw/sound.c)
+target_include_directories(iw_sound_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod")
+add_test(NAME iw_sound_test COMMAND iw_sound_test)
+
+add_executable(iw_bsp_test tests/iw_bsp_test.c src/iw/bsp.c)
+target_include_directories(iw_bsp_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME iw_bsp_test COMMAND iw_bsp_test)
+
+add_executable(iw_shader_test tests/iw_shader_test.c src/iw/shader.c)
+target_include_directories(iw_shader_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod")
+add_test(NAME iw_shader_test COMMAND iw_shader_test)
+
+add_executable(iw_xanim_test tests/iw_xanim_test.c src/iw/xanim.c)
+target_include_directories(iw_xanim_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME iw_xanim_test COMMAND iw_xanim_test)
+
+add_executable(iw_menu_test tests/iw_menu_test.c src/iw/menu.c)
+target_include_directories(iw_menu_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME iw_menu_test COMMAND iw_menu_test)
 
 set(HXFS_FF_SOURCES
     src/ff/ff_file.c
@@ -250,15 +301,18 @@ add_test(NAME hxfs_ff_test COMMAND hxfs_ff_test)
 set(HXFS_COD_SOURCES
     ${HXFS_ZIP_CORE}
     src/cod/archive/archive.c
+    src/iw/bsp.c
     src/cod/bsp/read.c
     src/cod/bsp/names.c
     src/cod/bsp/helix.c
     src/cod/xmodel/read.c
     src/cod/xmodel/helix.c
+    src/iw/xanim.c
     src/cod/xanim/read.c
     src/cod/xanim/helix.c
-    src/cod/sound/read.c
+    src/iw/sound.c
     src/cod/sound/helix.c
+    src/iw/menu.c
     src/cod/ui/read.c
     src/cod/ui/helix.c
     src/cod/gsc/read.c
@@ -266,6 +320,7 @@ set(HXFS_COD_SOURCES
     src/cod/gsc/vm.c
     src/cod/gsc/compile.c
     src/cod/gsc/frontend.c
+    src/iw/shader.c
     src/cod/shader/read.c
     src/cod/shader/helix.c
     src/cod/cache.c
@@ -275,6 +330,7 @@ set(HXFS_COD_SOURCES
 add_library(hxfs_cod SHARED ${HXFS_COD_SOURCES})
 target_include_directories(hxfs_cod PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/zip"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cod")
 if(WIN32 AND ZLIB_STATIC_LIB)
@@ -293,12 +349,28 @@ if(WIN32)
     target_compile_definitions(hxfs_cod PRIVATE HXFS_COD_EXPORTS)
 endif()
 hx_deploy_module(hxfs_cod hxcod)
+hx_deploy_module(hxfs_cod cod2003)
+set(HX_COD2003_CONTENT "${HELIX_ENGINE_INCLUDE}/../cod2003")
+if(EXISTS "${HX_COD2003_CONTENT}/gameinfo.txt")
+    set_property(TARGET hxfs_cod APPEND PROPERTY LINK_DEPENDS "${HX_COD2003_CONTENT}/gameinfo.txt")
+    add_custom_command(TARGET hxfs_cod POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${HX_COD2003_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/cod2003/gameinfo.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${HX_COD2003_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/cod2003/ui"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${HX_COD2003_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/hxcod/gameinfo.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${HX_COD2003_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/hxcod/ui"
+        VERBATIM)
+endif()
 
 add_executable(hxfs_cod_test
     tests/hxfs_cod_test.c
     ${HXFS_COD_SOURCES})
 target_include_directories(hxfs_cod_test PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/zip"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cod")
 target_link_libraries(hxfs_cod_test PRIVATE ZLIB::ZLIB)
@@ -330,6 +402,7 @@ if(WIN32)
     target_compile_definitions(cod_sgame PRIVATE)
 endif()
 hx_deploy_module(cod_sgame hxcod)
+hx_deploy_module(cod_sgame cod2003)
 
 # Modular True Combat (ET 2.60b) plugin: hxfs_tc.dll
 set(HXFS_TC_SOURCES
@@ -362,6 +435,14 @@ if(WIN32)
     target_compile_definitions(hxfs_tc PRIVATE HXFS_TC_EXPORTS)
 endif()
 hx_deploy_module(hxfs_tc hxtc)
+set(HX_TC_GAMEINFO "${HELIX_ENGINE_INCLUDE}/../hxtc/gameinfo.txt")
+if(EXISTS "${HX_TC_GAMEINFO}")
+    set_property(TARGET hxfs_tc APPEND PROPERTY LINK_DEPENDS "${HX_TC_GAMEINFO}")
+    add_custom_command(TARGET hxfs_tc POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${HX_TC_GAMEINFO}" "${HELIX_ENGINE_BUILD}/hxtc/gameinfo.txt"
+        VERBATIM)
+endif()
 
 add_executable(hxfs_tc_test
     tests/hxfs_tc_test.c
@@ -454,15 +535,22 @@ endif()
 # -- Counter-Strike 1.6 (hxfs_cs16) -----------------------------------------
 set(HXFS_CS16_SOURCES
     src/cs16/plugin.c
-    src/cs16/cs16_bsp.c
-    src/cs16/cs16_wad.c
-    src/cs16/cs16_mdl.c
+    src/goldsrc/bsp.c
+    src/goldsrc/mdl.c
+    src/goldsrc/miptex.c
+    src/goldsrc/pak_file.c
+    src/goldsrc/sky.c
+    src/goldsrc/spr.c
+    src/goldsrc/walk.c
+    src/goldsrc/wad_textures.c
     src/wad/wad_file.c)
 
 add_library(hxfs_cs16 SHARED ${HXFS_CS16_SOURCES})
 target_include_directories(hxfs_cs16 PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cs16"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/wad")
 set_target_properties(hxfs_cs16 PROPERTIES
     PREFIX ""
@@ -476,11 +564,14 @@ hx_deploy_module(hxfs_cs16 cs16)
 
 add_library(cs16_sgame SHARED
     src/cs16/sgame.c
+    src/cs16/cs16_weapon.c
+    src/goldsrc/gametype.c
     src/cod/bot/zbot.c
     src/cod/bot/cod_nav.c)
 target_include_directories(cs16_sgame PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cs16")
 set_target_properties(cs16_sgame PROPERTIES
     PREFIX ""
@@ -491,6 +582,101 @@ if(UNIX)
     target_link_libraries(cs16_sgame PRIVATE m)
 endif()
 hx_deploy_module(cs16_sgame cs16)
+
+add_library(cs16_cgame SHARED src/cs16/cgame.c src/cs16/cs16_menu.c)
+target_include_directories(cs16_cgame PRIVATE "${HELIX_ENGINE_INCLUDE}")
+set_target_properties(cs16_cgame PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
+hx_deploy_module(cs16_cgame cs16)
+
+add_executable(cs16_plugin_test
+    tests/cs16_plugin_test.c
+    ${HXFS_CS16_SOURCES})
+target_include_directories(cs16_plugin_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cs16"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/wad")
+if(UNIX)
+    target_link_libraries(cs16_plugin_test PRIVATE m)
+endif()
+add_test(NAME cs16_plugin_test COMMAND cs16_plugin_test)
+
+add_executable(goldsrc_test
+    tests/goldsrc_test.c
+    src/goldsrc/bsp.c
+    src/goldsrc/mdl.c
+    src/goldsrc/miptex.c
+    src/goldsrc/pak_file.c
+    src/goldsrc/sky.c
+    src/goldsrc/spr.c
+    src/goldsrc/walk.c)
+target_include_directories(goldsrc_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc")
+if(UNIX)
+    target_link_libraries(goldsrc_test PRIVATE m)
+endif()
+add_test(NAME goldsrc_test COMMAND goldsrc_test)
+
+add_executable(goldsrc_mdl_test
+    tests/goldsrc_mdl_test.c
+    src/goldsrc/mdl.c)
+target_include_directories(goldsrc_mdl_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc")
+if(UNIX)
+    target_link_libraries(goldsrc_mdl_test PRIVATE m)
+endif()
+add_test(NAME goldsrc_mdl_test COMMAND goldsrc_mdl_test)
+
+add_executable(cs16_buy_test
+    tests/cs16_buy_test.c
+    src/cs16/cs16_weapon.c
+    src/cs16/cs16_menu.c)
+target_include_directories(cs16_buy_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cs16")
+if(UNIX)
+    target_link_libraries(cs16_buy_test PRIVATE m)
+endif()
+add_test(NAME cs16_buy_test COMMAND cs16_buy_test)
+
+add_executable(cs16_gametype_test
+    tests/cs16_gametype_test.c
+    src/goldsrc/gametype.c)
+target_include_directories(cs16_gametype_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc")
+if(UNIX)
+    target_link_libraries(cs16_gametype_test PRIVATE m)
+endif()
+add_test(NAME cs16_gametype_test COMMAND cs16_gametype_test)
+
+add_executable(cs16_sgame_test
+    tests/cs16_sgame_test.c
+    src/cs16/sgame.c
+    src/cs16/cs16_weapon.c
+    src/goldsrc/gametype.c
+    src/cod/bot/zbot.c
+    src/cod/bot/cod_nav.c)
+target_include_directories(cs16_sgame_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/goldsrc"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cs16")
+if(UNIX)
+    target_link_libraries(cs16_sgame_test PRIVATE m)
+endif()
+add_test(NAME cs16_sgame_test COMMAND cs16_sgame_test)
+
+add_executable(cs16_pack_setup_test
+    tests/cs16_pack_setup_test.c
+    src/cs16/cs16_pack.c)
+target_include_directories(cs16_pack_setup_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}")
+add_test(NAME cs16_pack_setup_test COMMAND cs16_pack_setup_test)
 
 add_library(cs16_pack SHARED
     src/cs16/cs16_pack.c)
@@ -507,20 +693,11 @@ if(UNIX)
 endif()
 hx_deploy_module(cs16_pack cs16)
 
-add_executable(cs16_mdl_test
-    tests/cs16_mdl_test.c
-    src/cs16/cs16_mdl.c)
-target_include_directories(cs16_mdl_test PRIVATE
-    "${HELIX_ENGINE_INCLUDE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/cs16")
-if(UNIX)
-    target_link_libraries(cs16_mdl_test PRIVATE m)
-endif()
-
 # -- DOOM + DOOM II (hxfs_doom + doom_sgame) --------------------------------
 set(HXFS_DOOM_SOURCES
     src/doom/plugin.c
     src/doom/doom_wad.c
+    src/wad/wad_file.c
     src/doom/doom_map.c
     src/doom/doom_tex.c)
 
@@ -537,6 +714,11 @@ if(UNIX)
     target_link_libraries(hxfs_doom PRIVATE m)
 endif()
 hx_deploy_module(hxfs_doom doom)
+add_custom_command(TARGET hxfs_doom POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/doom/gameinfo.txt"
+        "${HELIX_ENGINE_BUILD}/doom/gameinfo.txt"
+    VERBATIM)
 
 add_library(doom_sgame SHARED src/doom/sgame.c)
 target_include_directories(doom_sgame PRIVATE "${HELIX_ENGINE_INCLUDE}")
@@ -550,7 +732,26 @@ if(UNIX)
 endif()
 hx_deploy_module(doom_sgame doom)
 
-# -- Half-Life 1 (hl1_sgame) ------------------------------------------------
+# -- Half-Life 1 (hl1_pack + hl1_sgame) -------------------------------------
+add_library(hl1_pack SHARED
+    src/hl1/pack.c
+    src/goldsrc/bsp.c
+    src/goldsrc/miptex.c
+    src/goldsrc/pak_file.c
+    src/goldsrc/sky.c
+    src/goldsrc/walk.c)
+target_include_directories(hl1_pack PRIVATE "${HELIX_ENGINE_INCLUDE}" src)
+set_target_properties(hl1_pack PROPERTIES PREFIX "" C_VISIBILITY_PRESET hidden)
+if(UNIX)
+    target_link_libraries(hl1_pack PRIVATE m)
+endif()
+hx_deploy_module(hl1_pack hl1)
+add_custom_command(TARGET hl1_pack POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/hl1/gameinfo.txt"
+        "${HELIX_ENGINE_BUILD}/hl1/gameinfo.txt"
+    VERBATIM)
+
 add_library(hl1_sgame SHARED src/hl1/sgame.c)
 target_include_directories(hl1_sgame PRIVATE "${HELIX_ENGINE_INCLUDE}")
 set_target_properties(hl1_sgame PROPERTIES

@@ -49,8 +49,7 @@ void cod_set_player_body(const char* xmodel) {
     snprintf(g_player_body, sizeof(g_player_body), "%s", xmodel);
 }
 
-/* CoD viewmodels point along +X. Helix view space is +Z forward, +Y up. */
-static int rewrite_view_basis(unsigned char** buf, unsigned int* size) {
+static int rewrite_obj_basis(unsigned char** buf, unsigned int* size, int view_basis) {
     const char* p;
     const char* end;
     char* out;
@@ -75,8 +74,12 @@ static int rewrite_view_basis(unsigned char** buf, unsigned int* size) {
             if (line[0] == 'v' && line[1] == 'n' && line[2] == ' ') vn = 1;
             if ((vn || (line[0] == 'v' && line[1] == ' ')) &&
                 sscanf(line + (vn ? 3 : 2), "%f %f %f", &x, &y, &z) == 3) {
-                /* Same P as cod_view_basis_rigid: CoD +Y becomes -right. */
-                snprintf(line, sizeof(line), vn ? "vn %.6g %.6g %.6g" : "v %.6g %.6g %.6g", -y, z, x);
+                const char* fmt = vn ? "vn %.6g %.6g %.6g" : "v %.6g %.6g %.6g";
+                if (view_basis)
+                    /* CoD +X is forward. Helix view space uses +Z forward and +Y up. */
+                    snprintf(line, sizeof(line), fmt, -y, z, x);
+                else
+                    snprintf(line, sizeof(line), fmt, x, -z, y);
                 src = line;
                 slen = strlen(line);
             }
@@ -187,6 +190,7 @@ static int xmodel_export_lod(const CodArchive* ar, const char* name,const char* 
         free(xm);
         return 0;
     }
+    const int player_body = strncmp(name, "xmodel/playerbody_", 18) == 0;
     cod_xmodel_set_keep_hands(strstr(name, "viewmodel") != NULL);
     if(idle){pose_weapon(ar,idle,up);if(g_motion_anim)cod_xmodel_overlay_anim_frame(g_motion_anim,g_motion_size,g_motion_frame);if(gun)cod_xmodel_remove_anim_bone("tag_weapon");}
     else if (strstr(name, "viewmodel_hands_whermact"))
@@ -209,6 +213,15 @@ static int xmodel_export_lod(const CodArchive* ar, const char* name,const char* 
             pt = NULL;
             psz = 0;
         }
+        /* A reduced character mesh still needs its own bind transforms.
+           Without them its surfaces collapse around the local origin. */
+        if (player_body && i > 0 && psz < 6) {
+            free(pt);
+            free(sf);
+            pt = NULL;
+            sf = NULL;
+            continue;
+        }
         cod_xmodel_set_export_rig(strstr(name,"viewmodel")==NULL && psz>=6);
         ok = cod_xmodel_to_obj(xm, xsz, sf, ssz, pt, psz, &obj, &osz);
         cod_xmodel_set_export_rig(0);
@@ -229,12 +242,25 @@ static int xmodel_export_lod(const CodArchive* ar, const char* name,const char* 
     free(xm);
     if (!best) return 0;
     if(!export_model_lighting(ar,&best,&best_sz)){free(best);return 0;}
-    if (strstr(name, "viewmodel")) rewrite_view_basis(&best, &best_sz);
+    if (strstr(name, "viewmodel"))
+        rewrite_obj_basis(&best, &best_sz, 1);
+    /* The retail MP40's two reduced meshes omit the base model's +90 degree
+       bind rotation around X. Match the base world model before placement. */
+    if ((requested_lod == 1 || requested_lod == 2) &&
+        !cod_strcasecmp(name, "xmodel/weapon_mp40") &&
+        !rewrite_obj_basis(&best, &best_sz, 0)) {
+        free(best);
+        return 0;
+    }
     if(requested_lod<0 && !strstr(name,"viewmodel")){
         CodEmit metadata;
         if(!cod_emit_init(&metadata)){free(best);return 0;}
         if(!cod_emit_fmt(&metadata,"%.*s",(int)best_sz,best)){cod_emit_free(&metadata);free(best);return 0;}
         for(i=1;i<nslots;i++)if(slots[i].name[0]){
+            if (player_body) {
+                snprintf(parts, sizeof(parts), "xmodelparts/%s", slots[i].name);
+                if (!cod_archive_contains(ar, parts)) continue;
+            }
             if(!cod_emit_fmt(&metadata,"\n# hx_lod %g %s.hxlod%d\n",slots[i-1].distance>0?slots[i-1].distance:(float)(i*600),name,i)){cod_emit_free(&metadata);free(best);return 0;}
         }
         free(best);if(!cod_emit_take(&metadata,&best,&best_sz)){cod_emit_free(&metadata);return 0;}
