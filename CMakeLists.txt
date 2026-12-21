@@ -352,7 +352,10 @@ hx_deploy_module(hxfs_cod hxcod)
 hx_deploy_module(hxfs_cod cod2003)
 set(HX_COD2003_CONTENT "${HELIX_ENGINE_INCLUDE}/../cod2003")
 if(EXISTS "${HX_COD2003_CONTENT}/gameinfo.txt")
-    set_property(TARGET hxfs_cod APPEND PROPERTY LINK_DEPENDS "${HX_COD2003_CONTENT}/gameinfo.txt")
+    set_property(TARGET hxfs_cod APPEND PROPERTY LINK_DEPENDS
+        "${HX_COD2003_CONTENT}/gameinfo.txt"
+        "${HX_COD2003_CONTENT}/ui/scoreboard.menu"
+        "${HX_COD2003_CONTENT}/ui/weapon_switch.menu")
     add_custom_command(TARGET hxfs_cod POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "${HX_COD2003_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/cod2003/gameinfo.txt"

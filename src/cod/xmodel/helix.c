@@ -191,7 +191,6 @@ static int xmodel_export_lod(const CodArchive* ar, const char* name,const char* 
         return 0;
     }
     const int player_body = strncmp(name, "xmodel/playerbody_", 18) == 0;
-    cod_xmodel_set_keep_hands(strstr(name, "viewmodel") != NULL);
     if(idle){pose_weapon(ar,idle,up);if(g_motion_anim)cod_xmodel_overlay_anim_frame(g_motion_anim,g_motion_size,g_motion_frame);if(gun)cod_xmodel_remove_anim_bone("tag_weapon");}
     else if (strstr(name, "viewmodel_hands_whermact"))
         pose_mp44_hands(ar);
@@ -237,7 +236,6 @@ static int xmodel_export_lod(const CodArchive* ar, const char* name,const char* 
         best_sz = osz;
         break;
     }
-    cod_xmodel_set_keep_hands(0);
     cod_xmodel_set_anim_pose(NULL, 0);
     free(xm);
     if (!best) return 0;
@@ -411,6 +409,14 @@ int cod_weapon_catalog(const CodArchive* ar,unsigned char** output,unsigned* siz
             16+i,arsenal_names[i],display,!strcmp(class_name,"pistol")?1:!strcmp(type,"grenade")?2:0,
             !strcmp(type,"grenade")?2:!strcmp(type,"projectile")?1:0,world,sound,scope,up[0]!=0);
         cod_emit_fmt(&out,"class \"%s\"\n",class_name);
+        const char* icons[] = {"hudIcon", "killIcon", "modeIcon"};
+        for (unsigned j = 0; j < sizeof(icons) / sizeof(icons[0]); ++j) {
+            char icon[192];
+            weapon_value(raw, n, icons[j], icon, sizeof(icon));
+            if (icon[0] && icon[strspn(icon, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@/.-")] == 0) {
+                cod_emit_fmt(&out, "%s \"%s\"\n", icons[j], icon);
+            }
+        }
         {const char* keys[]={"damage","meleeDamage","meleeTime","fireTime","semiAuto","clipSize","maxAmmo","startAmmo","dropTime","raiseTime","altDropTime","altRaiseTime","reloadTime","reloadEmptyTime","rechamberTime","hipSpreadStandMin","adsSpread","projectileSpeed","explosionRadius","explosionInnerDamage","fuseTime","adsTransInTime","adsTransOutTime","adsZoomFov","segmentedReload","reloadStartTime","clipOnly"};unsigned k;
         for(k=0;k<sizeof(keys)/sizeof(keys[0]);k++)cod_emit_fmt(&out,"%s %.9g\n",keys[k],view_weapon_number(raw,n,keys[k],0));}
         {char reticle[64];weapon_value(raw,n,"adsOverlayReticle",reticle,sizeof(reticle));cod_emit_fmt(&out,"reticle \"%s\"\n",reticle);}
@@ -538,5 +544,6 @@ int cod_weapon_view_checksum(const CodArchive* ar,const char* path,unsigned* che
         }
     }
     if(!strcmp(asset,"motion.bin"))hash^=0x4D4F5434u;
+    else if (!strcmp(asset, "hands.obj") || !strcmp(asset, "gun.obj")) hash ^= 0x4D415431u;
     *checksum=hash;return 1;
 }

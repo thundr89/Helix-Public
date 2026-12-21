@@ -77,7 +77,6 @@ typedef struct {
 
 static char g_mats[64][160];
 static int g_nmat = 0;
-static int g_keep_hands = 0;
 static CodXmodelBoneRule g_bone_rule = {1, 0};
 
 #define XANIM_POSE_MAX 128
@@ -94,7 +93,6 @@ typedef struct {
 static XanimPoseBone g_pose[XANIM_POSE_MAX];
 static int g_pose_count = 0;
 
-void cod_xmodel_set_keep_hands(int keep) { g_keep_hands = keep ? 1 : 0; }
 
 void cod_xmodel_set_bone_rule(CodXmodelBoneRule rule) { g_bone_rule = rule; }
 
@@ -1447,23 +1445,6 @@ static void store_mat(const char* pick) {
     g_nmat++;
 }
 
-static void sort_mats_non_hand_first(void) {
-    char temp[64][160];
-    int n = 0;
-    int i;
-    for (i = 0; i < g_nmat; i++) {
-        if (!strstr(g_mats[i], "hand")) {
-            memcpy(temp[n++], g_mats[i], sizeof(temp[0]));
-        }
-    }
-    for (i = 0; i < g_nmat; i++) {
-        if (strstr(g_mats[i], "hand")) {
-            memcpy(temp[n++], g_mats[i], sizeof(temp[0]));
-        }
-    }
-    memcpy(g_mats, temp, sizeof(temp));
-}
-
 static void shader_names(const unsigned char* p, size_t size) {
     char raw[64][160];
     int i;
@@ -1472,7 +1453,6 @@ static void shader_names(const unsigned char* p, size_t size) {
     if (!p) return;
     n = cod_xmodel_skin_names(p, size, raw, 64);
     for (i = 0; i < n; i++) store_mat(raw[i]);
-    if (g_keep_hands) sort_mats_non_hand_first();
 }
 
 static int emit_text(const char* text, size_t size, Xsb* sb) {

@@ -44,7 +44,6 @@ typedef struct CodXmodelLod {
 int cod_xmodel_lod_slots(const void* data, size_t size, CodXmodelLod* out, int cap);
 
 /* Viewmodels keep a hand skin. Body models drop it when another skin exists. */
-void cod_xmodel_set_keep_hands(int keep);
 void cod_xmodel_set_export_rig(int enabled);
 int cod_xanim_generic(const void* data,size_t size,unsigned char** out,unsigned* length);
 

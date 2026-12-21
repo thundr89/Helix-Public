@@ -651,7 +651,6 @@ static void test_xmodel_skin_order(void) {
     expect(count == 2, "two lod skins");
     expect(strcmp(names[0], "metal@ford.dds") == 0, "file order");
     expect(strcmp(names[1], "metal@fordhub.dds") == 0, "second skin kept");
-    cod_xmodel_set_keep_hands(0);
     expect(cod_xmodel_to_obj(xm, n, surf, sizeof(surf), NULL, 0, &obj, &sz) == 1, "prop convert");
     expect(obj && strstr((const char*)obj, "usemtl skins/metal@ford.dds\n") != NULL, "first skin");
     expect(obj && strstr((const char*)obj, "characterhand") == NULL, "prop path does not sort");
@@ -662,14 +661,12 @@ static void test_xmodel_skin_order(void) {
     expect(obj && strstr((const char*)obj, "usemtl skins/unbound.png\n") != NULL, "unbound");
     free(obj);
     obj = NULL;
-    hands[0] = "body@characterhand.dds";
-    hands[1] = "viewmodel@bar_body.dds";
+    hands[0] = "viewhands@hand.dds";
+    hands[1] = "viewsleeves_new.tga";
     n = write_skin_xmodel(xm, sizeof(xm), hands, 2);
-    cod_xmodel_set_keep_hands(1);
     expect(cod_xmodel_to_obj(xm, n, surf, sizeof(surf), NULL, 0, &obj, &sz) == 1, "viewmodel skins");
-    expect(obj && strstr((const char*)obj, "usemtl skins/viewmodel@bar_body.dds\n") != NULL, "hand sorted behind flag");
+    expect(obj && strstr((const char*)obj, "usemtl skins/viewhands@hand.dds\n") != NULL, "viewmodel surface keeps first source skin");
     free(obj);
-    cod_xmodel_set_keep_hands(0);
     report("test_xmodel_skin_order", before);
 }
 
@@ -2012,7 +2009,6 @@ static void test_xmodel_bind_apply(void) {
     put_f32(parts + 7, 4.f);
     put_f32(parts + 11, 5.f);
     put_f32(parts + 15, 6.f);
-    cod_xmodel_set_keep_hands(0);
     put_u16(xm, 14);
 
     fill_one_tri(surf);

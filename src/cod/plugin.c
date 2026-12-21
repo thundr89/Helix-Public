@@ -743,7 +743,7 @@ static int dependency_text(const CodArchive* archive, const char* name, unsigned
             cursor=next?next+1:NULL;
             if (ends_ci(key,"Model")) ok=dependency_asset(&out,"model",value);
             else if (ends_ci(key,"Sound")) ok=dependency_asset(&out,"sound",value);
-            else if (ends_ci(key,"Shader") || strcmp(key,"hudIcon")==0 || strcmp(key,"ammoCounterIcon")==0) ok=dependency_asset(&out,"shader",value);
+            else if (ends_ci(key,"Shader") || strcmp(key,"hudIcon")==0 || strcmp(key,"killIcon")==0 || strcmp(key,"modeIcon")==0 || strcmp(key,"ammoCounterIcon")==0) ok=dependency_asset(&out,"shader",value);
             else if (ends_ci(key,"Effect")) ok=dependency_asset(&out,"fx",value);
             else if (ends_ci(key,"Anim") && value[0]) { snprintf(path,sizeof(path),"xanim/%s",value);ok=dependency_asset(&out,"data",path); }
             else if (strcmp(key,"altWeapon")==0) ok=dependency_asset(&out,"weapon",value);
@@ -812,11 +812,14 @@ static void append_sun_profile(CodPlugin* p,unsigned char** bytes,unsigned int* 
     cod_emit_free(&extra);
 }
 
+static const char world_decal_shader[] = "materials/cod-world-decal-types.shader";
+
 static int cod_contains(hxAssetPlugin* self, const char* name) {
     CodPlugin* p = (CodPlugin*)self;
     char cands[3][256];
     int n, i;
     if (!p || !p->archive || !name) return 0;
+    if (!strcmp(name, world_decal_shader)) return 1;
     {size_t len=strlen(name);if(starts_ci(name,"xmodel/") && len>7 && len<300 && !strncmp(name+len-7,".hxlod",6) && name[len-1]>='1' && name[len-1]<='3'){
         char model[300];unsigned crc;memcpy(model,name,len-7);model[len-7]=0;return cod_archive_checksum(p->archive,model,&crc);
     }}
@@ -951,6 +954,34 @@ static int voice_definitions(unsigned char** out_buf, unsigned int* out_size) {
     return cod_emit_take(&e, out_buf, out_size);
 }
 
+static int emit_world_decal_shader(const CodArchive* archive, unsigned char** out, unsigned int* size) {
+    char** names = NULL;
+    unsigned int count = 0;
+    CodEmit emit;
+    if (!cod_emit_init(&emit)) return 0;
+    cod_archive_list(archive, &names, &count);
+    int ok = 1;
+    for (unsigned int i = 0; i < count; ++i) {
+        const char* path = names[i];
+        const char* base = strrchr(path, '/');
+        if (ok && base && starts_ci(path, "textures/") &&
+            (starts_ci(base + 1, "decal_clamp@") || starts_ci(base + 1, "decal_clampx@") ||
+             starts_ci(base + 1, "decal_clampy@")) &&
+            (ends_ci(path, ".dds") || ends_ci(path, ".tga") || ends_ci(path, ".png") || ends_ci(path, ".jpg")) &&
+            path[strspn(path, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@/.-")] == '\0') {
+            const int length = (int)(strlen(path) - 4);
+            // The retail world .stype variants use source-over and polygonOffset.
+            ok = cod_emit_fmt(&emit, "material %.*s {\n  albedo_map %.*s\n  blend alpha\n  polygonOffset\n}\n",
+                              length, path, length, path);
+        }
+        free(names[i]);
+    }
+    free(names);
+    if (ok) ok = cod_emit_take(&emit, out, size);
+    if (!ok) cod_emit_free(&emit);
+    return ok;
+}
+
 static int cod_read_mounted(hxAssetPlugin* self, const char* name,
                     unsigned char** out_buf, unsigned int* out_size) {
     CodPlugin* p = (CodPlugin*)self;
@@ -958,6 +989,7 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
     unsigned char* raw = NULL;
     unsigned int rsz = 0;
     if (!p || !p->archive || !name || !out_buf || !out_size) return 0;
+    if (!strcmp(name, world_decal_shader)) return emit_world_decal_shader(p->archive, out_buf, out_size);
     if(cod_bot_virtual_exists(name))return cod_bot_virtual_read(name,out_buf,out_size);
     if (!strcmp(name,"ui/cvars.hxdefaults")) {
         int ok;cod_archive_read(p->archive,"default_mp.cfg",&raw,&rsz);
@@ -1004,17 +1036,6 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
             " itemDef { type label rect 16 445 608 14 cvar \"ui_spectator_previous_text\" textHeight 11 textalign center forecolor .8 .8 .75 1 cvarTest \"ui_spectator_hud\" showCvar \"1\" cvarTest2 \"ui_spectator_follow_allowed\" showCvar2 \"1\" }\n"
             " itemDef { type label rect 16 460 608 14 cvar \"ui_spectator_stop_text\" textHeight 11 textalign center forecolor .8 .8 .75 1 cvarTest \"ui_spectator_hud\" showCvar \"1\" cvarTest2 \"ui_spectator_free_allowed\" showCvar2 \"1\" }\n"
             "}\n"
-            "menuDef { name \"scoreboard\" hud 1 visible 0 spectatorMode 1 rect 129 52 382 380 backcolor 0 0 0 0\n"
-            " itemDef { type label rect 0 0 382 24 cvar \"ui_scoreboard_gametype\" textHeight 16 forecolor 1 1 1 1 }\n"
-            " itemDef { type label rect 0 24 382 16 cvar \"ui_map_title\" textHeight 13 forecolor .8 .8 .75 1 }\n"
-            " itemDef { type label rect 0 42 382 16 cvar \"ui_hostname\" textHeight 11 forecolor .7 .7 .65 1 }\n"
-            " itemDef { type label rect 0 62 382 1 backcolor 1 1 1 .25 }\n"
-            " itemDef { type label rect 175.72 66 61.12 14 text \"@CGAME_SB_SCORE\" textHeight 12 textalign right }\n"
-            " itemDef { type label rect 236.84 66 76.4 14 text \"@CGAME_SB_DEATHS\" textHeight 12 textalign right }\n"
-            " itemDef { type label rect 313.24 66 68.76 14 text \"@CGAME_SB_PING\" textHeight 12 textalign right }\n"
-            " itemDef { name \"scores\" type listbox rect 0 80 382 294 feeder \"scores\" tableColumns 4 175.72 61.12 76.4 68.76 rowHeight 14 headingHeight 24 decoration 1 textHeight 12 backcolor 0 0 0 0 focuscolor .6 .6 .45 .22 }\n"
-            " itemDef { type label rect 0 379 382 1 backcolor 1 1 1 .25 }\n"
-            "}\n"
             ;
         *out_size = sizeof(text) - 1; *out_buf = (unsigned char*)malloc(sizeof(text));
         if (!*out_buf) return 0; memcpy(*out_buf, text, sizeof(text)); return 1;
@@ -1052,6 +1073,7 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
         unsigned crc = 0;
         int have = cod_archive_checksum(p->archive, name, &crc);
         crc^=0x52494735u; /* Character LODs require bind-pose data. */
+        if (strstr(name, "viewmodel")) crc ^= 0x4D415431u; /* Preserve source skin order. */
         if (have && cache_try(name, crc, out_buf, out_size)) return 1;
         if (!xmodel_to_helix(p->archive, name, out_buf, out_size)) return 0;
         if (have) cache_save(name, crc, *out_buf, *out_size);
@@ -1210,6 +1232,14 @@ static int cod_collect_names(hxAssetPlugin* self, char*** names, unsigned int* c
     if (!p || !p->archive) return 0;
 
     cod_archive_list(p->archive, &src, &scount);
+    if (scount) {
+        cap = 32;
+        items = (char**)malloc(cap * sizeof(char*));
+        if (!items) goto fail;
+        items[0] = cod_strdup(world_decal_shader);
+        if (!items[0]) goto fail;
+        total = 1;
+    }
     for (j = 0; j < scount; j++) {
         char alias[256];
         char* s;
@@ -1408,7 +1438,7 @@ static int cod_pack_setup(const hxHostFacade* host) {
                 "quickmessage=quickmessage\n"
                 "keycmd=V:quickmessage\n"
                 "playercmd=team,weapon\n"
-                "menu=ui_mp/wm_quickmessage.menu\n"
+                "menu=ui_mp/wm_quickmessage.menu,ui/scoreboard.menu,ui/weapon_switch.menu\n"
                 "menus=ui_mp/menus.txt\n"
                 "nation=cvar:g_allies,team:1:4,british:2,russian:3,default:1\n"
                 "teamhud=cvar:g_team,negative:spectator,1:axis,default:allies\n"

@@ -2219,8 +2219,10 @@ static void sg_init(hxServerGame* self, hxSGEngine* eng, hxSGImports* imp, const
         imp->cvar_set(eng,"ui_scoreboard_sort_team_score","1");
         imp->cvar_set(eng,"ui_scoreboard_player_singular","CGAME_SB_PLAYER");
         imp->cvar_set(eng,"ui_scoreboard_player_plural","CGAME_SB_PLAYERS");
-        imp->cvar_set(eng,"ui_scoreboard_team_0_label","@GAME_ALLIES");
-        imp->cvar_set(eng,"ui_scoreboard_team_1_label","@GAME_AXIS");
+        const char* allies_label = !strcmp(g->allies,"british") ? "@MPSCRIPT_BRITISH" :
+            !strcmp(g->allies,"russian") ? "@MPSCRIPT_RUSSIAN" : "@MPSCRIPT_AMERICAN";
+        imp->cvar_set(eng,"ui_scoreboard_team_0_label",allies_label);
+        imp->cvar_set(eng,"ui_scoreboard_team_1_label","@MPSCRIPT_GERMAN");
         imp->cvar_set(eng,"ui_scoreboard_team_-1_label","@CGAME_SPECTATORS");
         snprintf(path,sizeof(path),"gfx/hud/hud@mpflag_%s.dds",g->allies[0]?g->allies:"american");
         imp->cvar_set(eng,"ui_scoreboard_team_0_icon",path);
