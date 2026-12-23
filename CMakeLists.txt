@@ -391,6 +391,7 @@ add_library(cod_sgame SHARED
     src/cod/gsc/frontend.c
     src/cod/bot/cod_nav.c
     src/cod/bot/zbot.c
+    src/cod/bot/hxbot_adapter.c
     src/cod/sgame.c)
 target_include_directories(cod_sgame PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
@@ -459,7 +460,7 @@ add_test(NAME hxfs_tc_test COMMAND hxfs_tc_test)
 
 
 # SDK-to-GSC lifecycle and host callback integration.
-add_executable(cod_sgame_test tests/cod_sgame_test.c src/cod/bot/zbot.c src/cod/bot/cod_nav.c)
+add_executable(cod_sgame_test tests/cod_sgame_test.c src/cod/bot/zbot.c src/cod/bot/cod_nav.c src/cod/bot/hxbot_adapter.c)
 
 target_include_directories(cod_sgame_test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
@@ -570,6 +571,7 @@ add_library(cs16_sgame SHARED
     src/cs16/cs16_weapon.c
     src/goldsrc/gametype.c
     src/cod/bot/zbot.c
+    src/cod/bot/hxbot_adapter.c
     src/cod/bot/cod_nav.c)
 target_include_directories(cs16_sgame PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
@@ -663,6 +665,7 @@ add_executable(cs16_sgame_test
     src/cs16/cs16_weapon.c
     src/goldsrc/gametype.c
     src/cod/bot/zbot.c
+    src/cod/bot/hxbot_adapter.c
     src/cod/bot/cod_nav.c)
 target_include_directories(cs16_sgame_test PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
@@ -673,6 +676,9 @@ if(UNIX)
     target_link_libraries(cs16_sgame_test PRIVATE m)
 endif()
 add_test(NAME cs16_sgame_test COMMAND cs16_sgame_test)
+foreach(bot_target IN ITEMS cod_sgame cod_sgame_test cs16_sgame cs16_sgame_test)
+    target_link_libraries(${bot_target} PRIVATE ${CMAKE_DL_LIBS})
+endforeach()
 
 add_executable(cs16_pack_setup_test
     tests/cs16_pack_setup_test.c

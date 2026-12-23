@@ -3030,6 +3030,8 @@ static void cs16_run_frame(hxServerGame *self, int server_time_ms) {
         cl->stride = fmodf(cl->stride, 75.f);
         g->imp->fx_sound(g->eng, steps[cl->footstep++ % 4],
                          st.origin[0], st.origin[1], st.origin[2]);
+        if (g->zbot.hxbot)
+          zbot_hear_sound(&g->zbot, cid, st.origin, 700.f);
       }
     }
   }

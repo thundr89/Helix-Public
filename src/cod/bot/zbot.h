@@ -156,6 +156,8 @@ typedef struct ZBotAgent {
     int next_strafe_ms;
     int next_scan_ms;
     int last_fwd, last_right, last_up, last_pitch, last_yaw, last_buttons;
+    int peek_started_ms, peeking;
+    float peek_origin[3], peek_goal[3];
     int crouch_until_ms;
 
     /* Objective interaction (+use hold for SD plant/defuse, RE, HQ) */
@@ -175,6 +177,9 @@ typedef int (*ZBotClientCmdFn)(void* host_game, int client_num, const char* cmd)
 
 typedef struct ZBotManager {
     int initialized;
+    struct HxBotAdapter* hxbot;
+    int hxbot_requested;
+    unsigned hxbot_commands;
     hxSGEngine* eng;
     hxSGImports* imp;
     void* host_game;

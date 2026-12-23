@@ -10,6 +10,7 @@
 
 #include "zbot.h"
 #include "cod_nav.h"
+#include "hxbot_adapter.h"
 #include "helix/game/iworld_collision.h"
 
 #include <stdio.h>
@@ -602,6 +603,9 @@ void zbot_init(ZBotManager* mgr, hxSGEngine* eng, hxSGImports* imp,
 }
 
 void zbot_restart_round(ZBotManager* mgr) {
+    hxbot_adapter_close(mgr->hxbot);
+    mgr->hxbot=NULL;
+    mgr->hxbot_requested=0;
     int i;for(i=0;i<mgr->wp_count;i++){mgr->heat[0][i]*=.8f;mgr->heat[1][i]*=.8f;}
     mgr->now_ms=mgr->last_frame_ms=mgr->next_quota_check_ms=0;mgr->bomb_planted=0;
     mgr->previous_site=mgr->attack_site;mgr->attack_site=mgr->planter=mgr->defuser=-1;
@@ -619,6 +623,8 @@ void zbot_restart_round(ZBotManager* mgr) {
 void zbot_shutdown(ZBotManager* mgr) {
     int i;
     if (!mgr || !mgr->initialized) return;
+    hxbot_adapter_close(mgr->hxbot);
+    mgr->hxbot=NULL;
     for (i = 0; i < ZBOT_MAX_CLIENTS; ++i) {
         if (mgr->bots[i].active) {
             zbot_client_disconnect(mgr, i);
@@ -644,6 +650,7 @@ int zbot_count(const ZBotManager* mgr) {
 void zbot_client_disconnect(ZBotManager* mgr, int client_num) {
     if (!mgr || client_num < 0 || client_num >= ZBOT_MAX_CLIENTS) return;
     if (mgr->bots[client_num].active) {
+        hxbot_adapter_detach(mgr->hxbot, (unsigned)client_num);
         /* Clear first: the host synchronously calls client_disconnect back. */
         memset(&mgr->bots[client_num], 0, sizeof(mgr->bots[client_num]));
         if (mgr->imp && mgr->imp->bot_disconnect) {
@@ -1180,7 +1187,7 @@ static void zbot_sensor_combat(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
             sight->available[i] = mgr->imp->bot_state(mgr->eng, i, &sight->players[i]) != 0;
         sight->populated = 1;
     }
-    const float range = mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW
+    const float range = !mgr->hxbot && mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW
                           ? 900.f : 3000.f;
     for (i = 0; i < ZBOT_MAX_CLIENTS; ++i) {
         hxSGBotState other;
@@ -1228,7 +1235,8 @@ static void zbot_sensor_combat(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
     if (best_enemy >= 0) {
         if (bot->enemy_client != best_enemy) {
             int react_delay = 250;
-            if (bot->skill == ZBOT_SKILL_PRO) react_delay = 90 + zbot_rand_int(mgr, 50);
+            if (mgr->hxbot) react_delay = 220 + zbot_rand_int(mgr, 80);
+            else if (bot->skill == ZBOT_SKILL_PRO) react_delay = 90 + zbot_rand_int(mgr, 50);
             else if (bot->skill == ZBOT_SKILL_LOW)
                 react_delay = mgr->external_objectives ? 1000 + zbot_rand_int(mgr, 300)
                                                        : 420 + zbot_rand_int(mgr, 120);
@@ -1260,6 +1268,11 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
     float max_ang_step;
     float yaw_diff, pitch_diff;
     int is_combat = (bot->enemy_client >= 0 && mgr->now_ms >= bot->enemy_react_ms);
+    const int parked_guard = mgr->hxbot && bot->role == ZBOT_ROLE_DEFEND_OBJ &&
+        ((bot->objective.kind == ZBOT_OBJECTIVE_GUARD &&
+          vec3_dist_sq(st->origin,bot->objective.origin) <= bot->objective.radius * bot->objective.radius) ||
+         (bot->goal_wp >= 0 && bot->goal_wp < mgr->wp_count &&
+          vec3_dist_sq(st->origin,mgr->waypoints[bot->goal_wp].origin) <= 64.f * 64.f));
 
     eye[0] = st->origin[0];
     eye[1] = st->origin[1];
@@ -1274,6 +1287,7 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         else if (bot->skill == ZBOT_SKILL_LOW) err_scale = mgr->external_objectives ? 9.0f : 3.5f;
         else if (bot->skill == ZBOT_SKILL_MID && mgr->external_objectives) err_scale = 2.5f;
 
+        if (mgr->hxbot) err_scale = 0.f;
         bot->err_pitch = (zbot_rand_float(mgr) * 2.0f - 1.0f) * err_scale;
         bot->err_yaw = (zbot_rand_float(mgr) * 2.0f - 1.0f) * err_scale;
         int err_dur = mgr->external_objectives && bot->skill == ZBOT_SKILL_LOW
@@ -1287,10 +1301,11 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         aim_target[0] = bot->enemy_last_pos[0];
         aim_target[1] = bot->enemy_last_pos[1];
         aim_target[2] = bot->enemy_last_pos[2];
-        max_ang_step = (bot->skill == ZBOT_SKILL_PRO) ? 38.0f : (bot->skill == ZBOT_SKILL_LOW) ? 14.0f : 24.0f;
+        max_ang_step = mgr->hxbot ? 24.f :
+            (bot->skill == ZBOT_SKILL_PRO) ? 38.0f : (bot->skill == ZBOT_SKILL_LOW) ? 14.0f : 24.0f;
     } else if (mgr->now_ms<bot->heard_until_ms) {
         memcpy(aim_target,bot->heard_pos,sizeof(aim_target));max_ang_step=12;
-    } else if (mgr->external_objectives && mgr->bomb_planted &&
+    } else if (!mgr->hxbot && mgr->external_objectives && mgr->bomb_planted &&
                st->team == mgr->attacking_team &&
                bot->objective.kind == ZBOT_OBJECTIVE_GUARD &&
                vec3_dist_sq(st->origin, mgr->planted_pos) <=
@@ -1299,6 +1314,12 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
         memcpy(aim_target, mgr->planted_pos, sizeof(aim_target));
         aim_target[2] += 36.f;
         max_ang_step = 16.f;
+    } else if (parked_guard) {
+        const float sweep = bot->watch_yaw + sinf(mgr->now_ms * .0014f + bot->client_num) * 65.f;
+        aim_target[0] = eye[0] + cosf(DEG2RAD(sweep)) * 300.f;
+        aim_target[1] = eye[1] + sinf(DEG2RAD(sweep)) * 300.f;
+        aim_target[2] = eye[2];
+        max_ang_step = 10.f;
     } else if (bot->path_len > 1 && bot->path_idx < bot->path_len) {
         int wp = bot->path[bot->path_idx];
         aim_target[0] = mgr->waypoints[wp].origin[0];
@@ -1407,7 +1428,7 @@ static void zbot_aim_and_steer(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotSt
     if(bot->order_kind==1 && vec3_dist(st->origin,bot->target_pos)<150)*out_fwd=*out_right=0;
 
     /* Combat movements & shooting */
-    if (is_combat) {
+    if (is_combat && !mgr->hxbot) {
         float f_diff = mgr->external_objectives ? fmaxf(fabsf(yaw_diff), fabsf(pitch_diff)) : fabsf(yaw_diff);
         const char* weapon = st->weapon_name ? st->weapon_name : "";
         const int scoped = !strcmp(weapon, "cs16.scout") || !strcmp(weapon, "cs16.awp") ||
@@ -1652,6 +1673,163 @@ static void zbot_manage_quota(ZBotManager* mgr) {
     }
 }
 
+static void select_controller(ZBotManager* mgr) {
+    const char* setting = mgr->imp->cvar_string ? mgr->imp->cvar_string(mgr->eng, "bot_controller") : NULL;
+    const int requested = setting && !strcmp(setting, "hxbot");
+    if (requested == mgr->hxbot_requested) return;
+    mgr->hxbot_requested = requested;
+    if (requested) mgr->hxbot = hxbot_adapter_open();
+    else {
+        hxbot_adapter_close(mgr->hxbot);
+        mgr->hxbot = NULL;
+    }
+    if (mgr->imp->print)
+        mgr->imp->print(mgr->eng, mgr->hxbot ? "Bot controller: hxbot"
+            : requested ? "Bot controller: hxbot unavailable, using zbot" : "Bot controller: zbot");
+}
+
+static void send_bot_command(ZBotManager* mgr, int client, int msec, const HxBotFrame* frame) {
+    ZBotAgent* bot = &mgr->bots[client];
+    bot->last_fwd = frame->forward;
+    bot->last_right = frame->right;
+    bot->last_up = frame->up;
+    bot->last_pitch = frame->pitch;
+    bot->last_yaw = frame->yaw;
+    bot->last_buttons = frame->buttons;
+    if (mgr->imp->bot_command)
+        mgr->imp->bot_command(mgr->eng, client, msec, frame->forward, frame->right,
+                             frame->up, frame->pitch * .01f, frame->yaw * .01f, frame->buttons, 0);
+}
+
+static void hxbot_guard_peek(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotState* state,
+                             HxBotFrame* frame) {
+    if ((bot->role != ZBOT_ROLE_DEFEND_OBJ && bot->role != ZBOT_ROLE_ESCORT) ||
+        bot->order_kind || bot->enemy_client >= 0 || !mgr->imp->trace_query ||
+        frame->forward || frame->right) {
+        bot->peeking = 0;
+        return;
+    }
+    if (!bot->peeking && mgr->now_ms >= bot->peek_started_ms + 1700) {
+        const float side = DEG2RAD(bot->watch_yaw + 90.f);
+        memcpy(bot->peek_origin, state->origin, sizeof(bot->peek_origin));
+        memcpy(bot->peek_goal, state->origin, sizeof(bot->peek_goal));
+        bot->peek_started_ms = mgr->now_ms;
+        const int first = ((mgr->now_ms / 1700 + bot->client_num) & 1) ? 1 : -1;
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            const int direction = attempt ? -first : first;
+            bot->peek_goal[0] = state->origin[0] + direction * cosf(side) * 38.f;
+            bot->peek_goal[1] = state->origin[1] + direction * sinf(side) * 38.f;
+            if (zbot_walk_link(mgr, state->origin, bot->peek_goal)) {
+                bot->peeking = 1;
+                break;
+            }
+        }
+    }
+    if (!bot->peeking) return;
+    const int elapsed = mgr->now_ms - bot->peek_started_ms;
+    if (elapsed >= 850) {
+        bot->peeking = 0;
+        return;
+    }
+    const float* goal = elapsed < 480 ? bot->peek_goal : bot->peek_origin;
+    if (zbot_walk_link(mgr, state->origin, goal))
+        memcpy(frame->movement.goal, goal, sizeof(frame->movement.goal));
+}
+
+static int stage_hxbot(ZBotManager* mgr, ZBotAgent* bot, const hxSGBotState* state, HxBotFrame* frame) {
+    if (!mgr->hxbot || state->locked || state->on_ladder || bot->grenade_phase ||
+        frame->up || (frame->buttons & (ZBOT_BTN_USE | ZBOT_BTN_JUMP)))
+        return 0;
+    frame->movement.struct_size = sizeof(frame->movement);
+    frame->movement.capabilities = HX_BOT_CAN_MOVE;
+    memcpy(frame->movement.feet, state->origin, sizeof(frame->movement.feet));
+    memcpy(frame->movement.goal, state->origin, sizeof(frame->movement.goal));
+    const float angle = DEG2RAD(bot->look_yaw);
+    frame->movement.goal[0] += .35f * (cosf(angle) * frame->forward + sinf(angle) * frame->right);
+    frame->movement.goal[1] += .35f * (sinf(angle) * frame->forward - cosf(angle) * frame->right);
+    hxbot_guard_peek(mgr, bot, state, frame);
+
+    frame->combat.struct_size = sizeof(frame->combat);
+    frame->combat.permissions = HX_BOT_RELOAD | HX_BOT_AIM | HX_BOT_FIRE;
+    frame->combat.clip = state->clip_ammo;
+    frame->combat.reserve = state->reserve_ammo;
+    frame->combat.reloading = state->reloading;
+    memcpy(frame->combat.eye, state->eye, sizeof(frame->combat.eye));
+    if (bot->enemy_client >= 0 && mgr->imp->trace_query) {
+        hxSGBotState target;
+        hxSGTrace hit;
+        const float zero[3] = {0};
+        if (mgr->imp->bot_state(mgr->eng, bot->enemy_client, &target) && target.health > 0 &&
+            (!strcmp(mgr->gametype, "dm") || target.team != state->team) &&
+            mgr->imp->trace_query(mgr->eng, state->eye, target.eye, zero, zero, 1, -3-bot->client_num, &hit) &&
+            !hit.startsolid && (hit.fraction >= .99f || hit.entity == -3-bot->enemy_client)) {
+            frame->combat.visible = 1;
+            frame->combat.reaction_ready = mgr->now_ms >= bot->enemy_react_ms;
+            memcpy(frame->combat.target, target.eye, sizeof(frame->combat.target));
+            frame->combat.target[2] -= 8.f;
+        }
+    }
+    return hxbot_adapter_stage(mgr->hxbot, (unsigned)bot->client_num, frame);
+}
+
+static int hxbot_friendly_in_line(ZBotManager* mgr, unsigned client, const hxSGBotState* state,
+                                 float yaw_degrees, float pitch_degrees) {
+    if (!mgr->imp->trace_query || !strcmp(mgr->gametype,"dm")) return 0;
+    const float yaw = DEG2RAD(yaw_degrees), pitch = DEG2RAD(pitch_degrees);
+    const float end[3] = {state->eye[0] + cosf(pitch)*cosf(yaw)*3000.f,
+                          state->eye[1] + cosf(pitch)*sinf(yaw)*3000.f,
+                          state->eye[2] - sinf(pitch)*3000.f};
+    const float zero[3] = {0};
+    hxSGTrace hit;
+    hxSGBotState other;
+    return mgr->imp->trace_query(mgr->eng, state->eye, end, zero, zero, ZBOT_SHOT_MASK,
+                                 -3-(int)client, &hit) &&
+           hit.entity <= -3 && hit.entity >= -2-ZBOT_MAX_CLIENTS &&
+           mgr->imp->bot_state(mgr->eng, -3-hit.entity, &other) && other.team == state->team;
+}
+
+static void send_hxbot_commands(ZBotManager* mgr, int msec) {
+    if (!mgr->hxbot) return;
+    const int ready = hxbot_adapter_tick(mgr->hxbot, mgr->now_ms);
+    for (unsigned client = 0; client < ZBOT_MAX_CLIENTS; ++client) {
+        const HxBotFrame* result = hxbot_adapter_result(mgr->hxbot, client);
+        if (!result || !mgr->bots[client].active) continue;
+        hxSGBotState current;
+        if (!mgr->imp->bot_state(mgr->eng, (int)client, &current) || current.health <= 0) continue;
+        HxBotFrame frame = *result;
+        if (ready) {
+            ZBotAgent* bot = &mgr->bots[client];
+            const uint32_t actions = frame.combat_result.actions;
+            frame.buttons &= ~(ZBOT_BTN_ATTACK | ZBOT_BTN_RELOAD);
+            if (actions & HX_BOT_AIM) {
+                const float yaw_error = angle_normalize180(frame.combat_result.yaw - bot->look_yaw);
+                const float pitch_error = frame.combat_result.pitch - bot->look_pitch;
+                float yaw = bot->look_yaw + fmaxf(-16.f, fminf(16.f, yaw_error));
+                float pitch = bot->look_pitch + fmaxf(-16.f, fminf(16.f, pitch_error));
+                if ((actions & HX_BOT_FIRE) && fabsf(yaw_error) <= 16.f && fabsf(pitch_error) <= 16.f) {
+                    if (bot->skill == ZBOT_SKILL_LOW) {
+                        yaw += (zbot_rand_float(mgr) * 2.f - 1.f) * 9.f;
+                        pitch += (zbot_rand_float(mgr) * 2.f - 1.f) * 6.f;
+                    }
+                    if (!hxbot_friendly_in_line(mgr, client, &current, yaw, pitch))
+                        frame.buttons |= ZBOT_BTN_ATTACK;
+                }
+                bot->look_yaw = angle_normalize180(yaw);
+                bot->look_pitch = fmaxf(-89.f, fminf(89.f, pitch));
+                frame.yaw = (int)(bot->look_yaw * 100.f);
+                frame.pitch = (int)(bot->look_pitch * 100.f);
+            }
+            if (actions & HX_BOT_RELOAD) frame.buttons |= ZBOT_BTN_RELOAD;
+            const float yaw = DEG2RAD(frame.yaw * .01f);
+            const float* velocity = frame.move_result.velocity;
+            frame.forward = (int)fmaxf(-127.f,fminf(127.f,cosf(yaw)*velocity[0]+sinf(yaw)*velocity[1]));
+            frame.right = (int)fmaxf(-127.f,fminf(127.f,sinf(yaw)*velocity[0]-cosf(yaw)*velocity[1]));
+            ++mgr->hxbot_commands;
+        }
+        send_bot_command(mgr, (int)client, msec, &frame);
+    }
+}
+
 typedef struct {
     int ready;
     int fwd, right, up, pitch, yaw, buttons;
@@ -1733,6 +1911,8 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
     int i;
     int dt_ms;
     if (!mgr || !mgr->initialized) return;
+    select_controller(mgr);
+    hxbot_adapter_begin(mgr->hxbot);
 
     if(mgr->imp->cvar_string){
         const char* value=mgr->imp->cvar_string(mgr->eng,"bot_quota");
@@ -1787,7 +1967,7 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         if (pv && atoi(pv) != 0) parallel = 1;
     }
 #ifdef _WIN32
-    if (parallel && !mgr->external_objectives) {
+    if (parallel && !mgr->external_objectives && !mgr->hxbot) {
         hxSGBotState par_states[ZBOT_MAX_CLIENTS];
         ZBotFrameOut par_outputs[ZBOT_MAX_CLIENTS];
         int par_indices[ZBOT_MAX_CLIENTS];
@@ -1867,6 +2047,7 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         if (!bot->active) continue;
 
         if (!mgr->imp || !mgr->imp->bot_state || !mgr->imp->bot_state(mgr->eng, i, &st)) {
+            hxbot_adapter_detach(mgr->hxbot,(unsigned)i);
             continue;
         }
 
@@ -1881,6 +2062,8 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
         }
 
         if (st.health <= 0) {
+            hxbot_adapter_detach(mgr->hxbot,(unsigned)i);
+            bot->peeking=0;
             bot->grenade_phase=0;bot->heard_until_ms=0;bot->interact_until_ms=0;
             bot->was_alive = 0;bot->role=ZBOT_ROLE_NONE;bot->path_len=bot->path_idx=0;
             zbot_check_events(mgr, bot, &st);
@@ -1895,7 +2078,7 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
                (mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_GET_CLIP,0,primary,0)>0 || mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_GET_STOCK,0,primary,0)>0))
                 mgr->imp->player_weapon(mgr->eng,i,HX_WEAPON_SWITCH,0,primary,0);
         }
-        if (!mgr->external_objectives && ((i + frame) & 1) && bot->was_alive) {
+        if (!mgr->hxbot && !mgr->external_objectives && ((i + frame) & 1) && bot->was_alive) {
             if (mgr->imp && mgr->imp->bot_command) {
                 mgr->imp->bot_command(mgr->eng, i, dt_ms, bot->last_fwd, bot->last_right, bot->last_up, bot->last_pitch*.01f, bot->last_yaw*.01f, bot->last_buttons, 0);
             }
@@ -1923,13 +2106,16 @@ void zbot_run_frame(ZBotManager* mgr, int level_time_ms) {
             bot->next_random_vsay_ms = mgr->now_ms + 12000 + zbot_rand_int(mgr, 18000);
         }
 
-        bot->last_fwd = fwd; bot->last_right = right; bot->last_up = up;
-        bot->last_pitch = pitch; bot->last_yaw = yaw; bot->last_buttons = buttons;
-        if (mgr->imp && mgr->imp->bot_command) {
-            mgr->imp->bot_command(mgr->eng, i, mgr->command_msec ? mgr->command_msec : dt_ms, fwd, right, up, pitch*.01f, yaw*.01f, buttons, 0);
+        HxBotFrame intent = {0};
+        intent.forward=fwd;intent.right=right;intent.up=up;
+        intent.pitch=pitch;intent.yaw=yaw;intent.buttons=buttons;
+        if (!stage_hxbot(mgr,bot,&st,&intent)) {
+            hxbot_adapter_detach(mgr->hxbot,(unsigned)i);
+            send_bot_command(mgr,i,mgr->command_msec ? mgr->command_msec : dt_ms,&intent);
         }
 
     }
+    send_hxbot_commands(mgr,mgr->command_msec ? mgr->command_msec : dt_ms);
 }
 
 void zbot_run_cs16_frame(ZBotManager* mgr, int time_ms, int msec, int decide) {
@@ -1963,6 +2149,7 @@ int zbot_console_command(ZBotManager* mgr, const char* cmd) {
 
     if(!strcmp(verb,"bot_status")){
         if(mgr->imp->print){char msg[256];int i;snprintf(msg,sizeof(msg),"BOT_PLAN round=%d site=%d planter=%d defuser=%d revision=%d\n",mgr->round_number,mgr->attack_site,mgr->planter,mgr->defuser,mgr->plan_revision);mgr->imp->print(mgr->eng,msg);
+            snprintf(msg,sizeof(msg),"BOT_CONTROLLER active=%s commands=%u\n",mgr->hxbot?"hxbot":"zbot",mgr->hxbot_commands);mgr->imp->print(mgr->eng,msg);
             snprintf(msg,sizeof(msg),"BOT_NAV nodes=%d searches=%u expanded=%u plans_frame=%d grenade_checks_frame=%d\n",mgr->wp_count,mgr->nav_searches,mgr->nav_expanded,mgr->nav_plans_this_frame,mgr->grenade_checks_this_frame);mgr->imp->print(mgr->eng,msg);
             {int team;for(team=0;team<2;team++){int hot=-1;float heat=0;for(i=0;i<mgr->wp_count;i++)if(mgr->heat[team][i]>heat){heat=mgr->heat[team][i];hot=i;}snprintf(msg,sizeof(msg),"BOT_HEAT team=%d node=%d heat=%.1f\n",team,hot,heat);mgr->imp->print(mgr->eng,msg);}}
             for(i=0;i<ZBOT_MAX_CLIENTS;i++)if(mgr->bots[i].active){ZBotAgent* b=&mgr->bots[i];unsigned int hash=2166136261u;int j;for(j=0;j<b->path_len;j++)hash=(hash^(unsigned int)b->path[j])*16777619u;
