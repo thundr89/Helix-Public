@@ -1,0 +1,98 @@
+// cod4/ui/pause.hxmenu
+menuDef {
+    name        "pause"
+    rect        0 0 640 480
+    fullscreen  1
+    visible     0
+    style       filled
+    backcolor   0.02 0.03 0.04 0.78
+    onESC       { close pause }
+
+    itemDef {
+        name        "title"
+        type        label
+        rect        200 60 240 32
+        text        "CALL OF DUTY 4"
+        textscale   0.8
+        textalign   center
+        forecolor   0.78 0.92 0.65 1.0
+    }
+
+    itemDef {
+        name        "btn_resume"
+        type        button
+        rect        210 120 220 28
+        text        "RESUME GAME"
+        textscale   0.45
+        textalign   center
+        forecolor   0.92 0.94 0.92 1.0
+        backcolor   0.12 0.16 0.14 0.9
+        focuscolor  0.78 0.96 0.55 1.0
+        action      { close pause }
+    }
+
+    itemDef {
+        name        "btn_assault"
+        type        button
+        rect        210 156 220 26
+        text        "CLASS: ASSAULT (M16A4)"
+        textscale   0.4
+        textalign   center
+        forecolor   0.88 0.90 0.88 1.0
+        backcolor   0.12 0.16 0.14 0.85
+        focuscolor  0.78 0.96 0.55 1.0
+        action      { exec "cod4_class assault" ; close pause }
+    }
+
+    itemDef {
+        name        "btn_specops"
+        type        button
+        rect        210 188 220 26
+        text        "CLASS: SPEC OPS (MP5)"
+        textscale   0.4
+        textalign   center
+        forecolor   0.88 0.90 0.88 1.0
+        backcolor   0.12 0.16 0.14 0.85
+        focuscolor  0.78 0.96 0.55 1.0
+        action      { exec "cod4_class specops" ; close pause }
+    }
+
+    itemDef {
+        name        "btn_sniper"
+        type        button
+        rect        210 220 220 26
+        text        "CLASS: SNIPER (M40A3)"
+        textscale   0.4
+        textalign   center
+        forecolor   0.88 0.90 0.88 1.0
+        backcolor   0.12 0.16 0.14 0.85
+        focuscolor  0.78 0.96 0.55 1.0
+        action      { exec "cod4_class sniper" ; close pause }
+    }
+
+    itemDef {
+        name        "btn_options"
+        type        button
+        rect        210 258 220 28
+        text        "OPTIONS"
+        textscale   0.45
+        textalign   center
+        forecolor   0.92 0.94 0.92 1.0
+        backcolor   0.12 0.16 0.14 0.9
+        focuscolor  0.78 0.96 0.55 1.0
+        action      { close pause ; open options_graphics }
+    }
+
+    itemDef {
+        name        "btn_leave"
+        type        button
+        rect        210 294 220 28
+        text        "LEAVE GAME"
+        textscale   0.45
+        textalign   center
+        forecolor   0.95 0.75 0.70 1.0
+        backcolor   0.20 0.12 0.12 0.9
+        focuscolor  1.0 0.55 0.45 1.0
+        action      { exec "disconnect" }
+    }
+}

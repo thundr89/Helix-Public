@@ -1,0 +1,19 @@
+// cod4/ui/hud.hxmenu
+menuDef {
+    name        "hud"
+    rect        0 0 640 480
+    fullscreen  0
+    visible     1
+    hud         1
+
+    itemDef {
+        name        "flash"
+        type        label
+        rect        170 200 300 40
+        text        ""
+        textscale   0.9
+        textalign   center
+        cvar        "ui_flash_text"
+        forecolor   1.0 0.85 0.35 1.0
+    }
+}

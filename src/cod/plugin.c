@@ -47,8 +47,6 @@
 #define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS 0x00000004
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002
 #endif
-#else
-#include <dirent.h>
 #endif
 
 typedef struct CodPlugin {
@@ -85,60 +83,6 @@ static const char* gameplay_model(const CodPlugin* p, const char* name) {
 }
 
 static int cmp_str(const void* a, const void* b) {
-    return strcmp(*(const char* const*)a, *(const char* const*)b);
-}
-
-/* pak10 is newer than pak9, and pakb (hex 11) is newer than pak9.
- * Same stem, higher version wins because the archive reads the last zip first. */
-static void pak_key(const char* path, char* prefix, size_t cap, int* ver) {
-    const char* base = path;
-    const char* s;
-    size_t n, i, p;
-    *ver = -1;
-    if (cap) prefix[0] = '\0';
-    if (!path || !cap) return;
-    for (s = path; *s; s++) {
-        if (*s == '/' || *s == '\\') base = s + 1;
-    }
-    n = strlen(base);
-    if (n > 4 && cod_strcasecmp(base + n - 4, ".pk3") == 0) n -= 4;
-    i = n;
-    while (i > 0 && base[i - 1] >= '0' && base[i - 1] <= '9') i--;
-    if (i < n) {
-        int v = 0;
-        size_t k;
-        for (k = i; k < n; k++) v = v * 10 + (base[k] - '0');
-        *ver = v;
-        n = i;
-    } else if (n >= 4) {
-        char a = base[n - 4], b = base[n - 3], c = base[n - 2], d = base[n - 1];
-        int hex = -1;
-        if ((a == 'p' || a == 'P') && (b == 'a' || b == 'A') && (c == 'k' || c == 'K')) {
-            if (d >= 'a' && d <= 'f') hex = 10 + (d - 'a');
-            else if (d >= 'A' && d <= 'F') hex = 10 + (d - 'A');
-        }
-        if (hex >= 0) {
-            *ver = hex;
-            n -= 1;
-        }
-    }
-    if (n >= cap) n = cap - 1;
-    for (p = 0; p < n; p++) {
-        char ch = base[p];
-        if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
-        prefix[p] = ch;
-    }
-    prefix[p] = '\0';
-}
-
-static int cmp_pak(const void* a, const void* b) {
-    char pa[260], pb[260];
-    int va = -1, vb = -1, c;
-    pak_key(*(const char* const*)a, pa, sizeof(pa), &va);
-    pak_key(*(const char* const*)b, pb, sizeof(pb), &vb);
-    c = strcmp(pa, pb);
-    if (c) return c;
-    if (va != vb) return (va < vb) ? -1 : 1;
     return strcmp(*(const char* const*)a, *(const char* const*)b);
 }
 
@@ -230,76 +174,10 @@ static int cod_open_many(hxAssetPlugin* self, const char** paths, int count) {
 
 static int cod_open_dir(hxAssetPlugin* self, const char* dir_path) {
     CodPlugin* p = (CodPlugin*)self;
-    char** paths = NULL;
-    int pcount = 0, pcap = 0, i, opened = 0;
-    if (!p || !p->archive) return 0;
+    if (!p || !p->archive || !dir_path || !dir_path[0]) return 0;
     cod_archive_clear(p->archive);
     reset_mount_state(p);
-    if (!dir_path || !dir_path[0]) return 0;
-
-    /* The host mounts plain zip/pk3/iwd on its own search paths. This directory
-     * is the CoD tree: the plugin still opens *.pk3 so it can translate bsp,
-     * menus, xmodels and gsc. Image bytes are returned unchanged. */
-#ifdef _WIN32
-    {
-        WIN32_FIND_DATAA fd;
-        HANDLE hFind;
-        char search[1024];
-        snprintf(search, sizeof(search), "%s/*.pk3", dir_path);
-        hFind = FindFirstFileA(search, &fd);
-        if (hFind != INVALID_HANDLE_VALUE) {
-            do {
-                char* slot;
-                char** grown;
-                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-                if (pcount == pcap) {
-                    pcap = pcap ? pcap * 2 : 16;
-                    grown = (char**)realloc(paths, (size_t)pcap * sizeof(char*));
-                    if (!grown) break;
-                    paths = grown;
-                }
-                slot = (char*)malloc(strlen(dir_path) + strlen(fd.cFileName) + 2);
-                if (!slot) break;
-                sprintf(slot, "%s/%s", dir_path, fd.cFileName);
-                paths[pcount++] = slot;
-            } while (FindNextFileA(hFind, &fd));
-            FindClose(hFind);
-        }
-    }
-#else
-    {
-        DIR* dir = opendir(dir_path);
-        if (dir) {
-            struct dirent* ent;
-            while ((ent = readdir(dir)) != NULL) {
-                size_t nlen = strlen(ent->d_name);
-                if (nlen >= 4 && cod_strcasecmp(ent->d_name + nlen - 4, ".pk3") == 0) {
-                    char* slot;
-                    char** grown;
-                    if (pcount == pcap) {
-                        pcap = pcap ? pcap * 2 : 16;
-                        grown = (char**)realloc(paths, (size_t)pcap * sizeof(char*));
-                        if (!grown) break;
-                        paths = grown;
-                    }
-                    slot = (char*)malloc(strlen(dir_path) + nlen + 2);
-                    if (!slot) break;
-                    sprintf(slot, "%s/%s", dir_path, ent->d_name);
-                    paths[pcount++] = slot;
-                }
-            }
-            closedir(dir);
-        }
-    }
-#endif
-
-    if (pcount > 1) qsort(paths, (size_t)pcount, sizeof(char*), cmp_pak);
-    for (i = 0; i < pcount; i++) {
-        if (add_path(p, paths[i])) opened++;
-        free(paths[i]);
-    }
-    free(paths);
-    return opened;
+    return cod_archive_add_directory(p->archive, dir_path);
 }
 
 static int starts_ci(const char* s, const char* prefix);
@@ -1342,9 +1220,19 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     return &p->api;
 }
 
+HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create_with_archives(const hxVfsArchiveService* archives) {
+    if (!archives || archives->version != HELIX_VFS_ARCHIVE_VERSION ||
+        archives->struct_size < sizeof(*archives) || !archives->open || !archives->close ||
+        !archives->read || !archives->free_buffer || !archives->enumerate ||
+        !archives->checksum || !archives->list_directory) return NULL;
+    CodPlugin* p = (CodPlugin*)helix_asset_plugin_create();
+    if (!p) return NULL;
+    cod_archive_set_service(p->archive, archives);
+    return &p->api;
+}
+
 static int HELIX_HOST_CALL cod_vfs_create(void* userdata, void** instance) {
-    (void)userdata;
-    *instance = helix_asset_plugin_create();
+    *instance = helix_asset_plugin_create_with_archives((const hxVfsArchiveService*)userdata);
     return *instance != NULL;
 }
 
@@ -1410,12 +1298,17 @@ static int HELIX_HOST_CALL cod_vfs_enumerate(void* instance, hxVfsEmitFn emit, v
     return ok;
 }
 
+static int mount_install(const hxVfsService* vfs, const char* type,
+                         const hxTypeProvider* provider, const hxVfsOps* ops,
+                         const char* path) {
+    /* The listen server and client roles share the same mount. */
+    if (vfs->mount(vfs->context, type, path)) return 1;
+    return vfs->register_provider(vfs->context, type, provider, ops) &&
+           vfs->mount(vfs->context, type, path) != 0;
+}
+
 static int cod_pack_setup(const hxHostFacade* host) {
     static const char type[] = "cod.install";
-    static const hxTypeProvider provider = {
-        HELIX_TYPE_PROVIDER_VERSION, sizeof(hxTypeProvider), NULL,
-        cod_vfs_create, cod_vfs_destroy
-    };
     static const hxVfsOps ops = {
         HELIX_VFS_OPS_VERSION, sizeof(hxVfsOps), cod_vfs_open, cod_vfs_close,
         cod_vfs_read, cod_vfs_free, cod_vfs_enumerate, cod_vfs_verify
@@ -1462,14 +1355,38 @@ static int cod_pack_setup(const hxHostFacade* host) {
     }
     const hxVfsService* vfs = host->vfs;
     if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
-        vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
+        vfs->struct_size < offsetof(hxVfsService, archives) + sizeof(vfs->archives) ||
         !vfs->mount || !vfs->register_provider) return 0;
+    const hxVfsArchiveService* archives = vfs->archives;
+    if (!archives) return 0;
+    const hxTypeProvider provider = {
+        HELIX_TYPE_PROVIDER_VERSION, sizeof(hxTypeProvider), (void*)archives,
+        cod_vfs_create, cod_vfs_destroy
+    };
     const char* root = getenv("HELIX_COD_ROOT");
-    if (!root || !*root) root = "Main";
-    /* A listen server enters both roles and shares the existing mount. */
-    if (vfs->mount(vfs->context, type, root)) return 1;
-    return vfs->register_provider(vfs->context, type, &provider, &ops) &&
-           vfs->mount(vfs->context, type, root) != 0;
+    if (root && *root) {
+        if (mount_install(vfs, type, &provider, &ops, root)) return 1;
+        fprintf(stderr, "hxfs_cod: no readable CoD PK3 packages in HELIX_COD_ROOT (%s).\n", root);
+        return 0;
+    }
+
+    /* The host resolves relative mount paths beside the pack library. */
+    if (mount_install(vfs, type, &provider, &ops, "Main")) return 1;
+#ifdef _WIN32
+    const char* steam_base = getenv("ProgramFiles(x86)");
+    const char* steam_suffix = "/Steam/steamapps/common/Call of Duty/Main";
+#else
+    const char* steam_base = getenv("HOME");
+    const char* steam_suffix = "/.local/share/Steam/steamapps/common/Call of Duty/Main";
+#endif
+    if (steam_base && *steam_base) {
+        char steam_path[4096];
+        int length = snprintf(steam_path, sizeof(steam_path), "%s%s", steam_base, steam_suffix);
+        if (length > 0 && (size_t)length < sizeof(steam_path) &&
+            mount_install(vfs, type, &provider, &ops, steam_path)) return 1;
+    }
+    fprintf(stderr, "hxfs_cod: no readable CoD PK3 packages in Main beside the module or the default Steam installation. Set HELIX_COD_ROOT to the retail Main directory.\n");
+    return 0;
 }
 
 HXFS_EXPORT int HELIX_HOST_CALL helix_game_server(const hxHostFacade* host) {

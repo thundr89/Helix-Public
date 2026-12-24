@@ -36,7 +36,11 @@ static int HELIX_HOST_CALL accept_weapon(void* context, const hxWeaponDesc* desc
     if (!desc || !desc->name) return 1;
     const uint32_t lookup_at = (uint32_t)offsetof(hxWeaponDesc, lookup);
     const char* lookup = desc->struct_size >= lookup_at + sizeof(desc->lookup) ? desc->lookup : NULL;
-    if (!strcmp(desc->name, "cs16.glock18")) { glock_seen = 1; glock_lookup = lookup; }
+    if (!strcmp(desc->name, "cs16.glock18")) {
+        glock_seen = 1; glock_lookup = lookup;
+        assert(desc->struct_size >= offsetof(hxWeaponDesc, ads_kick_recover) + sizeof(desc->ads_kick_recover));
+        assert(desc->kick_pitch_max < 0.f && desc->kick_recover > 0.f);
+    }
     else if (!strcmp(desc->name, "cs16.famas")) { famas_seen = 1; famas_lookup = lookup; }
     else if (!strcmp(desc->name, "cs16.usp")) { usp_seen = 1; usp_lookup = lookup; }
     else if (!strcmp(desc->name, "cs16.glock18_burst")) {
@@ -51,6 +55,8 @@ static int HELIX_HOST_CALL accept_weapon(void* context, const hxWeaponDesc* desc
     else if (!strcmp(desc->name, "cs16.knife")) {
         const uint32_t stab_at = (uint32_t)offsetof(hxWeaponDesc, melee_stab_ms);
         knife_seen = 1;
+        if (desc->struct_size >= offsetof(hxWeaponDesc, ads_kick_recover) + sizeof(desc->ads_kick_recover))
+            assert(desc->kick_pitch_min == 0.f && desc->kick_recover == 0.f);
         if (desc->struct_size >= stab_at + sizeof(desc->melee_stab_ms)) {
             knife_slash = desc->melee_slash;
             knife_slash_back = desc->melee_slash_back;

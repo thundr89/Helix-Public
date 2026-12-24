@@ -417,14 +417,43 @@ int cod_weapon_catalog(const CodArchive* ar,unsigned char** output,unsigned* siz
                 cod_emit_fmt(&out, "%s \"%s\"\n", icons[j], icon);
             }
         }
-        {const char* keys[]={"damage","meleeDamage","meleeTime","fireTime","semiAuto","clipSize","maxAmmo","startAmmo","dropTime","raiseTime","altDropTime","altRaiseTime","reloadTime","reloadEmptyTime","rechamberTime","hipSpreadStandMin","adsSpread","projectileSpeed","explosionRadius","explosionInnerDamage","fuseTime","adsTransInTime","adsTransOutTime","adsZoomFov","segmentedReload","reloadStartTime","clipOnly"};unsigned k;
+        {const char* keys[]={"damage","meleeDamage","meleeTime","fireTime","semiAuto","clipSize","maxAmmo","startAmmo","dropTime","raiseTime","altDropTime","altRaiseTime","reloadTime","reloadEmptyTime","rechamberTime","hipSpreadStandMin","adsSpread","hipSpreadFireAdd","hipSpreadMax","hipSpreadDecayRate","projectileSpeed","explosionRadius","explosionInnerDamage","fuseTime","adsTransInTime","adsTransOutTime","adsZoomFov","segmentedReload","reloadStartTime","clipOnly"};unsigned k;
         for(k=0;k<sizeof(keys)/sizeof(keys[0]);k++)cod_emit_fmt(&out,"%s %.9g\n",keys[k],view_weapon_number(raw,n,keys[k],0));}
+        {float hip_pmin=view_weapon_number(raw,n,"hipViewKickPitchMin",view_weapon_number(raw,n,"viewKickPitchMin",0));
+         float hip_pmax=view_weapon_number(raw,n,"hipViewKickPitchMax",view_weapon_number(raw,n,"viewKickPitchMax",0));
+         float hip_ymin=view_weapon_number(raw,n,"hipViewKickYawMin",view_weapon_number(raw,n,"viewKickYawMin",0));
+         float hip_ymax=view_weapon_number(raw,n,"hipViewKickYawMax",view_weapon_number(raw,n,"viewKickYawMax",0));
+         float ads_pmin=view_weapon_number(raw,n,"adsViewKickPitchMin",hip_pmin);
+         float ads_pmax=view_weapon_number(raw,n,"adsViewKickPitchMax",hip_pmax);
+         float ads_ymin=view_weapon_number(raw,n,"adsViewKickYawMin",hip_ymin);
+         float ads_ymax=view_weapon_number(raw,n,"adsViewKickYawMax",hip_ymax);
+         float hip_rec=view_weapon_number(raw,n,"hipViewKickCenterSpeed",view_weapon_number(raw,n,"viewKickCenterSpeed",0));
+         float ads_rec=view_weapon_number(raw,n,"adsViewKickCenterSpeed",hip_rec);
+         /* Retail min/max are angular velocity; CoD pitch-up becomes Helix pitch-down. */
+         cod_emit_fmt(&out,"kickMode 1\nkickPitchMin %.9g\nkickPitchMax %.9g\nkickYawMin %.9g\nkickYawMax %.9g\nkickRecover %.9g\n",
+             -hip_pmax,-hip_pmin,hip_ymin,hip_ymax,hip_rec);
+         cod_emit_fmt(&out,"adsKickPitchMin %.9g\nadsKickPitchMax %.9g\nadsKickYawMin %.9g\nadsKickYawMax %.9g\nadsKickRecover %.9g\n",
+             -ads_pmax,-ads_pmin,ads_ymin,ads_ymax,ads_rec);}
         {char reticle[64];weapon_value(raw,n,"adsOverlayReticle",reticle,sizeof(reticle));cod_emit_fmt(&out,"reticle \"%s\"\n",reticle);}
         {char alternate[64];const char* pose=arsenal_names[i];weapon_value(raw,n,"altWeapon",alternate,sizeof(alternate));
          if(i>=23){static const char* base[]={"thompson_mp","bar_mp","mp44_mp","ppsh_mp","fg42_mp"};pose=base[i-23];}
          cod_emit_fmt(&out,"alternate \"%s\" pose \"%s\"\n",alternate,pose);}
         {char projectile[192],sound[192];weapon_asset(raw,n,"projectileModel","xmodel/",projectile,sizeof(projectile));weapon_value(raw,n,"explosionSound",sound,sizeof(sound));if(!projectile[0] && !strcmp(type,"grenade"))snprintf(projectile,sizeof(projectile),"%s",world);cod_emit_fmt(&out,"projectile \"%s\" explosionSound \"%s\"\n",projectile,sound);}
         {char sound[192];weapon_value(raw,n,"reloadSound",sound,sizeof(sound));cod_emit_fmt(&out,"reloadSound \"%s\"\n",sound);weapon_value(raw,n,"reloadEmptySound",sound,sizeof(sound));cod_emit_fmt(&out,"reloadEmptySound \"%s\"\n",sound);}
+        {char pickup[192],ammo[192],raise[192],putaway[192],altswitch[192];
+         weapon_value(raw,n,"pickupSound",pickup,sizeof(pickup));
+         weapon_value(raw,n,"ammoPickupSound",ammo,sizeof(ammo));
+         weapon_value(raw,n,"raiseSound",raise,sizeof(raise));
+         weapon_value(raw,n,"putawaySound",putaway,sizeof(putaway));
+         weapon_value(raw,n,"altSwitchSound",altswitch,sizeof(altswitch));
+         if(!pickup[0] || !strcmp(pickup,"none"))snprintf(pickup,sizeof(pickup),"weap_pickup");
+         if(!raise[0] || !strcmp(raise,"none"))snprintf(raise,sizeof(raise),"weap_raise");
+         if(!strcmp(putaway,"none"))putaway[0]=0;
+         if(!strcmp(altswitch,"none"))altswitch[0]=0;
+         if(!strcmp(ammo,"none"))ammo[0]=0;
+         cod_emit_fmt(&out,"pickupSound \"%s\"\nammoPickupSound \"%s\"\nraiseSound \"%s\"\nputawaySound \"%s\"\naltSwitchSound \"%s\"\n",
+             pickup,ammo,raise,putaway,altswitch);
+         if(!strcmp(type,"grenade"))cod_emit_fmt(&out,"bounceSound \"grenade_bounce_default\"\n");}
         cod_emit_fmt(&out,"disposable %d\n",!strcmp(arsenal_names[i],"panzerfaust_mp"));
         weapon_particles(ar,&out,raw,n,type);
         cod_emit_add(&out,"}\n");free(raw);

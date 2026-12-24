@@ -151,8 +151,8 @@ static void test_shared_image_keeps_state(void) {
 static void test_world_layers_keep_import_policy(void) {
  ColorMap row={0};char world[256];row.tint[0]=row.tint[1]=row.tint[2]=1;
  row.blend=2;row.cutout=3;row.cull=1;row.unlit=1;
- assert(decorate_image("atlas",&row,world,sizeof(world)));assert(!strcmp(world,"images/atlas"));
- row.world_alpha=1;assert(decorate_image("atlas",&row,world,sizeof(world)));assert(!strcmp(world,"images/atlas*a"));
+ assert(decorate_image("atlas",&row,world,sizeof(world)));assert(!strcmp(world,"images/atlas*add*unlit"));
+ row.blend=0;row.world_alpha=1;assert(decorate_image("atlas",&row,world,sizeof(world)));assert(!strcmp(world,"images/atlas*a"));
 }
 static void test_world_vertex_export(void) {
  unsigned char verts[132]={0},indices[6]={0},surf[48]={0};char names[64]="wc/test";
@@ -467,15 +467,25 @@ static int check_retail(const char* path,int ui,const char* dest,const char* loc
 }
 static void test_trigger_brush_not_world_collision(void) {
     unsigned char brush[80] = {0};
+    unsigned char wb_none[1] = {0};
+    unsigned char wb_world[1] = {1};
     WorldGeom world = {0};
     Buf out = {0};
     f32(brush+16,64); f32(brush+20,64); f32(brush+24,64);
     world.brushes = brush;
     world.brush_n = 1;
-    u32(brush+12,0x08000001);
+    /* CONTENTS_TRIGGER | CONTENTS_SOLID is rejected */
+    u32(brush+12,0x40000001);
     assert(!emit_clip_brushes(&out,&world,1));
     assert(out.n == 0);
+    /* Entity submodel brush (not in world leaves) is rejected even when SOLID */
     u32(brush+12,1);
+    world.world_brushes = wb_none;
+    assert(!emit_clip_brushes(&out,&world,1));
+    assert(out.n == 0);
+    /* CONTENTS_DETAIL | CONTENTS_SOLID in world leaves IS kept (walls, stairs, fences) */
+    u32(brush+12,0x08000001);
+    world.world_brushes = wb_world;
     assert(emit_clip_brushes(&out,&world,1));
     assert(out.n > 0 && strstr(out.p,"contents solid"));
     free(out.p);

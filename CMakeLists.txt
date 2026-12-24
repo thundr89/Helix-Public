@@ -16,15 +16,20 @@ set(HELIX_ENGINE_BUILD "${CMAKE_CURRENT_SOURCE_DIR}/../../build" CACHE PATH
     "Engine build directory that receives shipping modules")
 
 function(hx_deploy_module target game)
+    cmake_parse_arguments(DEPLOY "GAME_ONLY" "" "" ${ARGN})
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "${HELIX_ENGINE_BUILD}/${game}"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:${target}>"
             "${HELIX_ENGINE_BUILD}/${game}/$<TARGET_FILE_NAME:${target}>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:${target}>"
-            "${HELIX_ENGINE_BUILD}/$<TARGET_FILE_NAME:${target}>"
-        COMMENT "Deploy ${target} to ${game} and root")
+        COMMENT "Deploy ${target} to ${game}")
+    if(NOT DEPLOY_GAME_ONLY)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:${target}>"
+                "${HELIX_ENGINE_BUILD}/$<TARGET_FILE_NAME:${target}>"
+            COMMENT "Deploy ${target} to root")
+    endif()
 endfunction()
 
 set(HXFS_WAD_SOURCES
@@ -203,6 +208,12 @@ if(WIN32)
     target_compile_definitions(hxfs_cod4 PRIVATE HXFS_COD4_EXPORTS)
 endif()
 hx_deploy_module(hxfs_cod4 cod4)
+set_property(TARGET hxfs_cod4 APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/gameinfo.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui_mp/menus.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui_mp/ingame.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui/hud.hxmenu"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui/pause.hxmenu")
 add_custom_command(TARGET hxfs_cod4 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/gameinfo.txt"
@@ -210,7 +221,17 @@ add_custom_command(TARGET hxfs_cod4 POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${HELIX_ENGINE_BUILD}/cod4/ui_mp"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui_mp/menus.txt"
-        "${HELIX_ENGINE_BUILD}/cod4/ui_mp/menus.txt")
+        "${HELIX_ENGINE_BUILD}/cod4/ui_mp/menus.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui_mp/ingame.txt"
+        "${HELIX_ENGINE_BUILD}/cod4/ui_mp/ingame.txt"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${HELIX_ENGINE_BUILD}/cod4/ui"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui/hud.hxmenu"
+        "${HELIX_ENGINE_BUILD}/cod4/ui/hud.hxmenu"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4/ui/pause.hxmenu"
+        "${HELIX_ENGINE_BUILD}/cod4/ui/pause.hxmenu")
 
 add_executable(hxfs_cod4_test
     tests/cod4_plugin_test.c
@@ -299,7 +320,6 @@ add_test(NAME hxfs_ff_test COMMAND hxfs_ff_test)
 
 # Modular CoD plugin. The game loads hxfs_cod.dll.
 set(HXFS_COD_SOURCES
-    ${HXFS_ZIP_CORE}
     src/cod/archive/archive.c
     src/iw/bsp.c
     src/cod/bsp/read.c
@@ -348,29 +368,29 @@ set_target_properties(hxfs_cod PROPERTIES
 if(WIN32)
     target_compile_definitions(hxfs_cod PRIVATE HXFS_COD_EXPORTS)
 endif()
-hx_deploy_module(hxfs_cod hxcod)
-hx_deploy_module(hxfs_cod cod2003)
-set(HX_COD2003_CONTENT "${HELIX_ENGINE_INCLUDE}/../cod2003")
-if(EXISTS "${HX_COD2003_CONTENT}/gameinfo.txt")
-    set_property(TARGET hxfs_cod APPEND PROPERTY LINK_DEPENDS
-        "${HX_COD2003_CONTENT}/gameinfo.txt"
-        "${HX_COD2003_CONTENT}/ui/scoreboard.menu"
-        "${HX_COD2003_CONTENT}/ui/weapon_switch.menu")
+hx_deploy_module(hxfs_cod hxcod GAME_ONLY)
+set(HX_COD_CONTENT "${HELIX_ENGINE_INCLUDE}/../hxcod")
+if(EXISTS "${HX_COD_CONTENT}/gameinfo.txt")
+    set_property(TARGET hxfs_cod APPEND PROPERTY LINK_DEPENDS "${HX_COD_CONTENT}/gameinfo.txt")
+    foreach(menu IN ITEMS scoreboard.menu weapon_switch.menu)
+        if(EXISTS "${HX_COD_CONTENT}/ui/${menu}")
+            set_property(TARGET hxfs_cod APPEND PROPERTY LINK_DEPENDS "${HX_COD_CONTENT}/ui/${menu}")
+        endif()
+    endforeach()
     add_custom_command(TARGET hxfs_cod POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${HX_COD2003_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/cod2003/gameinfo.txt"
+            "${HX_COD_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/hxcod/gameinfo.txt"
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${HX_COD2003_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/cod2003/ui"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${HX_COD2003_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/hxcod/gameinfo.txt"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${HX_COD2003_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/hxcod/ui"
+            "${HX_COD_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/hxcod/ui"
         VERBATIM)
 endif()
 
 add_executable(hxfs_cod_test
     tests/hxfs_cod_test.c
+    tests/cod_test_archives.c
+    ${HXFS_ZIP_CORE}
     ${HXFS_COD_SOURCES})
+target_compile_definitions(hxfs_cod_test PRIVATE HXFS_COD_TEST_ARCHIVES)
 target_include_directories(hxfs_cod_test PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -405,8 +425,7 @@ set_target_properties(cod_sgame PROPERTIES
 if(WIN32)
     target_compile_definitions(cod_sgame PRIVATE)
 endif()
-hx_deploy_module(cod_sgame hxcod)
-hx_deploy_module(cod_sgame cod2003)
+hx_deploy_module(cod_sgame hxcod GAME_ONLY)
 
 # Modular True Combat (ET 2.60b) plugin: hxfs_tc.dll
 set(HXFS_TC_SOURCES
@@ -507,6 +526,89 @@ endif()
 add_executable(cod4_handshake_test tests/cod4_handshake_test.c src/cod4/cod4_handshake.c)
 target_include_directories(cod4_handshake_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
 add_test(NAME cod4_handshake_test COMMAND cod4_handshake_test)
+
+set(COD4_NET_ADAPTER_CORE
+    src/cod4/cod4_net_codec.c
+    src/cod4/cod4_net_proto.c
+    src/cod4/cod4_net_adapter.c)
+
+add_executable(cod4_net_adapter
+    ${COD4_NET_ADAPTER_CORE}
+    src/cod4/cod4_net_adapter_main.c)
+target_include_directories(cod4_net_adapter PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+if(WIN32)
+    target_link_libraries(cod4_net_adapter PRIVATE ws2_32)
+else()
+    target_link_libraries(cod4_net_adapter PRIVATE m)
+endif()
+hx_deploy_module(cod4_net_adapter cod4)
+
+add_executable(cod4_net_adapter_test
+    tests/cod4_net_adapter_test.c
+    ${COD4_NET_ADAPTER_CORE})
+target_include_directories(cod4_net_adapter_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+if(NOT WIN32)
+    target_link_libraries(cod4_net_adapter_test PRIVATE m)
+endif()
+add_test(NAME cod4_net_adapter_test COMMAND cod4_net_adapter_test)
+
+# CoD4 server and client game modules (separate DLLs per Helix ABI)
+add_library(cod4_sgame SHARED
+    src/cod4/cod4_sgame.c
+    src/cod/gsc/frontend.c
+    src/cod/gsc/compile.c
+    src/cod/gsc/vm.c)
+target_include_directories(cod4_sgame PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+set_target_properties(cod4_sgame PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "cod4_sgame"
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+if(NOT WIN32)
+    target_link_libraries(cod4_sgame PRIVATE m)
+endif()
+hx_deploy_module(cod4_sgame cod4 GAME_ONLY)
+
+add_executable(cod4_sgame_test
+    tests/cod4_sgame_test.c
+    src/cod4/cod4_sgame.c
+    src/cod/gsc/frontend.c
+    src/cod/gsc/compile.c
+    src/cod/gsc/vm.c)
+target_include_directories(cod4_sgame_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+if(NOT WIN32)
+    target_link_libraries(cod4_sgame_test PRIVATE m)
+endif()
+add_test(NAME cod4_sgame_test COMMAND cod4_sgame_test)
+
+add_library(cod4_cgame SHARED src/cod4/cod4_cgame.c)
+target_include_directories(cod4_cgame PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+set_target_properties(cod4_cgame PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "cod4_cgame"
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+hx_deploy_module(cod4_cgame cod4 GAME_ONLY)
+
+add_executable(cod4_cgame_test
+    tests/cod4_cgame_test.c
+    src/cod4/cod4_cgame.c)
+target_include_directories(cod4_cgame_test PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod4")
+add_test(NAME cod4_cgame_test COMMAND cod4_cgame_test)
 
 add_executable(cod_footsteps_test tests/cod_footsteps_test.c src/cod/footsteps.c)
 target_include_directories(cod_footsteps_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cod" "${HELIX_ENGINE_INCLUDE}")

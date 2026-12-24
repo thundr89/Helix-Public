@@ -61,6 +61,12 @@ typedef struct {
   int spawned_c4_models;
   char last_spawned_model[128];
   int spawned_models_count;
+  int clone_count;
+  int last_clone_client;
+  int last_clone_entity;
+  int removed_count;
+  int last_removed_entity;
+  int removed_entities[32];
   int opened_teamselect;
   int opened_motd;
   char last_cvar_key[64];
@@ -379,9 +385,19 @@ static int mock_entity_model(hxSGEngine *eng, int ent, const char *model) {
   return 1;
 }
 static int mock_entity_remove(hxSGEngine *eng, int ent) {
-  (void)eng;
-  (void)ent;
+  MockEnv *env = (MockEnv *)eng;
+  env->last_removed_entity = ent;
+  if (env->removed_count < 32)
+    env->removed_entities[env->removed_count] = ent;
+  env->removed_count++;
   return 1;
+}
+static int mock_player_clone(hxSGEngine *eng, int client) {
+  MockEnv *env = (MockEnv *)eng;
+  env->clone_count++;
+  env->last_clone_client = client;
+  env->last_clone_entity = 200 + client;
+  return env->last_clone_entity;
 }
 static int mock_player_ui(hxSGEngine *eng, int client, int op, const char *key,
                           const char *value) {
@@ -1564,12 +1580,63 @@ static void test_c4_leaves_switching_carrier(void) {
   g->destroy(g);
 }
 
+static int mock_removed(const MockEnv *env, int entity) {
+  const int n = env->removed_count < 32 ? env->removed_count : 32;
+  for (int i = 0; i < n; ++i)
+    if (env->removed_entities[i] == entity)
+      return 1;
+  return 0;
+}
+
+static void test_corpses_stay_for_the_round(void) {
+  MockEnv env;
+  memset(&env, 0, sizeof(env));
+  env.mp_buytime = 1.5f;
+  env.mp_freezetime = 0;
+  env.bot_quota = 0;
+  env.grounded = 1;
+  env.health = 100;
+  add_ent(&env, "info_player_deathmatch", "0 0 36", NULL, NULL, NULL);
+  add_ent(&env, "info_player_start", "400 0 36", NULL, NULL, NULL);
+
+  hxSGImports imp;
+  setup_imports(&imp);
+  imp.player_clone = mock_player_clone;
+  hxServerGame *g = helix_sgame_create();
+  assert(g != NULL);
+  g->init(g, (hxSGEngine *)&env, &imp, "de_dust2", 0);
+  g->console_command(g, "bot_kick");
+  g->client_connect(g, 0, "Victim");
+  g->client_begin(g, 0);
+  g->console_command(g, "team_ct");
+  g->run_frame(g, 1000);
+
+  env.health = 0;
+  g->run_frame(g, 1100);
+  assert(env.clone_count == 1);
+  assert(env.last_clone_client == 0);
+  assert(env.last_clone_entity == 200);
+  assert(!mock_removed(&env, 200));
+
+  g->run_frame(g, 1200);
+  assert(env.clone_count == 1);
+
+  g->run_frame(g, 122000);
+  g->run_frame(g, 127000);
+  assert(mock_removed(&env, 200));
+
+  g->shutdown(g, 0);
+  g->destroy(g);
+  printf("cs16 corpse round lifetime tests passed\n");
+}
+
 int main(void) {
   test_economy_rules();
   test_bomb_rules();
   test_c4_leaves_switching_carrier();
   test_grenade_and_sound_rules();
   test_death_and_connect_rules();
+  test_corpses_stay_for_the_round();
   test_bot_rules();
   test_armoury_pickup();
   test_remote_commands_are_per_player();

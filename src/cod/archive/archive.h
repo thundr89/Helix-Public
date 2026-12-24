@@ -14,6 +14,7 @@
 #ifndef COD_ARCHIVE_H
 #define COD_ARCHIVE_H
 
+#include "helix/game/ihost_facade.h"
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -25,6 +26,8 @@ typedef struct CodArchive CodArchive;
 CodArchive* cod_archive_create(void);
 void cod_archive_destroy(CodArchive* a);
 void cod_archive_clear(CodArchive* a);
+void cod_archive_set_service(CodArchive* a, const hxVfsArchiveService* service);
+int cod_archive_add_directory(CodArchive* a, const char* path);
 
 /* Opens a PK3/ZIP. Returns 1 on success. */
 int cod_archive_add_zip(CodArchive* a, const char* path);

@@ -206,9 +206,37 @@ typedef struct Cs16SGame {
   CsDroppedItem dropped_items[MAX_DROPPED_ITEMS];
   CsArmoury armoury[MAX_ARMOURY];
   int num_armoury;
+  int corpse_entity[MAX_CLIENTS];
 
   ZBotManager zbot;
 } Cs16SGame;
+
+static void cs16_retire_corpse(Cs16SGame *g, int client) {
+  if (!g || client < 0 || client >= MAX_CLIENTS)
+    return;
+  if (g->corpse_entity[client] < 0)
+    return;
+  if (g->imp && g->imp->entity_remove)
+    g->imp->entity_remove(g->eng, g->corpse_entity[client]);
+  g->corpse_entity[client] = -1;
+}
+
+static void cs16_retire_all_corpses(Cs16SGame *g) {
+  for (int i = 0; i < MAX_CLIENTS; ++i)
+    cs16_retire_corpse(g, i);
+}
+
+static void cs16_leave_corpse(Cs16SGame *g, int client) {
+  if (!g || client < 0 || client >= MAX_CLIENTS)
+    return;
+  if (g->corpse_entity[client] >= 0)
+    return;
+  if (!g->imp || !g->imp->player_clone)
+    return;
+  const int entity = g->imp->player_clone(g->eng, client);
+  if (entity >= 0)
+    g->corpse_entity[client] = entity;
+}
 
 static int cs_strcasecmp(const char *a, const char *b) {
   if (!a || !b)
@@ -600,6 +628,19 @@ static void cs16_update_ambient(Cs16SGame *g) {
   }
 
   /* Fallback by map name using authentic GoldSrc ambient sound filenames */
+  //Shortened version, saved a line of code (dry)
+  if (strstr(g->map_name, "dust") != NULL
+  || strstr(g->map_name, "office") != NULL)
+    g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind2");
+  else if (strstr(g->map_name, "aztec") != NULL)
+    g->imp->cvar_set(g->eng, "g_ambient", "ambience/rain");
+  else if (strstr(g->map_name, "italy") != NULL)
+    g->imp->cvar_set(g->eng, "g_ambient", "ambience/opera");
+  else if (strstr(g->map_name, "inferno") != NULL)
+    g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind1");
+  else
+    g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind2");
+  /*
   if (strstr(g->map_name, "dust") != NULL)
     g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind2");
   else if (strstr(g->map_name, "aztec") != NULL)
@@ -611,7 +652,7 @@ static void cs16_update_ambient(Cs16SGame *g) {
   else if (strstr(g->map_name, "inferno") != NULL)
     g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind1");
   else
-    g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind2");
+    g->imp->cvar_set(g->eng, "g_ambient", "ambience/wind2");*/
 }
 
 static int cs16_buytime_ms(Cs16SGame *g) {
@@ -1284,6 +1325,7 @@ static void spawn_client_on_team(Cs16SGame *g, int cid) {
 }
 
 static void cleanup_round_entities(Cs16SGame *g) {
+  cs16_retire_all_corpses(g);
   if (!g->imp || !g->imp->entity_remove)
     return;
   if (g->bomb_entity_handle >= 0) {
@@ -1854,7 +1896,7 @@ static void update_player_animations(Cs16SGame *g) {
 static void update_client_hud(Cs16SGame *g, int cid) {
   if (!g->imp || !g->imp->player_ui)
     return;
-  const char *mode_str = "TDM";
+  const char *mode_str = "TDM"; //no tdm in cs1.6 by default
   if (g->mode == MODE_DE)
     mode_str = "DE";
   else if (g->mode == MODE_CS)
@@ -3170,6 +3212,9 @@ static void cs16_run_frame(hxServerGame *self, int server_time_ms) {
               g->imp->entity_remove(g->eng, item->entity);
             }
             item->active = 0;
+            if (g->imp && g->imp->fx_sound)
+              g->imp->fx_sound(g->eng, "items/gunpickup2", st.origin[0],
+                               st.origin[1], st.origin[2]);
             break;
           }
         } else if (item->slot == 1) {
@@ -3204,6 +3249,9 @@ static void cs16_run_frame(hxServerGame *self, int server_time_ms) {
               g->imp->entity_remove(g->eng, item->entity);
             }
             item->active = 0;
+            if (g->imp && g->imp->fx_sound)
+              g->imp->fx_sound(g->eng, "items/gunpickup2", st.origin[0],
+                               st.origin[1], st.origin[2]);
             break;
           }
         } else if (item->slot == 3) {
@@ -3233,6 +3281,9 @@ static void cs16_run_frame(hxServerGame *self, int server_time_ms) {
               g->imp->entity_remove(g->eng, item->entity);
             }
             item->active = 0;
+            if (g->imp && g->imp->fx_sound)
+              g->imp->fx_sound(g->eng, "items/gunpickup2", st.origin[0],
+                               st.origin[1], st.origin[2]);
             break;
           }
         }
@@ -3756,6 +3807,7 @@ static void cs16_player_killed_detail(hxServerGame *self,
 
   int vic = dmg->victim;
   int att = dmg->attacker;
+  cs16_leave_corpse(g, vic);
   g->clients[vic].deaths++;
   g->clients[vic].survived_round = 0;
   g->clients[vic].is_dead = 1;
@@ -3901,6 +3953,7 @@ static void cs16_client_disconnect(hxServerGame *self, int client) {
   if (client < 0 || client >= MAX_CLIENTS)
     return;
   g->clients[client].active = 0;
+  cs16_retire_corpse(g, client);
   if (g->zbot.initialized)
     zbot_client_disconnect(&g->zbot, client);
 }
@@ -5354,6 +5407,8 @@ CS16_SG_EXPORT hxServerGame *helix_sgame_create(void) {
   Cs16SGame *g = (Cs16SGame *)calloc(1, sizeof(Cs16SGame));
   if (!g)
     return NULL;
+  for (int i = 0; i < MAX_CLIENTS; ++i)
+    g->corpse_entity[i] = -1;
   g->base.api_version = HELIX_SGAME_API_VERSION;
   g->base.init = cs16_init;
   g->base.shutdown = cs16_shutdown;

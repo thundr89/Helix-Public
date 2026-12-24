@@ -66,6 +66,63 @@ static int pack_field_ready(const hxPackService* pack, size_t field_end) {
     return pack && pack->struct_size >= field_end;
 }
 
+static const char* cs16_raise_sound(const char* name, const char* category) {
+    if (!name) return NULL;
+    if (strstr(name, "knife")) return "weapons/knife_deploy1";
+    if (strstr(name, "ak47")) return "weapons/ak47_boltpull";
+    if (strstr(name, "m4a1")) return "weapons/m4a1_deploy";
+    if (strstr(name, "awp")) return "weapons/awp_deploy";
+    if (strstr(name, "deagle")) return "weapons/de_deploy";
+    if (strstr(name, "elite")) return "weapons/elite_deploy";
+    if (strstr(name, "aug")) return "weapons/aug_boltpull";
+    if (strstr(name, "famas")) return "weapons/famas_boltpull";
+    if (strstr(name, "galil")) return "weapons/galil_boltpull";
+    if (strstr(name, "mac10")) return "weapons/mac10_boltpull";
+    if (strstr(name, "p90")) return "weapons/p90_boltpull";
+    if (strstr(name, "sg550")) return "weapons/sg550_boltpull";
+    if (strstr(name, "sg552")) return "weapons/sg552_boltpull";
+    if (strstr(name, "scout")) return "weapons/scout_bolt";
+    if (strstr(name, "mp5")) return "weapons/mp5_slideback";
+    if (strstr(name, "usp")) return "weapons/usp_slideback";
+    if (strstr(name, "p228")) return "weapons/p228_slidepull";
+    if (strstr(name, "fiveseven")) return "weapons/fiveseven_slidepull";
+    if (strstr(name, "g3sg1")) return "weapons/g3sg1_slide";
+    if (strstr(name, "hegrenade") || strstr(name, "flash") || strstr(name, "smoke") || strstr(name, "c4"))
+        return NULL;
+    if (category && !strcmp(category, "pistol")) return "weapons/slideback1";
+    return "weapons/boltpull1";
+}
+
+static const char* cs16_bounce_sound(const char* name) {
+    if (!name) return NULL;
+    if (strstr(name, "hegrenade")) return "weapons/he_bounce-1";
+    if (strstr(name, "flash") || strstr(name, "smoke")) return "weapons/grenade_hit1";
+    return NULL;
+}
+
+static void cs16_fill_recoil(hxWeaponDesc* w, const char* category, int pellets) {
+    float pitch = 0.f, yaw = 0.f, recover = 0.f;
+    if (!w || !category || w->damage <= 0) return;
+    if (!strcmp(category, "pistol")) { pitch = 1.4f; yaw = 0.45f; recover = 14.f; }
+    else if (!strcmp(category, "shotgun") || pellets > 1) { pitch = 3.2f; yaw = 0.8f; recover = 10.f; }
+    else if (!strcmp(category, "smg")) { pitch = 1.1f; yaw = 0.55f; recover = 12.f; }
+    else if (!strcmp(category, "rifle")) { pitch = 1.8f; yaw = 0.7f; recover = 11.f; }
+    else if (!strcmp(category, "sniper")) { pitch = 4.5f; yaw = 0.9f; recover = 8.f; }
+    else if (!strcmp(category, "heavy")) { pitch = 1.6f; yaw = 0.85f; recover = 10.f; }
+    else return;
+    /* Helix positive pitch looks down, so upward kick is negative. */
+    w->kick_pitch_min = -pitch * 1.15f;
+    w->kick_pitch_max = -pitch * 0.85f;
+    w->kick_yaw_min = -yaw;
+    w->kick_yaw_max = yaw;
+    w->ads_kick_pitch_min = w->kick_pitch_min * 0.7f;
+    w->ads_kick_pitch_max = w->kick_pitch_max * 0.7f;
+    w->ads_kick_yaw_min = w->kick_yaw_min * 0.7f;
+    w->ads_kick_yaw_max = w->kick_yaw_max * 0.7f;
+    w->kick_recover = recover;
+    w->ads_kick_recover = recover * 1.15f;
+}
+
 static int cs16_define_weapons(const hxHostFacade* host) {
     if (!pack_field_ready(host->pack, offsetof(hxPackService, define_weapon) + sizeof(host->pack->define_weapon)) ||
         !host->pack->define_weapon)
@@ -210,9 +267,13 @@ static int cs16_define_weapons(const hxHostFacade* host) {
         w.fire_sound = kWeapons[i].fire_sound;
         w.reload_sound = kWeapons[i].reload_sound;
         w.explosion_sound = kWeapons[i].explosion_sound;
+        w.pickup_sound = "items/gunpickup2";
+        w.raise_sound = cs16_raise_sound(kWeapons[i].name, kWeapons[i].category);
+        w.bounce_sound = cs16_bounce_sound(kWeapons[i].name);
         w.channel_ms = kWeapons[i].channel_ms;
         w.flip_viewmodel = kWeapons[i].flip_viewmodel;
         w.lookup = kWeapons[i].lookup;
+        cs16_fill_recoil(&w, kWeapons[i].category, kWeapons[i].pellets);
         if (kWeapons[i].id == 16) {
             w.melee_slash = 25;
             w.melee_slash_back = 40;

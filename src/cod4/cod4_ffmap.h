@@ -35,6 +35,34 @@ int cod4_ff_to_menu_bundle(const unsigned char* data,unsigned int size,
     const unsigned char* localized_data,unsigned int localized_size,
     const Cod4UiZone* shared_zones,unsigned int shared_count,
     unsigned char** out_buf,unsigned int* out_size);
+int cod4_ff_to_ingame_menu_bundle(const unsigned char* data,unsigned int size,
+    const unsigned char* localized_data,unsigned int localized_size,
+    const Cod4UiZone* shared_zones,unsigned int shared_count,
+    unsigned char** out_buf,unsigned int* out_size);
 
 int cod4_ff_to_string_tables(const unsigned char* data,unsigned int size,unsigned char** out_buf,unsigned int* out_size);
+
+/* Export one XModel (plus an optional companion XModel such as viewhands) from
+ * a fastfile zone as Wavefront OBJ. Caller frees *out_buf. */
+int cod4_ff_xmodel_to_obj(const unsigned char* data, unsigned int size,
+                          const char* model_name, const char* companion_name,
+                          unsigned char** out_buf, unsigned int* out_size);
+
+/* Export a skeletally posed viewmodel (hands + gun grafted at tag_weapon,
+ * posed by frame 0 of idle_anim) from a fastfile zone as Wavefront OBJ. */
+int cod4_ff_viewmodel_to_obj(const unsigned char* data, unsigned int size,
+                             const char* gun_model, const char* hands_model,
+                             const char* idle_anim,
+                             unsigned char** out_buf, unsigned int* out_size);
+
+/* Export one CoD4 viewhand bank file from common_mp.ff:
+ * file_kind: 0=hands.obj, 1=gun.obj, 2=profile.txt, 3=motion.bin (HXVM2).
+ * anim_names[9]: [0]=idle, [1]=ads_up, [2]=ads_down, [3]=fire, [4]=adsfire,
+ *                [5]=reload, [6]=melee, [7]=drop, [8]=raise. */
+int cod4_ff_viewhand_file(const unsigned char* data, unsigned int size,
+                          const char* weapon_id,
+                          const char* gun_model, const char* hands_model,
+                          const char* const anim_names[9],
+                          float ads_fov, int file_kind,
+                          unsigned char** out_buf, unsigned int* out_size);
 #endif

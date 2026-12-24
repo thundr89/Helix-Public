@@ -20,6 +20,7 @@
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,6 +38,12 @@ typedef struct CodObjective {int active,player;hxSGObjective value;char icon[256
 typedef struct CodFx {int active,count;char name[256];hxSGParticle parts[16];char shaders[16][192];} CodFx;
 
 typedef struct CodMotion {int active,id,start,end,rotation,gravity;float from[3],to[3],velocity[3],accel,decel;} CodMotion;
+enum { COD_CORPSE_LIFETIME_MS = 5000 };
+typedef struct CodCorpse {
+    int entity;
+    int64_t expires_ms;
+} CodCorpse;
+
 typedef struct CodGame {
     hxServerGame api;
     GscRuntime* runtime;
@@ -72,9 +79,34 @@ typedef struct CodGame {
     int client_announcement_id[COD_CLIENTS], client_announcement_end[COD_CLIENTS];
     ZBotManager zbot;
     CodFootsteps footsteps;
+    CodCorpse corpses[COD_CLIENTS];
+    unsigned next_corpse;
     int retired_players[COD_CLIENTS*2];
     int linked_mode,linked_prepared,linked_callback,script_failed;
 } CodGame;
+
+static void retire_corpse(CodGame* g, CodCorpse* corpse) {
+    if (!corpse->expires_ms) return;
+    if (g->imp->entity_remove(g->eng, corpse->entity)) {
+        for (size_t i = 0; i < sizeof(g->motions) / sizeof(g->motions[0]); ++i)
+            if (g->motions[i].id == corpse->entity) g->motions[i].active = 0;
+        gsc_runtime_forget_entity(g->runtime, corpse->entity);
+    }
+    corpse->expires_ms = 0;
+}
+
+static void track_corpse(CodGame* g, int entity) {
+    if (g->imp->entity_state) g->imp->entity_state(g->eng, entity, -1, 0);
+    if (!g->imp->entity_remove) return;
+
+    /* A corpse owns its copied pose in the live scene. The killcam has its
+     * own recorded frames, and never needs to hold this entity alive. */
+    CodCorpse* corpse = &g->corpses[g->next_corpse];
+    g->next_corpse = (g->next_corpse + 1) % COD_CLIENTS;
+    retire_corpse(g, corpse);
+    corpse->entity = entity;
+    corpse->expires_ms = (int64_t)g->scene_now + COD_CORPSE_LIFETIME_MS;
+}
 
 static int player_view_variant(const CodGame* game, int team) {
     if (team < 0) return 0;
@@ -1217,7 +1249,14 @@ static int scene_field(void *user, int entity, const char *name, const GscNative
                         state.view_variant=player_view_variant(g,team);
                     }else{
                         int mode=native_name(value->text,"playing")?1:native_name(value->text,"dead")?2:native_name(value->text,"intermission")?3:native_name(value->text,"spectator")?0:-1;
-                        if(mode<0)return -1;g->players[client].state=mode;state.mask=HX_PLAYER_STATE;state.state=mode;
+                        const int was_intermission = g->players[client].state == 3;
+                        if(mode<0)return -1;
+                        state.mask=HX_PLAYER_STATE;state.state=mode;
+                        if(!g->imp->player_state(g->eng,client,&state,NULL))return -1;
+                        g->players[client].state=mode;
+                        if(was_intermission != (mode == 3) && g->imp->player_ui)
+                            g->imp->player_ui(g->eng, client, mode == 3 ? 1 : 2, "scoreboard", "");
+                        return 1;
                     }
                 }
                 return g->imp->player_state(g->eng,client,&state,NULL)?1:-1;
@@ -1613,7 +1652,10 @@ hxSGImports* imp=g->imp;
     if(!receiver && native_name(name,"obituary")){
         int victim,attacker=-1;if(argc!=4 || args[0].kind!=GSC_NATIVE_ENTITY || args[0].integer>-3 || args[2].kind!=GSC_NATIVE_STRING || imp->api_version<12 || !imp->player_obituary)return -1;
         victim=-3-args[0].integer;if(args[1].kind==GSC_NATIVE_ENTITY && args[1].integer<=-3)attacker=-3-args[1].integer;
-        return imp->player_obituary(g->eng,victim,attacker,args[2].text)?1:-1;
+        const char* icon=args[2].text;
+        if((!icon || !*icon || !strcmp(icon,"none")) && args[3].kind==GSC_NATIVE_STRING && args[3].text && *args[3].text)
+            icon=args[3].text;
+        return imp->player_obituary(g->eng,victim,attacker,icon)?1:-1;
     }
     if(receiver && client>=0 && client<COD_CLIENTS && imp->api_version>=12 && (native_name(name,"dropItem") || native_name(name,"dropHealth") || native_name(name,"clonePlayer"))){
         int item=native_name(name,"dropItem"),clone=native_name(name,"clonePlayer"),id;
@@ -1621,7 +1663,9 @@ hxSGImports* imp=g->imp;
         if(item && (!strcmp(args[0].text,"none") || !args[0].text[0]))return 1;
         if(clone){if(!imp->player_clone)return -1;id=imp->player_clone(g->eng,client);}
         else {if(!imp->player_drop_item)return -1;id=imp->player_drop_item(g->eng,client,item?args[0].text:NULL);}
-        if(id<0)return -1;out->kind=GSC_NATIVE_ENTITY;out->integer=id;return 1;
+        if(id<0)return -1;
+        if(clone)track_corpse(g,id);
+        out->kind=GSC_NATIVE_ENTITY;out->integer=id;return 1;
     }
 
 
@@ -2101,6 +2145,8 @@ static int run_script(CodGame* g, const char* path) {
 
 static void scene_reset(CodGame* g) {
     int id;
+    for (id = 0; id < COD_CLIENTS; ++id) retire_corpse(g, &g->corpses[id]);
+    g->next_corpse = 0;
     if(g->imp&&g->imp->api_version>=8){
         for(id=0;id<128;id++)if(g->hud[id].active&&g->imp->hud_update)g->imp->hud_update(g->eng,id,NULL);
         for(id=0;id<32;id++)if(g->objectives[id].active&&g->imp->objective_update)g->imp->objective_update(g->eng,id,NULL);
@@ -2233,8 +2279,8 @@ static void sg_init(hxServerGame* self, hxSGEngine* eng, hxSGImports* imp, const
         imp->cvar_set(eng,"ui_spectator_previous_text","CGAME_FOLLOWPREVIOUSPLAYER\037{+ads}");
         imp->cvar_set(eng,"ui_spectator_stop_text","CGAME_FOLLOWSTOP\037{+activate}");
 
-        snprintf(path, sizeof(path), "serverinfo_%s", g->gametype);
-        imp->cvar_set(eng, "ui_start_menu", path);
+        /* The GSC connection callback owns the briefing and entry menus. */
+        imp->cvar_set(eng, "ui_start_menu", "");
         snprintf(path, sizeof(path), "team_%sgerman", g->allies[0] ? g->allies : "american");
         imp->cvar_set(eng, "ui_menu_team", path);
         imp->cvar_set(eng, "ui_menu_session", path);
@@ -2362,6 +2408,18 @@ static int pump_player_event(CodGame* g,int client) {
     }
     if(!g->response_count[client] || !gsc_runtime_is_waiting(g->runtime,-3-client,"menuresponse"))return 0;
     event[0].kind=event[1].kind=3;event[0].text=g->responses[client][0].menu;event[1].text=g->responses[client][0].response;
+    /* Retail emits close from both the briefing action and its onClose. A
+     * delayed duplicate must not put an already joined player back in the menu. */
+    if(g->responses[client][0].kind==0 && !strcmp(event[1].text,"close") &&
+       !strcmp(event[0].text,gsc_runtime_game_string(g->runtime,"menu_serverinfo"))) {
+        GscArgument skipped={0};
+        if(gsc_runtime_get_entity_value(g->runtime,-3-client,"pers","skipserverinfo",&skipped) &&
+           skipped.kind==1 && skipped.integer) {
+            for(i=1;i<g->response_count[client];i++)g->responses[client][i-1]=g->responses[client][i];
+            g->response_count[client]--;
+            return 0;
+        }
+    }
     if(g->responses[client][0].kind==1)event[0].text=gsc_runtime_game_string(g->runtime,"menu_team");
     if(g->responses[client][0].kind==2)event[0].text=g->players[client].current_menu;
     gsc_runtime_notify(g->runtime,-3-client,"menuresponse",event,2);
@@ -2398,9 +2456,19 @@ static const char* damage_location(const hxSGDamage* d){
     static const char* hit[]={"none","head","torso_upper","right_hand","right_leg_upper"};
     return d->hit_location && *d->hit_location?d->hit_location:hit[d->hit_group>=0 && d->hit_group<5?d->hit_group:0];
 }
+static void unlink_dead_player(CodGame* g, int client) {
+    turret_release(g, client);
+    if (!g->players[client].linked) return;
+    if (g->imp->api_version >= 11 && g->imp->player_script_control)
+        g->imp->player_script_control(g->eng, client, 0, -1);
+    g->players[client].linked = 0;
+    g->players[client].link_entity = -1;
+}
+
 static void sg_killed_detail(hxServerGame* self,const hxSGDamage* d){
     CodGame* g=(CodGame*)self;GscArgument args[7]={{0}};int i;
     if(!d || !lifecycle_ready(g) || d->victim<0 || d->victim>=COD_CLIENTS)return;
+    unlink_dead_player(g,d->victim);
     if(g->imp && g->imp->level_time_ms)cod_animation_frame(g->animations,d->victim,g->imp->level_time_ms(g->eng),0);
     if(d->inflictor!=-1){args[0].kind=4;args[0].integer=d->inflictor;}
     if(d->attacker>=0){args[1].kind=4;args[1].integer=-3-d->attacker;}
@@ -2431,7 +2499,9 @@ static int sg_damage_detail(hxServerGame* self,const hxSGDamage* d) {
 }
 
 static void sg_killed(hxServerGame* self,int victim,int attacker,int damage) {
-    CodGame* g=(CodGame*)self;GscArgument args[7]={{0}};if(!lifecycle_ready(g))return;
+    CodGame* g=(CodGame*)self;GscArgument args[7]={{0}};
+    if(!lifecycle_ready(g) || victim<0 || victim>=COD_CLIENTS)return;
+    unlink_dead_player(g,victim);
     if(attacker>=0){args[0].kind=args[1].kind=4;args[0].integer=args[1].integer=-3-attacker;}
     args[2].kind=1;args[2].integer=damage;args[3].kind=3;args[3].text=attacker==victim?"MOD_SUICIDE":"MOD_UNKNOWN";
     args[4].kind=3;args[4].text=g->imp->player_weapon_name && attacker>=0?g->imp->player_weapon_name(g->eng,attacker,-1):"none";
@@ -2589,6 +2659,9 @@ static void sg_frame(hxServerGame* self, int time_ms) {
     if(g->imp && g->imp->cvar_set)g->imp->cvar_set(g->eng,"ui_turret_use_text",g->turrets.clients[0].mounted>=0?"leave MG42":"use MG42");
     if(!g->clock_started){g->clock_origin=time_ms;g->clock_started=1;}
     g->scene_now=time_ms-g->clock_origin;
+    for (i = 0; i < COD_CLIENTS; ++i)
+        if (g->corpses[i].expires_ms && g->scene_now >= g->corpses[i].expires_ms)
+            retire_corpse(g, &g->corpses[i]);
     if(g->announcement_id>=0 && g->announcement_end && g->scene_now>=g->announcement_end){
         if(g->imp->hud_update)g->imp->hud_update(g->eng,g->announcement_id,NULL);
         g->hud[g->announcement_id].active=0;g->announcement_end=0;
@@ -2639,6 +2712,7 @@ static int sg_connect(hxServerGame* self, int client, const char* info) {
         strcpy(g->players[client].sessionteam,"spectator");
         g->imp->script_player_rules(g->eng,1);g->imp->player_set_team(g->eng,client,-1);
         {hxSGPlayerState initial={0};initial.mask=HX_PLAYER_STATE;initial.state=0;g->imp->player_state(g->eng,client,&initial,NULL);}
+        if(g->imp->player_ui)g->imp->player_ui(g->eng,client,2,"scoreboard","");
         if(g->imp->player_take_weapons)g->imp->player_take_weapons(g->eng,client);
         g->response_count[client]=g->begin_pending[client]=0;g->connecting[client]=1;
         if(pump_player_event(g,client))lifecycle_tick(g);

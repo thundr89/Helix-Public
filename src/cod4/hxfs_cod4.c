@@ -877,17 +877,196 @@ static int cod4_original_menu(Cod4Plugin* p,unsigned char** out,unsigned* size) 
 done:
     for(i=0;i<2;i++)free(shared_data[i]);free(ui);free(loc);return ok;
 }
+static int cod4_ingame_menu_available(Cod4Plugin* p) {
+    return zone_by_base(p, "common_mp.ff") && zone_by_base(p, "localized_code_post_gfx_mp.ff");
+}
+static int cod4_ingame_menu(Cod4Plugin* p, unsigned char** out, unsigned* size) {
+    unsigned char *cm = NULL, *loc = NULL, *shared_data = NULL;
+    unsigned cm_n = 0, loc_n = 0, shared_n = 0;
+    Cod4UiZone shared;
+    Cod4Zone *c = zone_by_base(p, "common_mp.ff"), *l = zone_by_base(p, "localized_code_post_gfx_mp.ff");
+    Cod4Zone *s = zone_by_base(p, "code_post_gfx_mp.ff");
+    int ok = 0;
+    *out = NULL; *size = 0;
+    if (!c || !l || !read_whole(c->path, &cm, &cm_n) || !read_whole(l->path, &loc, &loc_n)) goto done;
+    if (s && read_whole(s->path, &shared_data, &shared_n)) {
+        shared.data = shared_data;
+        shared.size = shared_n;
+        ok = cod4_ff_to_ingame_menu_bundle(cm, cm_n, loc, loc_n, &shared, 1, out, size);
+    } else {
+        ok = cod4_ff_to_ingame_menu_bundle(cm, cm_n, loc, loc_n, NULL, 0, out, size);
+    }
+done:
+    free(shared_data); free(cm); free(loc);
+    return ok;
+}
+
+static const char* cod4_viewmodel_lookup(const char* path, const char** out_anim) {
+    static const struct { const char* vpath; const char* xmodel; const char* anim; } kMap[] = {
+        { "models/v_m16_mp.obj",          "viewmodel_m16_mp",        "viewmodel_m16_idle" },
+        { "models/v_m16.obj",             "viewmodel_m16_mp",        "viewmodel_m16_idle" },
+        { "models/v_ak47_mp.obj",         "viewmodel_ak47",          "viewmodel_ak47_idle" },
+        { "models/v_ak47.obj",            "viewmodel_ak47",          "viewmodel_ak47_idle" },
+        { "models/v_m4_mp.obj",           "viewmodel_m16m203",       "viewmodel_m16m203_idle" },
+        { "models/v_m4.obj",              "viewmodel_m16m203",       "viewmodel_m16m203_idle" },
+        { "models/v_mp5_mp.obj",          "viewmodel_mp5_mp",        "viewmodel_mp5_idle" },
+        { "models/v_mp5.obj",             "viewmodel_mp5_mp",        "viewmodel_mp5_idle" },
+        { "models/v_saw_mp.obj",          "viewmodel_m60_mp",        "viewmodel_m60_idle" },
+        { "models/v_saw.obj",             "viewmodel_m60_mp",        "viewmodel_m60_idle" },
+        { "models/v_m1014_mp.obj",        "viewmodel_benelli_m4_mp", "viewmodel_benellim4_idle" },
+        { "models/v_m1014.obj",           "viewmodel_benelli_m4_mp", "viewmodel_benellim4_idle" },
+        { "models/v_m40a3_mp.obj",        "viewmodel_m40a3_mp",      "viewmodel_m40a3_idle" },
+        { "models/v_m40a3.obj",           "viewmodel_m40a3_mp",      "viewmodel_m40a3_idle" },
+        { "models/v_beretta_mp.obj",      "viewmodel_beretta_mp",    "viewmodel_beretta_idle" },
+        { "models/v_beretta.obj",         "viewmodel_beretta_mp",    "viewmodel_beretta_idle" },
+        { "models/v_usp_mp.obj",          "viewmodel_usp_mp",        "viewmodel_usp_idle" },
+        { "models/v_usp.obj",             "viewmodel_usp_mp",        "viewmodel_usp_idle" },
+        { "models/v_deserteagle_mp.obj",  "viewmodel_desert_eagle",  "viewmodel_desert_eagle_idle" },
+        { "models/v_deserteagle.obj",     "viewmodel_desert_eagle",  "viewmodel_desert_eagle_idle" },
+        { "models/v_frag_grenade_mp.obj", "viewmodel_m67",           "viewmodel_m67_idle" },
+        { "models/v_frag_grenade.obj",    "viewmodel_m67",           "viewmodel_m67_idle" },
+    };
+    size_t i;
+    if (out_anim) *out_anim = NULL;
+    if (!path) return NULL;
+    for (i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i) {
+        if (hxfs_strcasecmp(path, kMap[i].vpath) == 0) {
+            if (out_anim) *out_anim = kMap[i].anim;
+            return kMap[i].xmodel;
+        }
+    }
+    return NULL;
+}
+
+static const char* cod4_viewmodel_xmodel_name(const char* path) {
+    return cod4_viewmodel_lookup(path, NULL);
+}
+
+typedef struct Cod4ViewhandSpec {
+    const char* weapon;
+    const char* xmodel;
+    float ads_fov;
+    const char* anims[9]; /* idle, ads_up, ads_down, fire, adsfire, reload, melee, drop, raise */
+} Cod4ViewhandSpec;
+
+static const Cod4ViewhandSpec* cod4_viewhand_spec(const char* weapon) {
+    static const Cod4ViewhandSpec kSpecs[] = {
+        { "m16_mp", "viewmodel_m16_mp", 55.f, { "viewmodel_m16_idle", "viewmodel_m16_ads_up", "viewmodel_m16_ads_down", "viewmodel_m16_fire", "viewmodel_m16_fire_ads", "viewmodel_m16_reload", "knife_melee", "viewmodel_m16_putaway", "viewmodel_m16_pullout" } },
+        { "ak47_mp", "viewmodel_ak47_mp", 55.f, { "viewmodel_ak47_idle", "viewmodel_ak47_ads_up", "viewmodel_ak47_ads_down", "viewmodel_ak47_fire", "viewmodel_ak47_fire_ads", "viewmodel_ak47_reload", "knife_melee", "viewmodel_ak47_putaway", "viewmodel_ak47_pullout" } },
+        { "m4_mp", "viewmodel_m16m203_mp", 55.f, { "viewmodel_m16m203_idle", "viewmodel_m16m203_ads_up", "viewmodel_m16m203_ads_down", "viewmodel_m16m203_fire", "viewmodel_m16m203_fire_ads", "viewmodel_m16m203_reload", "knife_melee", "viewmodel_m16m203_putaway_quick", "viewmodel_m16m203_pullout" } },
+        { "mp5_mp", "viewmodel_mp5_mp", 55.f, { "viewmodel_mp5_idle", "viewmodel_mp5_ads_up", "viewmodel_mp5_ads_down", "viewmodel_mp5_fire", "viewmodel_mp5_ads_fire", "viewmodel_mp5_reload", "knife_melee", "viewmodel_mp5_putaway", "viewmodel_mp5_pullout" } },
+        { "saw_mp", "viewmodel_m60_mp", 55.f, { "viewmodel_m60_idle", "viewmodel_m60_ads_up", "viewmodel_m60_ads_down", "viewmodel_m60_fire", "viewmodel_m60_ads_fire", "viewmodel_m60_reload", "knife_melee", "viewmodel_m60_putaway", "viewmodel_m60_pullout" } },
+        { "m1014_mp", "viewmodel_benelli_m4_mp", 55.f, { "viewmodel_benellim4_idle", "viewmodel_benellim4_ads_up", "viewmodel_benellim4_ads_down", "viewmodel_benellim4_fire", "viewmodel_benellim4_ads_fire", "viewmodel_benellim4_reload_loop", "knife_melee", "viewmodel_benellim4_putaway", "viewmodel_benellim4_pullout" } },
+        { "m40a3_mp", "viewmodel_m40a3_mp", 20.f, { "viewmodel_m40a3_idle", "viewmodel_m40a3_ads_up", "viewmodel_m40a3_ads_down", "viewmodel_m40a3_fire", "viewmodel_m40a3_fire", "viewmodel_m40a3_reload_loop", "knife_melee", "viewmodel_m40a3_putaway", "viewmodel_m40a3_pullout" } },
+        { "beretta_mp", "viewmodel_beretta_mp", 55.f, { "viewmodel_beretta_idle", "viewmodel_beretta_ads_up", "viewmodel_beretta_ads_down", "viewmodel_beretta_fire", "viewmodel_beretta_fire_ads", "viewmodel_beretta_reload", "knife_melee", "viewmodel_beretta_putaway", "viewmodel_beretta_pullout" } },
+        { "usp_mp", "viewmodel_usp_mp", 55.f, { "viewmodel_usp_idle", "viewmodel_usp_ads_up", "viewmodel_usp_ads_down", "viewmodel_usp_fire", "viewmodel_usp_fire_ads", "viewmodel_usp_reload", "knife_melee", "viewmodel_usp_putaway", "viewmodel_usp_pullout" } },
+        { "deserteagle_mp", "viewmodel_desert_eagle", 55.f, { "viewmodel_desert_eagle_idle", "viewmodel_desert_eagle_ads_up", "viewmodel_desert_eagle_ads_down", "viewmodel_desert_eagle_fire", "viewmodel_desert_eagle_fire_ads", "viewmodel_desert_eagle_reload", "knife_melee", "viewmodel_desert_eagle_putaway", "viewmodel_desert_eagle_pullout" } },
+        { "frag_grenade_mp", "viewmodel_m67", 55.f, { "viewmodel_m67_idle", NULL, NULL, "viewmodel_m67_throw", NULL, NULL, "knife_melee", "viewmodel_m67_putaway", "viewmodel_m67_pullout" } },
+    };
+    size_t i;
+    if (!weapon) return NULL;
+    if (strncmp(weapon, "cod4.", 5) == 0) weapon += 5;
+    for (i = 0; i < sizeof(kSpecs) / sizeof(kSpecs[0]); ++i) {
+        if (hxfs_strcasecmp(weapon, kSpecs[i].weapon) == 0) return &kSpecs[i];
+    }
+    return NULL;
+}
+
+static int cod4_parse_viewhand_path(const char* path, const Cod4ViewhandSpec** out_spec, int* out_kind) {
+    char weap[64], file[32];
+    int nation = 0;
+    const Cod4ViewhandSpec* sp;
+    if (!path || strncmp(path, "cod4/viewhands/", 15) != 0) return 0;
+    if (sscanf(path + 15, "%63[^/]/%d/%31s", weap, &nation, file) != 3) return 0;
+    sp = cod4_viewhand_spec(weap);
+    if (!sp) return 0;
+    if (out_spec) *out_spec = sp;
+    if (hxfs_strcasecmp(file, "hands.obj") == 0) { if (out_kind) *out_kind = 0; return 1; }
+    if (hxfs_strcasecmp(file, "gun.obj") == 0) { if (out_kind) *out_kind = 1; return 1; }
+    if (hxfs_strcasecmp(file, "profile.txt") == 0) { if (out_kind) *out_kind = 2; return 1; }
+    if (hxfs_strcasecmp(file, "motion.bin") == 0) { if (out_kind) *out_kind = 3; return 1; }
+    return 0;
+}
+
+static int cod4_read_viewhand_bank(Cod4Plugin* p, const char* path, unsigned char** out_buf, unsigned int* out_size) {
+    const Cod4ViewhandSpec* sp = NULL;
+    int kind = -1, ok = 0;
+    Cod4Zone* cm;
+    unsigned char* raw = NULL;
+    unsigned raw_n = 0;
+    if (!cod4_parse_viewhand_path(path, &sp, &kind)) return 0;
+    cm = zone_by_base(p, "common_mp.ff");
+    if (!cm || !read_whole(cm->path, &raw, &raw_n)) return 0;
+    ok = cod4_ff_viewhand_file(raw, raw_n, sp->weapon, sp->xmodel, "viewmodel_base_viewhands",
+                               sp->anims, sp->ads_fov, kind, out_buf, out_size);
+    free(raw);
+    return ok;
+}
+
+static int cod4_read_viewmodel(Cod4Plugin* p, const char* path, unsigned char** out_buf, unsigned int* out_size) {
+    const char* anim = NULL;
+    const char* xm = cod4_viewmodel_lookup(path, &anim);
+    Cod4Zone* cm;
+    unsigned char* raw = NULL;
+    unsigned raw_n = 0;
+    int ok = 0;
+    if (!xm) return 0;
+    cm = zone_by_base(p, "common_mp.ff");
+    if (!cm || !read_whole(cm->path, &raw, &raw_n)) return 0;
+    ok = cod4_ff_viewmodel_to_obj(raw, raw_n, xm, "viewmodel_base_viewhands", anim, out_buf, out_size);
+    free(raw);
+    return ok;
+}
+
+static int cod4_levelshot_iwi(const char* path, char* out, size_t cap) {
+    const char* stem;
+    const char* dot;
+    size_t n;
+    if (!path || !out || cap < 32) return 0;
+    if (strncmp(path, "levelshots/", 11) != 0) return 0;
+    stem = path + 11;
+    dot = strrchr(stem, '.');
+    n = dot ? (size_t)(dot - stem) : strlen(stem);
+    if (n == 0 || n + 24 >= cap) return 0;
+    snprintf(out, cap, "images/loadscreen_%.*s.iwi", (int)n, stem);
+    return 1;
+}
+
 static int cod4_contains(hxAssetPlugin* self, const char* name) {
     Cod4Plugin* p = (Cod4Plugin*)self;
     char alt[256];
     if (!p || !name) return 0;
     if (!strcmp(name,"ui_mp/cod4_original.hxmenu")) return cod4_original_menu_available(p);
+    if (!strcmp(name,"ui_mp/cod4_ingame.hxmenu")) return cod4_ingame_menu_available(p);
+    if (cod4_parse_viewhand_path(name, NULL, NULL) && zone_by_base(p, "common_mp.ff")) return 1;
+    if (cod4_viewmodel_xmodel_name(name) && zone_by_base(p, "common_mp.ff")) return 1;
+    if (cod4_levelshot_iwi(name, alt, sizeof(alt)) && pack_contains(p, alt)) return 1;
     if (find_bsp(p, name)) return 1;
     if (pack_contains(p, name)) return 1;
     {
         int which;
         for (which = 0; which < 3; which++) {
             if (iwi_candidate(name, which, alt, sizeof(alt)) && pack_contains(p, alt)) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/me_metal_rust_03_col") == 0 ||
+            hxfs_strcasecmp(name, "images/me_metal_rust_03_col.iwi") == 0) {
+            if (pack_contains(p, "images/me_metal_rusty03_col.iwi")) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_whitewall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_whitewall_01_col.iwi") == 0) {
+            if (pack_contains(p, "images/me_white_plaster.iwi")) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_tanwall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_tanwall_01_col.iwi") == 0) {
+            if (pack_contains(p, "images/ch_plaster04_col.iwi")) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_greenwall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_greenwall_01_col.iwi") == 0) {
+            if (pack_contains(p, "images/plaster01_col.iwi")) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_redwall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_redwall_01_col.iwi") == 0) {
+            if (pack_contains(p, "images/ch_brickwall07_col.iwi")) return 1;
         }
     }
     if (cod4_image_name(name)) return 0;
@@ -898,6 +1077,13 @@ static int cod4_read(hxAssetPlugin* self, const char* name, unsigned char** out_
     Cod4Plugin* p = (Cod4Plugin*)self;
     if (!p || !name || !out_buf || !out_size) return 0;
     if (!strcmp(name,"ui_mp/cod4_original.hxmenu")) return cod4_original_menu(p,out_buf,out_size);
+    if (!strcmp(name,"ui_mp/cod4_ingame.hxmenu")) return cod4_ingame_menu(p,out_buf,out_size);
+    if (cod4_parse_viewhand_path(name, NULL, NULL)) return cod4_read_viewhand_bank(p, name, out_buf, out_size);
+    if (cod4_viewmodel_xmodel_name(name)) return cod4_read_viewmodel(p, name, out_buf, out_size);
+    {
+        char ls[256];
+        if (cod4_levelshot_iwi(name, ls, sizeof(ls)) && pack_read(p, ls, out_buf, out_size)) return 1;
+    }
     {
         Cod4Bsp* bsp = find_bsp(p, name);
         unsigned char* raw = NULL;
@@ -917,6 +1103,26 @@ static int cod4_read(hxAssetPlugin* self, const char* name, unsigned char** out_
         int which;
         for (which = 0; which < 3; which++) {
             if (iwi_candidate(name, which, alt, sizeof(alt)) && pack_read(p, alt, out_buf, out_size)) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/me_metal_rust_03_col") == 0 ||
+            hxfs_strcasecmp(name, "images/me_metal_rust_03_col.iwi") == 0) {
+            if (pack_read(p, "images/me_metal_rusty03_col.iwi", out_buf, out_size)) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_whitewall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_whitewall_01_col.iwi") == 0) {
+            if (pack_read(p, "images/me_white_plaster.iwi", out_buf, out_size)) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_tanwall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_tanwall_01_col.iwi") == 0) {
+            if (pack_read(p, "images/ch_plaster04_col.iwi", out_buf, out_size)) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_greenwall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_greenwall_01_col.iwi") == 0) {
+            if (pack_read(p, "images/plaster01_col.iwi", out_buf, out_size)) return 1;
+        }
+        if (hxfs_strcasecmp(name, "images/office_redwall_01_col") == 0 ||
+            hxfs_strcasecmp(name, "images/office_redwall_01_col.iwi") == 0) {
+            if (pack_read(p, "images/ch_brickwall07_col.iwi", out_buf, out_size)) return 1;
         }
     }
     if (!cod4_image_name(name)) {
@@ -1101,6 +1307,76 @@ static int HELIX_HOST_CALL cod4_vfs_enumerate(void* instance, hxVfsEmitFn emit, 
     return ok;
 }
 
+static void cod4_define_weapons(const hxPackService* pack) {
+    static const struct {
+        int id;
+        const char* name;
+        const char* display;
+        int damage, fire_delay, mag_size, start_ammo, max_ammo, slot, reload_ms;
+        int automatic, pellets, spread_deg, ads_fov, proj_type, proj_speed, fuse_ms, expl_rad, expl_dmg;
+        const char* category;
+        const char* fire_sound;
+        const char* reload_sound;
+        const char* explosion_sound;
+    } kCod4Weapons[] = {
+        { 16, "cod4.m16_mp",         "M16A4",        40,  90, 30, 90, 180, 0, 2000, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weapons/m16_fire",     "weapons/rifle_reload", NULL },
+        { 17, "cod4.ak47_mp",        "AK-47",        40, 100, 30, 90, 180, 0, 2200, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weapons/ak47_fire",    "weapons/rifle_reload", NULL },
+        { 18, "cod4.m4_mp",          "M4 Carbine",   30,  75, 30, 90, 180, 0, 2000, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weapons/m4_fire",      "weapons/rifle_reload", NULL },
+        { 19, "cod4.mp5_mp",         "MP5",          35,  75, 30, 90, 180, 0, 1900, 1, 1, 3, 55, 0,   0,    0,   0,   0, "smg",     "weapons/mp5_fire",     "weapons/smg_reload",   NULL },
+        { 20, "cod4.saw_mp",         "M249 SAW",     30,  70, 100, 200, 300, 0, 3800, 1, 1, 4, 55, 0, 0,    0,   0,   0, "mg",      "weapons/saw_fire",     "weapons/mg_reload",    NULL },
+        { 21, "cod4.m1014_mp",       "M1014",        25, 300,  4, 24,  32, 0, 2200, 0, 6, 5, 55, 0,   0,    0,   0,   0, "shotgun", "weapons/m1014_fire",   "weapons/shotgun_reload", NULL },
+        { 22, "cod4.m40a3_mp",       "M40A3",        70, 950,  5, 20,  40, 0, 2600, 0, 1, 1, 20, 0,   0,    0,   0,   0, "sniper",  "weapons/m40a3_fire",   "weapons/sniper_reload", NULL },
+        { 23, "cod4.beretta_mp",     "M9",           40, 140, 15, 45,  90, 1, 1600, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weapons/beretta_fire", "weapons/pistol_reload", NULL },
+        { 24, "cod4.usp_mp",         "USP .45",      40, 140, 12, 36,  72, 1, 1600, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weapons/usp_fire",     "weapons/pistol_reload", NULL },
+        { 25, "cod4.deserteagle_mp", "Desert Eagle", 50, 200,  7, 21,  42, 1, 1800, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weapons/deagle_fire",  "weapons/pistol_reload", NULL },
+        { 26, "cod4.frag_grenade_mp","Frag Grenade",  0, 800,  1,  1,   2, 2,  500, 0, 1, 0,  0, 2, 850, 3500, 256, 150, "grenade", "weapons/frag_throw",  NULL, "weapons/frag_explode" },
+    };
+    size_t i;
+    if (!pack || pack->struct_size < offsetof(hxPackService, define_weapon) + sizeof(pack->define_weapon) ||
+        !pack->define_weapon) return;
+    for (i = 0; i < sizeof(kCod4Weapons) / sizeof(kCod4Weapons[0]); ++i) {
+        hxWeaponDesc w;
+        memset(&w, 0, sizeof(w));
+        w.version = HELIX_WEAPON_DESC_VERSION;
+        w.struct_size = (uint32_t)sizeof(w);
+        w.name = kCod4Weapons[i].name;
+        w.id = kCod4Weapons[i].id;
+        w.damage = kCod4Weapons[i].damage;
+        w.fire_delay_ms = kCod4Weapons[i].fire_delay;
+        w.mag_size = kCod4Weapons[i].mag_size;
+        w.start_ammo = kCod4Weapons[i].start_ammo;
+        w.max_ammo = kCod4Weapons[i].max_ammo;
+        w.slot = kCod4Weapons[i].slot;
+        w.reload_ms = kCod4Weapons[i].reload_ms;
+        w.reload_empty_ms = kCod4Weapons[i].reload_ms + 300;
+        w.automatic = kCod4Weapons[i].automatic;
+        w.melee_damage = 100;
+        w.melee_delay_ms = 500;
+        w.melee_range = 64;
+        w.pellets = kCod4Weapons[i].pellets;
+        w.spread_deg = kCod4Weapons[i].spread_deg;
+        w.ammo_per_shot = 1;
+        w.ads = (kCod4Weapons[i].ads_fov > 0) ? 1 : 0;
+        w.ads_in_ms = 220;
+        w.ads_out_ms = 220;
+        w.ads_spread_deg = 0;
+        w.ads_fov = kCod4Weapons[i].ads_fov;
+        w.projectile_type = kCod4Weapons[i].proj_type;
+        w.projectile_speed = kCod4Weapons[i].proj_speed;
+        w.fuse_ms = kCod4Weapons[i].fuse_ms;
+        w.explosion_radius = kCod4Weapons[i].expl_rad;
+        w.explosion_damage = kCod4Weapons[i].expl_dmg;
+        w.raise_ms = 350;
+        w.drop_ms = 250;
+        w.display_name = kCod4Weapons[i].display;
+        w.category = kCod4Weapons[i].category;
+        w.fire_sound = kCod4Weapons[i].fire_sound;
+        w.reload_sound = kCod4Weapons[i].reload_sound;
+        w.explosion_sound = kCod4Weapons[i].explosion_sound;
+        (void)pack->define_weapon(pack->context, &w);
+    }
+}
+
 static int cod4_pack_setup(const hxHostFacade* host) {
     static const char type[] = "cod4.install";
     static const hxTypeProvider provider = {
@@ -1124,13 +1400,22 @@ static int cod4_pack_setup(const hxHostFacade* host) {
         if (pack && pack->struct_size >= offsetof(hxPackService, set_rules) + sizeof(pack->set_rules) && pack->set_rules) {
             static const char kCod4Rules[] =
                 "quickmessage=quickmessage\n"
-                "keycmd=V:quickmessage\n"
+                "keycmd=V:bash,B:quickmessage\n"
+                "playercmd=team,class,mr,weapon,perk,perks\n"
+                "controls=ads,pose,aim:mouse2,leanleft:q,leanright:e,weap3:4,pistol:3\n"
                 "menus=ui_mp/menus.txt\n"
+                "viewhand=cod4/viewhands\n"
                 "viewmodel=fitstock:1,stockmaterial:images/me_metal_grey01_col\n"
                 "spawnclass=dm:mp_deathmatch_spawn,tdm:mp_teamdeathmatch_spawn\n"
                 "menu_roots=joinserver,createserver,options_multi,options_menu,mods_menu\n"
                 "iw3ui=1\n";
             (void)pack->set_rules(pack->context, kCod4Rules);
+        }
+        cod4_define_weapons(pack);
+        if (pack && pack->struct_size >= offsetof(hxPackService, define_cvar) + sizeof(pack->define_cvar) && pack->define_cvar) {
+            (void)pack->define_cvar(pack->context, "ui_menu_session", "class", 0);
+        } else if (pack && pack->struct_size >= offsetof(hxPackService, set_cvar) + sizeof(pack->set_cvar) && pack->set_cvar) {
+            (void)pack->set_cvar(pack->context, "ui_menu_session", "class");
         }
     }
 

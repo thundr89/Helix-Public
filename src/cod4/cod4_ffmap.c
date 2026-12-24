@@ -18,6 +18,8 @@
  */
 
 #include "cod4_ffmap.h"
+#define COD4_SKEL_IMPLEMENTATION
+#include "cod4_skel.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -46,6 +48,12 @@ typedef struct PropSurf {
     unsigned vc;
     const unsigned char* tri;
     unsigned tc;
+    int deformed;
+    uint16_t blend_counts[4];
+    const unsigned char* verts_blend;
+    unsigned verts_blend_bytes;
+    const unsigned char* rigid_lists;
+    unsigned rigid_count;
     char image[256];
     unsigned mat_ptr;
     char mat_name[64];
@@ -58,9 +66,31 @@ typedef struct PropModel {
     unsigned surf_n;
     unsigned lod_first;
     unsigned lod_count;
+    unsigned inl_limit;
+    unsigned num_bones;
+    unsigned num_root_bones;
+    const unsigned char* bone_names_raw;
+    const unsigned char* parent_list;
+    const unsigned char* quats;
+    const unsigned char* trans;
+    const unsigned char* base_mat;
     float* coll;
     unsigned coll_n;
 } PropModel;
+
+typedef struct AnimCap {
+    int found;
+    uint16_t num_frames;
+    float framerate;
+    uint8_t bone_count[10];
+    const unsigned char* bone_names_raw;
+    const unsigned char* data_byte;    unsigned data_byte_len;
+    const unsigned char* data_short;   unsigned data_short_len;
+    const unsigned char* data_int;     unsigned data_int_len;
+    const unsigned char* random_short; unsigned random_short_len;
+    const unsigned char* random_byte;  unsigned random_byte_len;
+    const unsigned char* indices;      unsigned indices_len;
+} AnimCap;
 
 typedef struct WorldAlloc { unsigned size,alignment,offset,string_offset; } WorldAlloc;
 
@@ -93,6 +123,10 @@ typedef struct Cur {
     struct UiLocalization* ui_localization;
     int virtual_absolute;
     unsigned virtual_position;
+    const char* want_anim;
+    AnimCap anim_cap;
+    const char* want_anims[9];
+    AnimCap anim_caps[9];
 } Cur;
 
 typedef struct Buf {
@@ -118,6 +152,7 @@ typedef struct WorldGeom {
     unsigned aabb_tree_n;
     const unsigned char* brushes;
     unsigned brush_n;
+    unsigned char* world_brushes;
     const unsigned char* cmats;
     unsigned cmat_n;
     const unsigned char* sides;
@@ -434,8 +469,10 @@ static int material(Cur* c) {
     mat[0] = 0;
     if (is_neg(name_ptr)) stream_str(c, mat, (int)sizeof(mat));
     if (!push_mat_name(c, mat) || !remember_color(c, mat, "")) return 0;
-    { unsigned j; for(j=0;j<c->color_n;j++) if(strcmp(c->colors[j].mat,mat)==0)
-        c->colors[j].camera_hidden = b[62] == 3u; }
+    { unsigned j; int force_hide = (b[62] == 3u) || strstr(mat, "hdrportal") != NULL ||
+          strstr(mat, "shadow_caster") != NULL || strstr(mat, "shadowcaster") != NULL;
+      for(j=0;j<c->color_n;j++) if(strcmp(c->colors[j].mat,mat)==0)
+        c->colors[j].camera_hidden = force_hide; }
     name_at = c->o;
     if (!xstr(c, name_ptr)) return 0;
     name_bytes = c->o - name_at;
@@ -495,23 +532,33 @@ static int material(Cur* c) {
         unsigned j, bits, src, dst;
         int alpha;
         if (!states) return 0;
-        /* Select a visible technique, not the depth/shadow prepass at slot zero.
-           Material.stateBitsEntry is indexed by technique (lit=7, unlit=4, emissive=5). */
+        /* Match vcod state.rs::draw_state: try TECHNIQUE_LIT (7), UNLIT (4), EMISSIVE (5).
+           If none exists or color_write (0x08000000) is off, the material is camera_hidden
+           (e.g. shadowcaster / depth-only / tools planes on mp_crash_snow). */
         unsigned entry = b[24u + (b[62] == 2u ? 5u : 7u)];
         int unlit = b[62] == 2u;
+        int no_draw = 0;
         if (entry == 255u) { entry = b[24u + 4u]; unlit = 1; }
         if (entry == 255u) { entry = b[24u + 5u]; unlit = 1; }
-        if (entry >= sc) entry = 0;
+        if (entry >= sc) {
+            no_draw = 1;
+            entry = 0;
+        }
         bits = rd_u32(states + entry * 8u);
+        if (strstr(mat, "hdrportal") != NULL || strstr(mat, "shadow_caster") != NULL ||
+            strstr(mat, "shadowcaster") != NULL) no_draw = 1;
         src = bits & 15u;
         dst = (bits >> 4) & 15u;
-        alpha = src == 5u && dst == 6u;
+        /* Match vcod materials.rs::blend_of: (SrcAlpha, InvSrcAlpha) or premultiplied (One, InvSrcAlpha). */
+        alpha = (src == 5u || src == 2u) && dst == 6u;
         for (j = 0; j < c->color_n; j++) {
             ColorMap* row = &c->colors[j];
             if (strcmp(row->mat, mat) != 0) continue;
+            if (no_draw) row->camera_hidden = 1;
             { unsigned first_bits=rd_u32(states);
-              row->world_alpha = !(first_bits & 0x800u) ||
-                  ((first_bits & 15u)==5u && ((first_bits>>4)&15u)==6u); }
+              unsigned fsrc = first_bits & 15u, fdst = (first_bits >> 4) & 15u;
+              row->world_alpha = alpha || !(first_bits & 0x800u) ||
+                  ((fsrc == 5u || fsrc == 2u) && fdst == 6u); }
             row->blend = alpha ? 1 :
                 (dst == 2u && (src == 2u || src == 5u || src == 10u)) ? 2 :
                 ((src == 9u && dst == 1u) || (src == 1u && dst == 3u)) ? 3 : 0;
@@ -526,6 +573,8 @@ static int material(Cur* c) {
 static const char* color_image(const ColorMap* colors, unsigned n, const char* mat);
 
 static char g_inl_name[2048][64];
+static unsigned g_inl_nonvi[2048];
+static unsigned g_inl_addr[2048];
 static unsigned g_inl_n;
 static unsigned g_mat_addr[2048];
 static char g_mat_addr_name[2048][64];
@@ -558,6 +607,25 @@ static const char* known_model_image(const char* name) {
     if (strcmp(tail, "mtl_cafe_light_on") == 0) return "cafe_light_col";
     if (strcmp(tail, "gfx_floodlight_beam_godray85") == 0 || strcmp(tail, "gfx_spotlight_lensflare_godray50") == 0)
         return "godray_streak";
+    if (strcmp(tail, "gfx_floodlight_tightglow") == 0) return "floodlight_beam";
+    if (strcmp(tail, "me_metal_rust_03_col") == 0) return "me_metal_rusty03_col";
+    if (strcmp(tail, "mtl_marine_glovesleeve") == 0) return "viewhands_marine_gloves_col";
+    if (strcmp(tail, "mtl_weapon_m60_misc_nocamo") == 0) return "m60_col";
+    if (strcmp(tail, "mtl_weapon_benelli_super_90_misc_nocamo") == 0) return "weapon_benelli_super_90_col";
+    if (strcmp(tail, "mtl_xmas_pine_canopy") == 0) return "tree_xmas_pine_col";
+    if (strcmp(tail, "mtl_facade_building_01") == 0) return "facade_building_01";
+    if (strcmp(tail, "mtl_facade_building_02") == 0) return "facade_building_02";
+    if (strcmp(tail, "mtl_facade_building_03") == 0) return "facade_building_03";
+    if (strcmp(tail, "mtl_stage_lights01_on") == 0) return "ch_stage_light01_col";
+    if (strcmp(tail, "mtl_anchor_desk_main2") == 0) return "anchor_desk";
+    if (strcmp(tail, "mtl_tanker_truck_chrome_d") == 0 || strcmp(tail, "mtl_tanker_rubber_d") == 0) return "tanker_truck_col_d";
+    if (strcmp(tail, "gfx_spotlight_lenseflare_flare_a_eyeoffset") == 0) return "flare_a";
+    if (strcmp(tail, "office_whitewall_01") == 0 || strcmp(tail, "office_whitewall_01_col") == 0) return "me_white_plaster";
+    if (strcmp(tail, "office_tanwall_01_col") == 0) return "ch_plaster04_col";
+    if (strcmp(tail, "office_greenwall_01_col") == 0) return "plaster01_col";
+    if (strcmp(tail, "office_redwall_01_col") == 0) return "ch_brickwall07_col";
+    if (strcmp(tail, "mtl_bus_window_c_outside") == 0) return "bus_windows_col";
+    if (strcmp(tail, "mtl_bus_wire") == 0) return "me_wire_black";
     return NULL;
 }
 
@@ -597,8 +665,15 @@ static int decorate_model_image(const char* image, const ColorMap* row, char* ou
 static int decorate_image(const char* image, const ColorMap* row, char* out, int cap) {
     ColorMap world;
     if(!row)return decorate_model_image(image,NULL,out,cap);
-    world=*row;world.blend=row->world_alpha ? 1 : 0;
-    world.cutout=0;world.cull=0;world.unlit=0;
+    world=*row;
+    if (row->blend == 2 || row->blend == 3) {
+        world.blend = row->blend;
+        world.unlit = (row->blend == 2) ? 1 : 0;
+    } else {
+        world.blend = row->world_alpha ? 1 : 0;
+        world.unlit = 0;
+    }
+    world.cutout=0;world.cull=0;
     return decorate_model_image(image,&world,out,cap);
 }
 
@@ -652,6 +727,12 @@ static const unsigned char* g_surf_vert;
 static unsigned g_surf_vc;
 static const unsigned char* g_surf_tri;
 static unsigned g_surf_tc;
+static int g_surf_deformed;
+static uint16_t g_surf_bc[4];
+static const unsigned char* g_surf_blend;
+static unsigned g_surf_blend_bytes;
+static const unsigned char* g_surf_rigid;
+static unsigned g_surf_rigid_n;
 static unsigned g_vert_fill;
 static unsigned g_idx_fill;
 
@@ -695,12 +776,26 @@ static int surface_model(Cur* c, const unsigned char* b) {
     g_surf_vc = 0;
     g_surf_tri = NULL;
     g_surf_tc = 0;
+    g_surf_deformed = (b[1] != 0);
+    g_surf_bc[0] = (uint16_t)(c0 > 0 ? c0 : 0);
+    g_surf_bc[1] = (uint16_t)(c1 > 0 ? c1 : 0);
+    g_surf_bc[2] = (uint16_t)(c2 > 0 ? c2 : 0);
+    g_surf_bc[3] = (uint16_t)(c3 > 0 ? c3 : 0);
+    g_surf_blend = NULL;
+    g_surf_blend_bytes = 0;
+    g_surf_rigid = NULL;
+    g_surf_rigid_n = 0;
     if (c0 < 0) c0 = 0;
     if (c1 < 0) c1 = 0;
     if (c2 < 0) c2 = 0;
     if (c3 < 0) c3 = 0;
     nblend = c0 + 3 * c1 + 5 * c2 + 7 * c3;
-    if (is_neg(blend) && nblend && !skip_mul(c, (unsigned)nblend, 2)) return 0;
+    if (is_neg(blend) && nblend) {
+        const unsigned char* raw = take(c, (unsigned)nblend * 2u);
+        if (!raw) return 0;
+        g_surf_blend = raw;
+        g_surf_blend_bytes = (unsigned)nblend * 2u;
+    }
     if (is_neg(verts)) {
         const unsigned char* raw;
         if (vc > 200000u) return 0;
@@ -729,6 +824,8 @@ static int surface_model(Cur* c, const unsigned char* b) {
         if (vlc > 4096u) return 0;
         raw = vlc ? take(c, vlc * 12u) : NULL;
         if (vlc && !raw) return 0;
+        g_surf_rigid = raw;
+        g_surf_rigid_n = vlc;
         for (i = 0; i < vlc; i++) {
             unsigned tree = rd_u32(raw + i * 12u + 8u);
             const unsigned char* tb;
@@ -851,13 +948,14 @@ static int xmodel(Cur* c) {
     binfo = rd_u32(b + 164);
     phys = rd_u32(b + 212);
     geoms = rd_u32(b + 216);
+    const unsigned char *p_bnames = NULL, *p_plist = NULL, *p_quats = NULL, *p_trans = NULL, *p_bmat = NULL;
     extra = nb > nroot ? nb - nroot : 0;
-    if (is_neg(field[0]) && !skip_mul(c, nb, 2)) return 0;
-    if (is_neg(field[1]) && extra && !take(c, extra)) return 0;
-    if (is_neg(field[2]) && extra && !skip_mul(c, extra, 8)) return 0;
-    if (is_neg(field[3]) && extra && !skip_mul(c, extra, 16)) return 0;
+    if (is_neg(field[0]) && nb) { p_bnames = take(c, nb * 2u); if (!p_bnames) return 0; }
+    if (is_neg(field[1]) && extra) { p_plist = take(c, extra); if (!p_plist) return 0; }
+    if (is_neg(field[2]) && extra) { p_quats = take(c, extra * 8u); if (!p_quats) return 0; }
+    if (is_neg(field[3]) && extra) { p_trans = take(c, extra * 16u); if (!p_trans) return 0; }
     if (is_neg(field[4]) && nb && !take(c, nb)) return 0;
-    if (is_neg(field[5]) && !skip_mul(c, nb, 32)) return 0;
+    if (is_neg(field[5]) && nb) { p_bmat = take(c, nb * 32u); if (!p_bmat) return 0; }
     if (ns > 512u) return 0;
     if (ns) {
         surfs = (PropSurf*)calloc(ns, sizeof(PropSurf));
@@ -878,10 +976,17 @@ static int xmodel(Cur* c) {
             surfs[i].vc = g_surf_vc;
             surfs[i].tri = g_surf_tri;
             surfs[i].tc = g_surf_tc;
+            surfs[i].deformed = g_surf_deformed;
+            memcpy(surfs[i].blend_counts, g_surf_bc, sizeof(g_surf_bc));
+            surfs[i].verts_blend = g_surf_blend;
+            surfs[i].verts_blend_bytes = g_surf_blend_bytes;
+            surfs[i].rigid_lists = g_surf_rigid;
+            surfs[i].rigid_count = g_surf_rigid_n;
         }
     }
     if (is_neg(field[7]) && ns) {
         const unsigned char* mb = take(c, ns * 4u);
+        unsigned mb_nonvi = c->o - g_vert_fill - g_idx_fill;
         unsigned inl_base = g_inl_n;
         unsigned first_inline = ns;
         c->image_table_prefix = ns * 4u;
@@ -899,14 +1004,20 @@ static int xmodel(Cur* c) {
             surfs[i].mat_ptr = mp;
             if (is_neg(mp)) {
                 unsigned before = c->mat_n;
+                unsigned before_alloc = c->world_alloc_n;
                 if(first_inline==ns)first_inline=i;
                 if (!material(c)) {
                     free(surfs);
                     return 0;
                 }
                 if (c->mat_n > before) name = c->mat_names + (c->mat_n - 1u) * 64u;
+                if (name && c->world_tracking && c->world_valid && c->world_alloc_n > before_alloc) {
+                    remember_mat_addr(c->world_allocs[before_alloc].offset, name);
+                }
                 if (g_inl_n < 2048u) {
                     snprintf(g_inl_name[g_inl_n], 64, "%s", name ? name : "");
+                    g_inl_nonvi[g_inl_n] = mb_nonvi + (g_inl_n - inl_base) * 4u;
+                    g_inl_addr[g_inl_n] = 0;
                     g_inl_n++;
                 }
                 apply_mat_image(c, &surfs[i], name);
@@ -935,10 +1046,10 @@ static int xmodel(Cur* c) {
                 }
         u = g_inl_n - inl_base;
         {
-            /* Addresses climb in inline order. A 4-byte step is the next
-               material; a short multiple of 4 is a material this model did
-               not reuse. A far address belongs to some other model. */
-            int local = unk_n && u && unk_n <= u;
+            /* Addresses climb in inline order. Require >= 2 unknowns so a single
+               external 0x40xxxxxx pointer on a 1-inline-material model never
+               poisons an earlier model's material address (e.g. mp_crossfire grass). */
+            int local = unk_n >= 2u && u && unk_n <= u;
             unsigned idx_of[512];
             if (local) {
                 for (a = 1; a < unk_n; a++) {
@@ -953,7 +1064,10 @@ static int xmodel(Cur* c) {
             } else
                 local = 0;
             if (local) {
-                for (a = 0; a < unk_n; a++) remember_mat_addr(unk[a], g_inl_name[inl_base + idx_of[a]]);
+                for (a = 0; a < unk_n; a++) {
+                    remember_mat_addr(unk[a], g_inl_name[inl_base + idx_of[a]]);
+                    g_inl_addr[inl_base + idx_of[a]] = unk[a];
+                }
                 for (i = 0; i < ns; i++) {
                     unsigned mp = surfs[i].mat_ptr;
                     const char* nm;
@@ -983,11 +1097,19 @@ static int xmodel(Cur* c) {
        drawing all ranges overlays different meshes at the same position. */
     c->props[c->prop_n].lod_first = rd_u16(b + 46);
     c->props[c->prop_n].lod_count = rd_u16(b + 44);
+    c->props[c->prop_n].inl_limit = g_inl_n;
     if (!c->props[c->prop_n].lod_count || c->props[c->prop_n].lod_first > ns ||
         c->props[c->prop_n].lod_count > ns - c->props[c->prop_n].lod_first) {
         c->props[c->prop_n].lod_first = 0;
         c->props[c->prop_n].lod_count = ns;
     }
+    c->props[c->prop_n].num_bones = nb;
+    c->props[c->prop_n].num_root_bones = nroot;
+    c->props[c->prop_n].bone_names_raw = p_bnames;
+    c->props[c->prop_n].parent_list = p_plist;
+    c->props[c->prop_n].quats = p_quats;
+    c->props[c->prop_n].trans = p_trans;
+    c->props[c->prop_n].base_mat = p_bmat;
     c->props[c->prop_n].coll = NULL;
     c->props[c->prop_n].coll_n = 0;
     c->prop_n++;
@@ -1071,11 +1193,27 @@ static int raw_file(Cur* c) {
 
 static int anim_parts(Cur* c) {
     const unsigned char* b=take(c,88);
+    const char* aname = NULL;
+    const unsigned char* bnames_raw = NULL;
+    const unsigned char* fptrs[7] = {0};
     unsigned i;
     static const unsigned fields[]={52,56,60,64,68,72,76};
     unsigned counts[7],strides[7]={1,2,4,2,1,4,1};
-    if(!b || !xstr(c,rd_u32(b)))return 0;
-    if(is_neg(rd_u32(b+48)) && !skip_mul(c,b[27],2))return 0;
+    int match = 0, mslot = -1;
+    if(!b)return 0;
+    if(is_neg(rd_u32(b)) && c->o < c->n) aname = (const char*)(c->d + c->o);
+    if(!xstr(c,rd_u32(b)))return 0;
+    if(c->want_anim && aname && strcmp(aname, c->want_anim) == 0) match = 1;
+    if(aname) {
+        for(i=0;i<9u;i++) {
+            if(c->want_anims[i] && c->want_anims[i][0] && !c->anim_caps[i].found &&
+               strcmp(aname, c->want_anims[i]) == 0) { mslot = (int)i; break; }
+        }
+    }
+    if(is_neg(rd_u32(b+48))) {
+        bnames_raw = b[27] ? take(c, (unsigned)b[27] * 2u) : NULL;
+        if(b[27] && !bnames_raw)return 0;
+    }
     if(is_neg(rd_u32(b+80)) && !skip_mul(c,b[28],8))return 0;
     if(is_neg(rd_u32(b+84))) {
         const unsigned char* d=take(c,8);
@@ -1109,7 +1247,42 @@ static int anim_parts(Cur* c) {
     counts[0]=rd_u16(b+4); counts[1]=rd_u16(b+6); counts[2]=rd_u16(b+8);
     counts[3]=rd_u32(b+32); counts[4]=rd_u16(b+10); counts[5]=rd_u16(b+12);
     counts[6]=rd_u32(b+36); strides[6]=rd_u16(b+14)<256u?1u:2u;
-    for(i=0;i<7;i++)if(is_neg(rd_u32(b+fields[i])) && !skip_mul(c,counts[i],strides[i]))return 0;
+    for(i=0;i<7;i++) {
+        if(is_neg(rd_u32(b+fields[i]))) {
+            unsigned bytes = counts[i] * strides[i];
+            if(bytes) {
+                fptrs[i] = take(c, bytes);
+                if(!fptrs[i])return 0;
+            }
+        }
+    }
+    if(match && !c->anim_cap.found) {
+        c->anim_cap.found = 1;
+        c->anim_cap.num_frames = (uint16_t)rd_u16(b+14);
+        c->anim_cap.framerate = rd_f32(b+40);
+        memcpy(c->anim_cap.bone_count, b+18, 10);
+        c->anim_cap.bone_names_raw = bnames_raw;
+        c->anim_cap.data_byte = fptrs[0];      c->anim_cap.data_byte_len = counts[0] * strides[0];
+        c->anim_cap.data_short = fptrs[1];     c->anim_cap.data_short_len = counts[1] * strides[1];
+        c->anim_cap.data_int = fptrs[2];       c->anim_cap.data_int_len = counts[2] * strides[2];
+        c->anim_cap.random_short = fptrs[3];   c->anim_cap.random_short_len = counts[3] * strides[3];
+        c->anim_cap.random_byte = fptrs[4];    c->anim_cap.random_byte_len = counts[4] * strides[4];
+        c->anim_cap.indices = fptrs[6];        c->anim_cap.indices_len = counts[6] * strides[6];
+    }
+    if(mslot >= 0) {
+        AnimCap* dst = &c->anim_caps[mslot];
+        dst->found = 1;
+        dst->num_frames = (uint16_t)rd_u16(b+14);
+        dst->framerate = rd_f32(b+40);
+        memcpy(dst->bone_count, b+18, 10);
+        dst->bone_names_raw = bnames_raw;
+        dst->data_byte = fptrs[0];      dst->data_byte_len = counts[0] * strides[0];
+        dst->data_short = fptrs[1];     dst->data_short_len = counts[1] * strides[1];
+        dst->data_int = fptrs[2];       dst->data_int_len = counts[2] * strides[2];
+        dst->random_short = fptrs[3];   dst->random_short_len = counts[3] * strides[3];
+        dst->random_byte = fptrs[4];    dst->random_byte_len = counts[4] * strides[4];
+        dst->indices = fptrs[6];        dst->indices_len = counts[6] * strides[6];
+    }
     return 1;
 }
 
@@ -1698,18 +1871,44 @@ static int load_clip(Cur* c, WorldGeom* w) {
         for (i = 0; i < n; i++)
             if (rd_u32(nodes + i * 8u) == FF_NEG1 && !take(c, 20)) return 0;
     }
-    if (rd_u32(b + 60) && !skip_mul(c, rd_u32(b + 56), 44)) return 0;
-    if (rd_u32(b + 76) && !skip_mul(c, rd_u32(b + 72), 2)) return 0;
+    const unsigned char* leafs = NULL;
+    unsigned leaf_n = 0;
+    const unsigned char* leaf_brushes = NULL;
+    unsigned leaf_brushes_n = 0;
+    const unsigned char* lb_nodes = NULL;
+    unsigned lb_n = 0;
+    const unsigned char** lb_lists = NULL;
+    if (rd_u32(b + 60)) {
+        leaf_n = rd_u32(b + 56);
+        if (leaf_n > 1000000u) return 0;
+        leafs = leaf_n ? take(c, leaf_n * 44u) : NULL;
+        if (leaf_n && !leafs) return 0;
+    }
+    if (rd_u32(b + 76)) {
+        leaf_brushes_n = rd_u32(b + 72);
+        if (leaf_brushes_n > 2000000u) return 0;
+        leaf_brushes = leaf_brushes_n ? take(c, leaf_brushes_n * 2u) : NULL;
+        if (leaf_brushes_n && !leaf_brushes) return 0;
+    }
     if (rd_u32(b + 68)) {
-        unsigned n = rd_u32(b + 64);
-        const unsigned char* nodes;
-        if (n > 1000000u) return 0;
-        nodes = n ? take(c, n * 20u) : NULL;
-        if (n && !nodes) return 0;
-        for (i = 0; i < n; i++) {
-            int lbc = (short)rd_u16(nodes + i * 20u + 2u);
-            unsigned bp = rd_u32(nodes + i * 20u + 8u);
-            if (lbc > 0 && is_neg(bp) && !skip_mul(c, (unsigned)lbc, 2)) return 0;
+        lb_n = rd_u32(b + 64);
+        if (lb_n > 1000000u) return 0;
+        lb_nodes = lb_n ? take(c, lb_n * 20u) : NULL;
+        if (lb_n && !lb_nodes) return 0;
+        if (lb_n) {
+            lb_lists = (const unsigned char**)calloc(lb_n, sizeof(const unsigned char*));
+            if (!lb_lists) return 0;
+        }
+        for (i = 0; i < lb_n; i++) {
+            int lbc = (short)rd_u16(lb_nodes + i * 20u + 2u);
+            unsigned bp = rd_u32(lb_nodes + i * 20u + 8u);
+            if (lbc > 0 && is_neg(bp)) {
+                lb_lists[i] = take(c, (unsigned)lbc * 2u);
+                if (!lb_lists[i]) {
+                    free(lb_lists);
+                    return 0;
+                }
+            }
         }
     }
     if (rd_u32(b + 84) && !skip_mul(c, rd_u32(b + 80), 4)) return 0;
@@ -1756,7 +1955,14 @@ static int load_clip(Cur* c, WorldGeom* w) {
         if(n && !w->aabb_trees)return 0;
         w->aabb_tree_n=(unsigned)n;
     }
-    if (is_neg(rd_u32(b + 136)) && !skip_mul(c, rd_u32(b + 132), 72)) return 0;
+    const unsigned char* cmodels = NULL;
+    unsigned cmodel_n = 0;
+    if (is_neg(rd_u32(b + 136))) {
+        cmodel_n = rd_u32(b + 132);
+        if (cmodel_n > 100000u) return 0;
+        cmodels = cmodel_n ? take(c, cmodel_n * 72u) : NULL;
+        if (cmodel_n && !cmodels) return 0;
+    }
     if (is_neg(rd_u32(b + 144))) {
         unsigned n = rd_u16(b + 140);
         const unsigned char* brushes;
@@ -1766,6 +1972,132 @@ static int load_clip(Cur* c, WorldGeom* w) {
         w->brushes = brushes;
         w->brush_n = n;
     }
+    if (leafs && leaf_n && lb_nodes && lb_n && lb_lists && w->brush_n) {
+        unsigned char* wb = (unsigned char*)calloc(w->brush_n, 1);
+        unsigned char* vis = (unsigned char*)calloc(lb_n, 1);
+        unsigned* stk = (unsigned*)malloc(lb_n * sizeof(unsigned));
+        unsigned lb_base = 0xffffffffu;
+        unsigned marked = 0;
+        if (leaf_brushes && leaf_brushes_n) {
+            for (i = 0; i < lb_n; i++) {
+                int cnt = (short)rd_u16(lb_nodes + i * 20u + 2u);
+                unsigned bp = rd_u32(lb_nodes + i * 20u + 8u);
+                if (cnt > 0 && !is_neg(bp) && bp > 1u && ((bp - 1u) >> 28) == 4u) {
+                    unsigned off = (bp - 1u) & 0x0fffffffu;
+                    if (off < lb_base) lb_base = off;
+                }
+            }
+        }
+        if (wb && vis && stk) {
+            unsigned li;
+            for (li = 0; li < leaf_n; li++) {
+                unsigned bcontents = rd_u32(leafs + li * 44u + 4u);
+                unsigned root = rd_u32(leafs + li * 44u + 36u);
+                unsigned sp = 0;
+                if (bcontents == 0 || root >= lb_n || vis[root]) continue;
+                vis[root] = 1;
+                stk[sp++] = root;
+                while (sp > 0) {
+                    unsigned cur = stk[--sp];
+                    int cnt = (short)rd_u16(lb_nodes + cur * 20u + 2u);
+                    if (cnt > 0) {
+                        const unsigned char* blist = lb_lists[cur];
+                        if (!blist && leaf_brushes && lb_base != 0xffffffffu) {
+                            unsigned bp = rd_u32(lb_nodes + cur * 20u + 8u);
+                            if (!is_neg(bp) && bp > 1u && ((bp - 1u) >> 28) == 4u) {
+                                unsigned off = ((bp - 1u) & 0x0fffffffu) - lb_base;
+                                if ((off & 1u) == 0 && (off / 2u) + (unsigned)cnt <= leaf_brushes_n) {
+                                    blist = leaf_brushes + off;
+                                }
+                            }
+                        }
+                        if (blist) {
+                            int k;
+                            for (k = 0; k < cnt; k++) {
+                                unsigned bidx = rd_u16(blist + (unsigned)k * 2u);
+                                if (bidx < w->brush_n && !wb[bidx]) {
+                                    wb[bidx] = 1;
+                                    marked++;
+                                }
+                            }
+                        }
+                    } else {
+                        unsigned c0 = rd_u16(lb_nodes + cur * 20u + 16u);
+                        unsigned c1 = rd_u16(lb_nodes + cur * 20u + 18u);
+                        if (cnt < 0 && cur + 1u < lb_n && !vis[cur + 1u]) {
+                            vis[cur + 1u] = 1;
+                            stk[sp++] = cur + 1u;
+                        }
+                        if (c0 > 0 && cur + c0 < lb_n && !vis[cur + c0]) {
+                            vis[cur + c0] = 1;
+                            stk[sp++] = cur + c0;
+                        }
+                        if (c1 > 0 && cur + c1 < lb_n && !vis[cur + c1]) {
+                            vis[cur + c1] = 1;
+                            stk[sp++] = cur + c1;
+                        }
+                    }
+                }
+            }
+            if (marked > 0) {
+                /* Exclude brushes belonging to entity submodels (cmodels[1..cmodel_n-1]). */
+                if (cmodels && cmodel_n > 1u) {
+                    unsigned ci;
+                    memset(vis, 0, lb_n);
+                    for (ci = 1u; ci < cmodel_n; ci++) {
+                        unsigned root = rd_u32(cmodels + ci * 72u + 28u + 36u);
+                        unsigned sp = 0;
+                        if (root >= lb_n || vis[root]) continue;
+                        vis[root] = 1;
+                        stk[sp++] = root;
+                        while (sp > 0) {
+                            unsigned cur = stk[--sp];
+                            int cnt = (short)rd_u16(lb_nodes + cur * 20u + 2u);
+                            if (cnt > 0) {
+                                const unsigned char* blist = lb_lists[cur];
+                                if (!blist && leaf_brushes && lb_base != 0xffffffffu) {
+                                    unsigned bp = rd_u32(lb_nodes + cur * 20u + 8u);
+                                    if (!is_neg(bp) && bp > 1u && ((bp - 1u) >> 28) == 4u) {
+                                        unsigned off = ((bp - 1u) & 0x0fffffffu) - lb_base;
+                                        if ((off & 1u) == 0 && (off / 2u) + (unsigned)cnt <= leaf_brushes_n)
+                                            blist = leaf_brushes + off;
+                                    }
+                                }
+                                if (blist) {
+                                    int k;
+                                    for (k = 0; k < cnt; k++) {
+                                        unsigned bidx = rd_u16(blist + (unsigned)k * 2u);
+                                        if (bidx < w->brush_n) wb[bidx] = 0;
+                                    }
+                                }
+                            } else {
+                                unsigned c0 = rd_u16(lb_nodes + cur * 20u + 16u);
+                                unsigned c1 = rd_u16(lb_nodes + cur * 20u + 18u);
+                                if (cnt < 0 && cur + 1u < lb_n && !vis[cur + 1u]) {
+                                    vis[cur + 1u] = 1;
+                                    stk[sp++] = cur + 1u;
+                                }
+                                if (c0 > 0 && cur + c0 < lb_n && !vis[cur + c0]) {
+                                    vis[cur + c0] = 1;
+                                    stk[sp++] = cur + c0;
+                                }
+                                if (c1 > 0 && cur + c1 < lb_n && !vis[cur + c1]) {
+                                    vis[cur + c1] = 1;
+                                    stk[sp++] = cur + c1;
+                                }
+                            }
+                        }
+                    }
+                }
+                w->world_brushes = wb;
+                wb = NULL;
+            }
+        }
+        free(wb);
+        free(vis);
+        free(stk);
+    }
+    free(lb_lists);
     return 1;
 }
 
@@ -1852,6 +2184,84 @@ static int walk_assets(const unsigned char* zone, unsigned zn, WorldGeom* w) {
             if (c.mat_n > before) memcpy(c.asset_names + i * 64u, c.mat_names + (c.mat_n - 1u) * 64u, 64u);
         } else {
             goto fail;
+        }
+    }
+    /* Resolve remaining cross-model VIRTUAL material pointers using anchored
+       monotonic inline-material addresses + non-vertex/index stream offsets. */
+    if (c.props && c.prop_n && g_inl_n > 0) {
+        unsigned pi, si;
+        for (pi = 0; pi < c.prop_n; pi++) {
+            PropModel* pm = &c.props[pi];
+            for (si = 0; si < pm->surf_n; si++) {
+                PropSurf* s = &pm->surfs[si];
+                unsigned mp = s->mat_ptr;
+                unsigned addr, k;
+                const char* nm;
+                if (s->image[0] || s->camera_hidden || mp <= 1u || is_neg(mp) || ((mp - 1u) >> 28) != 4u) continue;
+                addr = (mp - 1u) & 0x0fffffffu;
+                nm = mat_addr_name(addr);
+                if (!nm) {
+                    int lo = -1, hi = -1;
+                    for (k = 0; k < g_inl_n; k++) {
+                        if (!g_inl_addr[k]) continue;
+                        if (g_inl_addr[k] < addr && (lo < 0 || g_inl_addr[k] > g_inl_addr[lo])) lo = (int)k;
+                        if (g_inl_addr[k] > addr && (hi < 0 || g_inl_addr[k] < g_inl_addr[hi])) hi = (int)k;
+                    }
+                    if (lo >= 0 && hi > lo) {
+                        int cand_cnt = 0, best = -1;
+                        double best_err = 1e30;
+                        double frac = (double)(addr - g_inl_addr[lo]) / (double)(g_inl_addr[hi] - g_inl_addr[lo]);
+                        double target_nonvi = (double)g_inl_nonvi[lo] + frac * (double)(g_inl_nonvi[hi] - g_inl_nonvi[lo]);
+                        unsigned hi_lim = ((unsigned)hi < pm->inl_limit) ? (unsigned)hi : pm->inl_limit;
+                        for (k = (unsigned)lo + 1u; k < hi_lim; k++) {
+                            if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
+                            cand_cnt++;
+                            {
+                                double err = fabs((double)g_inl_nonvi[k] - target_nonvi);
+                                if (err < best_err) { best_err = err; best = (int)k; }
+                            }
+                        }
+                        if (best >= 0 && (cand_cnt == 1 || best_err < 2048.0)) {
+                            nm = g_inl_name[best];
+                            remember_mat_addr(addr, nm);
+                            g_inl_addr[best] = addr;
+                        }
+                    } else if (lo < 0 && hi >= 0) {
+                        int best = -1;
+                        double best_err = 1e30;
+                        double target_nonvi = (double)g_inl_nonvi[hi] - (double)(g_inl_addr[hi] - addr);
+                        unsigned hi_lim = ((unsigned)hi < pm->inl_limit) ? (unsigned)hi : pm->inl_limit;
+                        for (k = 0; k < hi_lim; k++) {
+                            double err;
+                            if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
+                            err = fabs((double)g_inl_nonvi[k] - target_nonvi);
+                            if (err < best_err) { best_err = err; best = (int)k; }
+                        }
+                        if (best >= 0 && best_err < 2048.0) {
+                            nm = g_inl_name[best];
+                            remember_mat_addr(addr, nm);
+                            g_inl_addr[best] = addr;
+                        }
+                    } else if (lo >= 0 && hi < 0) {
+                        /* Past the last anchored material: pick closest by non_vi delta. */
+                        int best = -1;
+                        double best_err = 1e30;
+                        double target_nonvi = (double)g_inl_nonvi[lo] + (double)(addr - g_inl_addr[lo]);
+                        for (k = (unsigned)lo + 1u; k < g_inl_n; k++) {
+                            double err;
+                            if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
+                            err = fabs((double)g_inl_nonvi[k] - target_nonvi);
+                            if (err < best_err) { best_err = err; best = (int)k; }
+                        }
+                        if (best >= 0) {
+                            nm = g_inl_name[best];
+                            remember_mat_addr(addr, nm);
+                            g_inl_addr[best] = addr;
+                        }
+                    }
+                }
+                if (nm) apply_mat_image(&c, s, nm);
+            }
         }
     }
     w->colors = c.colors;
@@ -2509,8 +2919,8 @@ static int plane_splits_box(float nx, float ny, float nz, float dist, float x0, 
         for (j = 0; j < 2; j++) {
             for (k = 0; k < 2; k++) {
                 float d = nx * xs[i] + ny * ys[j] + nz * zs[k] - dist;
-                if (d > 0.25f) pos++;
-                else if (d < -0.25f) neg++;
+                if (d > 0.01f) pos++;
+                else if (d < -0.01f) neg++;
             }
         }
     }
@@ -2656,6 +3066,28 @@ static int side_base_of(const unsigned char* brushes, unsigned n, unsigned* base
 
 /* Axial box plus each bevel, clipped so a face only keeps the solid side.
    Sky is not drawn. Player-clip remains invisible but blocks players. */
+static int is_nonplayer_clip_mat(const char* name) {
+    char low[64];
+    size_t i;
+    if (!name || !*name) return 0;
+    for (i = 0; name[i] && i + 1 < sizeof(low); i++) {
+        char c = name[i];
+        low[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+    }
+    low[i] = 0;
+    return strstr(low, "monster") != NULL ||
+           strstr(low, "clip_ai") != NULL ||
+           strstr(low, "nosight") != NULL ||
+           strstr(low, "clip_weapon") != NULL ||
+           strstr(low, "clipweapon") != NULL ||
+           strstr(low, "clipmissile") != NULL ||
+           strstr(low, "clip_missile") != NULL ||
+           strstr(low, "clip_vehicle") != NULL ||
+           strstr(low, "clip_foliage") != NULL ||
+           strstr(low, "clip_water") != NULL ||
+           strstr(low, "mantle") != NULL;
+}
+
 static int emit_clip_brushes(Buf* b, const WorldGeom* w, int hide) {
     const unsigned char* brushes = w->brushes;
     unsigned n = w->brush_n;
@@ -2675,15 +3107,18 @@ static int emit_clip_brushes(Buf* b, const WorldGeom* w, int hide) {
         float pts[9];
         int np = 0, f, emitted = 0;
         unsigned ns, sp, idx, s;
-        int ladder = 0;
+        int ladder = 0, nonplayer_clip = 0;
         for (s = 0; s < 6u; s++) {
             char name[64];
             clip_mat_name(w->cmats, w->cmat_n, (short)rd_u16(br + 36u + s * 2u), name, sizeof(name));
             if (strcmp(mat_tail(name), "ladder") == 0) ladder = 1;
+            if (is_nonplayer_clip_mat(name)) nonplayer_clip = 1;
         }
-        // A trigger can also carry SOLID in the source clip map. It is an
-        // entity volume, and must not be emitted as world collision.
-        if (contents & 0x08000000) continue;
+        /* Exclude brushes belonging only to entity submodels (cmodels[1..N]), CONTENTS_TRIGGER,
+           and non-player clip brushes (monster/AI/weapon/missile/nosight/vehicle/mantle). */
+        if (w->world_brushes && !w->world_brushes[i]) continue;
+        if (nonplayer_clip && !ladder) continue;
+        if (contents & 0x40000000) continue;
         if (contents & 0x800) continue;
         if ((contents & 0x10011) == 0 && !ladder) continue;
         if (!finite_f(x0) || !finite_f(y0) || !finite_f(z0) || !finite_f(x1) || !finite_f(y1) || !finite_f(z1)) continue;
@@ -2768,6 +3203,7 @@ static int emit_clip_brushes(Buf* b, const WorldGeom* w, int hide) {
                 kept_i[emitted] = f;
                 emitted++;
             }
+            if (emitted < 4 && ns > 0) continue;
             if (!buf_str(b, "brush {\n")) return 0;
             if (emitted >= 4) {
                 for (f = 0; f < emitted; f++)
@@ -2818,6 +3254,7 @@ static int image_for_world_mat(const char* mat, const ColorMap* colors, unsigned
     if (!out || cap < 20 || !mat_usable(mat)) return 0;
     { const ColorMap* row = color_row(colors, color_n, mat); if(row && row->camera_hidden)return 0; }
     mapped = color_image(colors, color_n, mat);
+    if (mapped && strcmp(mapped, "case64blue") == 0) mapped = "kh_mud_puddle02_col";
     if (mapped && mapped[0]) return decorate_image(mapped, color_row(colors, color_n, mat), out, cap);
     {
         char tmp[96];
@@ -2890,9 +3327,12 @@ static int emit_draw_surfaces(Buf* b, const WorldGeom* w) {
             float nrm[3];
             int n;
             unpack_normal(vert + 36, nrm);
-            n = snprintf(line, sizeof(line), "  v %.8g %.8g %.8g %.8g %.8g %.8g %.8g %.8g\n", (double)rd_f32(vert),
-                         (double)rd_f32(vert + 4), (double)rd_f32(vert + 8), (double)rd_f32(vert + 20),
-                         (double)rd_f32(vert + 24), (double)nrm[0], (double)nrm[1], (double)nrm[2]);
+            /* IW3 GfxWorldVertex::color is D3DCOLOR (B, G, R, A). */
+            n = snprintf(line, sizeof(line), "  v %.8g %.8g %.8g %.8g %.8g %.8g %.8g %.8g 0 0 %.8g %.8g %.8g %.8g\n",
+                         (double)rd_f32(vert), (double)rd_f32(vert + 4), (double)rd_f32(vert + 8),
+                         (double)rd_f32(vert + 20), (double)rd_f32(vert + 24),
+                         (double)nrm[0], (double)nrm[1], (double)nrm[2],
+                         vert[18] / 255.0, vert[17] / 255.0, vert[16] / 255.0, vert[19] / 255.0);
             if (n <= 0 || n >= (int)sizeof(line) || !buf_add(b, line, (unsigned)n)) {
                 free(remap);
                 free(src);
@@ -2941,7 +3381,7 @@ static const PropModel* prop_by_asset(const WorldGeom* w, unsigned ptr) {
 }
 
 static int emit_prop_image(const char* image, char* out, int cap) {
-    if (!image || !image[0]) return snprintf(out, (size_t)cap, "textures/dev/grid");
+    if (!image || !image[0]) return snprintf(out, (size_t)cap, "images/me_metal_grey01_col");
     if (strncmp(image, "images/", 7) == 0 || strncmp(image, "textures/", 9) == 0) return snprintf(out, (size_t)cap, "%s", image);
     return snprintf(out, (size_t)cap, "images/%s", image);
 }
@@ -3301,6 +3741,7 @@ int cod4_ff_to_hxmap(const unsigned char* data, unsigned int size, const char* m
     free(w.colors);
     free(w.mat_names);
     free(w.side_inline);
+    free(w.world_brushes);
     free(w.world_mat_names);
     free(zone);
     return ok;

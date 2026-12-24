@@ -1,0 +1,3 @@
+{
+    loadMenu { "ui_mp/cod4_ingame.hxmenu" }
+}

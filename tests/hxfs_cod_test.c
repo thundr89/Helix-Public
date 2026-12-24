@@ -3077,7 +3077,7 @@ static void test_gsc_start_callbacks(void){GscRuntime* r;
 #undef CB_CHECK
 static void test_native_weapon_catalog(void){
     int before=checkpoint();CodArchive* ar=cod_archive_create();unsigned char* output=NULL;unsigned size=0,a=0,b=0;
-    const char* raw="WEAPONFILE\\damage\\68\\fireTime\\0.12\\clipSize\\30\\startAmmo\\180\\weaponType\\bullet\\weaponClass\\rifle\\gunModel\\viewmodel_mp44\\idleAnim\\viewmodel_mp44_idle\\semiAuto\\0\\altWeapon\\mp44_semi_mp";
+    const char* raw="WEAPONFILE\\damage\\68\\fireTime\\0.12\\clipSize\\30\\startAmmo\\180\\weaponType\\bullet\\weaponClass\\rifle\\gunModel\\viewmodel_mp44\\idleAnim\\viewmodel_mp44_idle\\semiAuto\\0\\altWeapon\\mp44_semi_mp\\hipViewKickPitchMin\\70\\hipViewKickPitchMax\\80\\hipViewKickYawMin\\-30\\hipViewKickYawMax\\30\\hipViewKickCenterSpeed\\2300\\adsViewKickPitchMin\\50\\adsViewKickPitchMax\\78\\adsViewKickYawMin\\-70\\adsViewKickYawMax\\-35\\adsViewKickCenterSpeed\\1300\\hipSpreadStandMin\\1.4\\adsSpread\\0.4\\hipSpreadFireAdd\\0.5\\hipSpreadMax\\7\\hipSpreadDecayRate\\3.2";
     cod_archive_add_blob(ar,"weapons/mp/mp44_mp",raw,(unsigned)strlen(raw));
     const char* semi="WEAPONFILE\\weaponType\\bullet\\weaponClass\\rifle\\semiAuto\\1\\altWeapon\\mp44_mp";
     cod_archive_add_blob(ar,"weapons/mp/mp44_semi_mp",semi,(unsigned)strlen(semi));
@@ -3091,7 +3091,12 @@ static void test_native_weapon_catalog(void){
     const char* semi_row=output ? strstr((char*)output,"name \"mp44_semi_mp\"") : NULL;
     expect(semi_row && strstr(semi_row,"semiAuto 1") && strstr(semi_row,"alternate \"mp44_mp\""),"semi-automatic mode preserves trigger and reverse link");
     expect(output && strstr((char*)output,"projectile \"xmodel/projectile_grenade\"") && !strstr((char*)output,"xmodel/xmodel/"),"native model prefixes occur exactly once");
-    expect(output && strstr((char*)output,"disposable 1"),"native single-use launcher metadata exported");free(output);
+    expect(output && strstr((char*)output,"disposable 1"),"native single-use launcher metadata exported");
+    expect(output && strstr((char*)output,"kickMode 1") && strstr((char*)output,"kickPitchMin -80") && strstr((char*)output,"kickPitchMax -70") && strstr((char*)output,"kickRecover 2300"),"retail view kick stays raw velocity with Helix pitch sign");
+    expect(output && strstr((char*)output,"adsKickYawMin -70") && strstr((char*)output,"adsKickRecover 1300"),"ADS view kick stays on the translated catalog");
+    expect(output && strstr((char*)output,"hipSpreadFireAdd 0.5") && strstr((char*)output,"hipSpreadMax 7") && strstr((char*)output,"hipSpreadDecayRate 3.2"),"retail hip spread bloom keys stay on the catalog");
+    expect(output && strstr((char*)output,"pickupSound \"weap_pickup\"") && strstr((char*)output,"raiseSound \"weap_raise\""),"empty retail pickup and raise fall back to the shared aliases");
+    expect(output && strstr((char*)output,"bounceSound \"grenade_bounce_default\""),"grenade catalog carries the retail bounce alias");free(output);
     expect(cod_weapon_view_exists(ar,"cod/viewhands/mp44_mp/4/profile.txt"),"valid weapon view path");
     expect(!cod_weapon_view_exists(ar,"cod/viewhands/../4/profile.txt") && !cod_weapon_view_exists(ar,"cod/viewhands/mp44_mp/14/hands.obj"),"invalid variant rejected");
     expect(cod_weapon_view_checksum(ar,"cod/viewhands/mp44_mp/4/profile.txt",&a),"view dependency checksum");
