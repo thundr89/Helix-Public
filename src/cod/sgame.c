@@ -1647,6 +1647,7 @@ hxSGImports* imp=g->imp;
 
     if(!receiver && native_name(name,"map_restart")){
         if(argc!=1 || args[0].kind!=GSC_NATIVE_INT || imp->api_version<12 || !imp->request_restart)return -1;
+        if(imp->cvar_set)imp->cvar_set(g->eng,"g_weather_active","1");
         return imp->request_restart(g->eng,args[0].integer!=0)?1:-1;
     }
     if(!receiver && native_name(name,"obituary")){
@@ -1892,6 +1893,9 @@ hxSGImports* imp=g->imp;
     }
     if(!receiver && native_name(name,"announcement")) {
         int id=g->announcement_id,i;CodHud* h;char formatted[1024];
+        if (imp && imp->cvar_set && (!strcmp(g->gametype, "sd") || !strcmp(g->gametype, "re"))) {
+            imp->cvar_set(g->eng, "g_weather_active", "0");
+        }
         if(!format_native_text(args,argc,formatted,sizeof(formatted)) || imp->api_version<8 || !imp->hud_update)return -1;
         if(id<0){for(id=0;id<128 && g->hud[id].active;id++);if(id>=128)return -1;g->announcement_id=id;}
         h=&g->hud[id];memset(h,0,sizeof(*h));h->active=1;h->value.client=h->value.team=-1;h->value.x=320;h->value.y=100;h->value.align_x=1;h->value.scale=1;
@@ -2250,7 +2254,10 @@ static void sg_init(hxServerGame* self, hxSGEngine* eng, hxSGImports* imp, const
             snprintf(path,sizeof(path),"levelshots/layouts/hud@layout_%s.dds",g->map);
             imp->cvar_set(eng,"scr_layoutimage",path);
         }
-        imp->cvar_set(eng, "g_ambient", g->ambient);
+        if (g->ambient[0]) {
+            imp->cvar_set(eng, "g_ambient", g->ambient);
+        }
+        imp->cvar_set(eng, "g_weather_active", "1");
         imp->cvar_set(eng, "g_allies", g->allies);
         imp->cvar_set(eng, "g_axis", g->axis);
         imp->cvar_set(eng,"ui_scoreboard_teamplay",strcmp(g->gametype,"dm")?"1":"0");

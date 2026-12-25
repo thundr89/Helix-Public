@@ -82,7 +82,11 @@ typedef struct {
   char last_grenade[32];
   float stride;
   unsigned footstep;
-  char hud_values[23][160];
+  char hud_values[31][160];
+  char last_active_weap[32];
+  int weapon_switch_until_ms;
+  char buy_feed[5][64];
+  int buy_feed_until_ms[5];
   CsRebuy rebuy;
   char name[64];
   char primary_weap[32];
@@ -234,8 +238,22 @@ static void cs16_leave_corpse(Cs16SGame *g, int client) {
   if (!g->imp || !g->imp->player_clone)
     return;
   const int entity = g->imp->player_clone(g->eng, client);
-  if (entity >= 0)
-    g->corpse_entity[client] = entity;
+  if (entity < 0)
+    return;
+  g->corpse_entity[client] = entity;
+  /* The clone is a static copy of the player's pose: play the death clip
+   * once on it so the body falls and stays down until the round ends. */
+  if (g->imp->entity_animation) {
+    hxSGAnimation cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.clips[0] = "cs16/animations/death.hxac";
+    cmd.rates[0] = 1.0f;
+    cmd.fade_seconds = 0.05f;
+    cmd.once_mask = 1u;
+    cmd.restart_mask = 1u;
+    cmd.held_tag = "";
+    g->imp->entity_animation(g->eng, entity, &cmd);
+  }
 }
 
 static int cs_strcasecmp(const char *a, const char *b) {
@@ -627,6 +645,10 @@ static void cs16_update_ambient(Cs16SGame *g) {
     }
   }
 
+  if (g->imp && g->imp->cvar_string) {
+    const char *existing = g->imp->cvar_string(g->eng, "g_ambient");
+    if (existing && *existing) return;
+  }
   /* Fallback by map name using authentic GoldSrc ambient sound filenames */
   //Shortened version, saved a line of code (dry)
   if (strstr(g->map_name, "dust") != NULL
@@ -1496,6 +1518,9 @@ static void start_round(Cs16SGame *g) {
   }
   g->freeze_end_ms = g->server_time_ms + freezetime_s * 1000;
   g->round_phase = (freezetime_s > 0) ? ROUND_FREEZE : ROUND_ACTIVE;
+  if (g->imp && g->imp->cvar_set) {
+    g->imp->cvar_set(g->eng, "g_weather_active", "1");
+  }
   g->round_ended = 0;
   g->round_had_both_teams = 0;
   g->bomb_planted = 0;
@@ -1674,6 +1699,9 @@ static void end_round(Cs16SGame *g, int winner_team, const char *reason) {
   g->round_ended = 1;
   if (g->mode == MODE_ES) ++g->escape_rounds_completed;
   g->round_phase = ROUND_OVER;
+  if (g->imp && g->imp->cvar_set) {
+    g->imp->cvar_set(g->eng, "g_weather_active", "0");
+  }
   g->round_over_end_ms = g->server_time_ms + 4000;
   g->gt.last_winner = winner_team;
   goldsrc_gametype_set_state(&g->gt, GS_ROUND_OVER);
@@ -1893,6 +1921,18 @@ static void update_player_animations(Cs16SGame *g) {
   }
 }
 
+static void cs16_push_buy_feed(Cs16SGame *g, int cid, const char *sprite_path) {
+  if (!g || cid < 0 || cid >= MAX_CLIENTS || !sprite_path || !*sprite_path)
+    return;
+  CsClient *cl = &g->clients[cid];
+  for (int i = 4; i > 0; --i) {
+    memcpy(cl->buy_feed[i], cl->buy_feed[i - 1], sizeof(cl->buy_feed[i]));
+    cl->buy_feed_until_ms[i] = cl->buy_feed_until_ms[i - 1];
+  }
+  snprintf(cl->buy_feed[0], sizeof(cl->buy_feed[0]), "%s", sprite_path);
+  cl->buy_feed_until_ms[0] = g->server_time_ms + 4000;
+}
+
 static void update_client_hud(Cs16SGame *g, int cid) {
   if (!g->imp || !g->imp->player_ui)
     return;
@@ -1999,11 +2039,15 @@ static void update_client_hud(Cs16SGame *g, int cid) {
 
   char status_buf[96];
   status_buf[0] = '\0';
-  if (client_in_buyzone(g, cid))
-    strncat(status_buf, "[BUY] ", sizeof(status_buf) - strlen(status_buf) - 1);
-  const CsClient *owner = &g->clients[cid];
-  char inventory[7][64] = {{0}};
+  CsClient *owner = &g->clients[cid];
   const int alive = !owner->is_dead && owner->team > 0;
+  if (alive && strcmp(active_weap, owner->last_active_weap) != 0) {
+    if (owner->last_active_weap[0] != '\0')
+      owner->weapon_switch_until_ms = g->server_time_ms + 2500;
+    snprintf(owner->last_active_weap, sizeof(owner->last_active_weap), "%s", active_weap);
+  }
+  const int inv_show = alive && g->server_time_ms < owner->weapon_switch_until_ms;
+  char inventory[7][64] = {{0}};
   if (alive) {
     const char *grenades[] = {owner->hegrenade_count ? "hegrenade" : "",
                               owner->flashbang_count ? "flashbang" : "",
@@ -2048,12 +2092,21 @@ static void update_client_hud(Cs16SGame *g, int cid) {
   char flashlight_charge[8];
   snprintf(flashlight_charge, sizeof(flashlight_charge), "%d",
            (g->clients[cid].flashlight_charge_ms * 100 + CS_FLASH_CHARGE_MS - 1) / CS_FLASH_CHARGE_MS);
+  const char *armor_icon =
+      owner->has_helmet ? "sprites/hud/suithelmet_full.dds" : "sprites/hud/suit_full.dds";
+  const char *buy_slots[5];
+  for (int b = 0; b < 5; ++b)
+    buy_slots[b] = (alive && g->server_time_ms < owner->buy_feed_until_ms[b])
+                       ? owner->buy_feed[b]
+                       : "";
   static const char *const keys[] = {
       "ui_health", "ui_cs16_armor", "ui_timer", "ui_money", "ui_ammo", "ui_score",
       "ui_status", "ui_progress", "ui_progress_pct", "ui_cs16_nvg", "ui_team",
       "ui_cs16_flashlight", "ui_cs16_flashlight_charge", "ui_cs16_mode",
       "ui_cs16_carrier", "ui_cs16_slot1", "ui_cs16_slot2", "ui_cs16_slot3", "ui_cs16_slot4",
-      "ui_cs16_flash", "ui_cs16_smoke", "ui_cs16_flash2", "ui_cs16_kit"};
+      "ui_cs16_flash", "ui_cs16_smoke", "ui_cs16_flash2", "ui_cs16_kit",
+      "ui_cs16_buyzone", "ui_cs16_armor_icon", "ui_cs16_inv_show",
+      "ui_cs16_buy1", "ui_cs16_buy2", "ui_cs16_buy3", "ui_cs16_buy4", "ui_cs16_buy5"};
   const char *values[] = {
       hp_buf, arm_buf, timer_buf, money_buf, ammo_buf, score_buf, status_buf,
       progress_buf, pct_buf, g->clients[cid].nvg_on ? "1" : "0",
@@ -2061,7 +2114,10 @@ static void update_client_hud(Cs16SGame *g, int cid) {
       g->clients[cid].flashlight_on ? "1" : "0", flashlight_charge, mode_str,
       owner->has_bomb && !owner->is_dead ? "1" : "0",
       inventory[0], inventory[1], inventory[2], inventory[3], inventory[4],
-      inventory[5], inventory[6], alive && owner->has_defuser ? "1" : "0"};
+      inventory[5], inventory[6], alive && owner->has_defuser ? "1" : "0",
+      alive && client_in_buyzone(g, cid) ? "1" : "0",
+      armor_icon, inv_show ? "1" : "0",
+      buy_slots[0], buy_slots[1], buy_slots[2], buy_slots[3], buy_slots[4]};
   _Static_assert(sizeof(keys) / sizeof(keys[0]) == sizeof(values) / sizeof(values[0]) &&
                  sizeof(keys) / sizeof(keys[0]) == sizeof(owner->hud_values) / sizeof(owner->hud_values[0]),
                  "CS16 HUD fields must match the per-client cache");
@@ -2762,6 +2818,18 @@ static void cs16_init(hxServerGame *self, hxSGEngine *eng, hxSGImports *imp,
     g->imp->script_player_rules(g->eng, 1);
   }
   if (g->imp && g->imp->cvar_set) {
+    int hd_avail = 0;
+    if (g->imp->fs_read) {
+      unsigned char *buf = NULL;
+      unsigned int sz = 0;
+      if (g->imp->fs_read(g->eng, "cs16/hd_available", &buf, &sz) && sz > 0) {
+        hd_avail = 1;
+        if (buf && g->imp->fs_free) g->imp->fs_free(g->eng, buf);
+      }
+    }
+    g->imp->cvar_set(g->eng, "ui_gs_hd_available", hd_avail ? "1" : "0");
+  }
+  if (g->imp && g->imp->cvar_set) {
     g->imp->cvar_set(g->eng, "ui_menu_session", "ingame");
     g->imp->cvar_set(g->eng, "ui_start_menu", "motd");
     g->imp->cvar_set(g->eng, "ui_voice_axis", "cs16");
@@ -2890,7 +2958,8 @@ static void cs16_init(hxServerGame *self, hxSGEngine *eng, hxSGImports *imp,
         "cs16/animations/reload_pistol.hxac",
         "cs16/animations/aim_knife.hxac",
         "cs16/animations/shoot_knife.hxac",
-        "cs16/animations/crouch_plant.hxac"};
+        "cs16/animations/crouch_plant.hxac",
+        "cs16/animations/death.hxac"};
     for (size_t i = 0;
          i < sizeof(anims_to_precache) / sizeof(anims_to_precache[0]); ++i) {
       g->imp->precache_asset(g->eng, HX_PRECACHE_ANIMATION,
@@ -3424,6 +3493,20 @@ static void cs16_run_frame(hxServerGame *self, int server_time_ms) {
     }
     snprintf(g->banner_text, sizeof(g->banner_text), "GO! GO! GO!");
     g->banner_until_ms = server_time_ms + 1500;
+    if (g->imp && g->imp->fx_sound) {
+      static const char *const go_sounds[] = {
+          "radio/com_go.wav", "radio/letsgo.wav",
+          "radio/locknload.wav", "radio/moveout.wav"};
+      const char *snd = go_sounds[g->round_number % 4];
+      for (int i = 0; i < MAX_CLIENTS; ++i) {
+        if (!g->clients[i].active || g->clients[i].is_bot) continue;
+        hxSGBotState st;
+        if (g->imp->bot_state && g->imp->bot_state(g->eng, i, &st))
+          g->imp->fx_sound(g->eng, snd, st.origin[0], st.origin[1], st.origin[2]);
+        else
+          g->imp->fx_sound(g->eng, snd, 0, 0, 0);
+      }
+    }
   }
 
   /* 2. Round over transition -> Next round */
@@ -3889,6 +3972,11 @@ static void cs16_player_killed_detail(hxServerGame *self,
     memset(&vps, 0, sizeof(vps));
     vps.mask = HX_PLAYER_DEATHS;
     vps.deaths = g->clients[vic].deaths;
+    if (!g->clients[vic].is_bot) {
+      vps.mask |= HX_PLAYER_STATE | HX_PLAYER_SPECTATE;
+      vps.state = 0; /* PMF_SPECTATOR */
+      vps.spectator = -1;
+    }
     g->imp->player_state(g->eng, vic, &vps, NULL);
   }
 
@@ -5210,6 +5298,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
       if (!is_t && !cl->has_shield && !cl->primary_weap[0] && cl->money >= 2200 &&
           cs16_set_shield(g, cid, 1)) {
         cl->money -= 2200;
+        cs16_push_buy_feed(g, cid, "sprites/hud/inv_shield.dds");
         close_buy_menus(g, cid);
       }
       return 1;
@@ -5219,6 +5308,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
         g->clients[cid].money -= 650;
         g->clients[cid].armor = 100;
         cl->rebuy.armor = cl->has_helmet ? 2 : 1;
+        cs16_push_buy_feed(g, cid, "sprites/hud/suit_full.dds");
         close_buy_menus(g, cid);
       }
       return 1;
@@ -5229,6 +5319,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
         g->clients[cid].armor = 100;
         g->clients[cid].has_helmet = 1;
         cl->rebuy.armor = 2;
+        cs16_push_buy_feed(g, cid, "sprites/hud/suithelmet_full.dds");
         close_buy_menus(g, cid);
       }
       return 1;
@@ -5238,6 +5329,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
         g->clients[cid].money -= 200;
         g->clients[cid].has_defuser = 1;
         cl->rebuy.defuser = 1;
+        cs16_push_buy_feed(g, cid, "sprites/hud/defuser.dds");
         close_buy_menus(g, cid);
       }
       return 1;
@@ -5305,6 +5397,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
                                 g->clients[cid].flashbang_count);
           snprintf(g->clients[cid].last_grenade, sizeof(g->clients[cid].last_grenade),
                    "flashbang");
+          cs16_push_buy_feed(g, cid, "sprites/hud/inv_flashbang.dds");
           close_buy_menus(g, cid);
         }
       } else if (wp->nade == CS16_NADE_HE) {
@@ -5318,6 +5411,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
                                 1);
           snprintf(g->clients[cid].last_grenade, sizeof(g->clients[cid].last_grenade),
                    "hegrenade");
+          cs16_push_buy_feed(g, cid, "sprites/hud/inv_hegrenade.dds");
           close_buy_menus(g, cid);
         }
       } else if (wp->nade == CS16_NADE_SMOKE) {
@@ -5331,6 +5425,7 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
                                 "smokegrenade", 1);
           snprintf(g->clients[cid].last_grenade, sizeof(g->clients[cid].last_grenade),
                    "smokegrenade");
+          cs16_push_buy_feed(g, cid, "sprites/hud/inv_smokegrenade.dds");
           close_buy_menus(g, cid);
         }
       }
@@ -5340,6 +5435,11 @@ static int cs16_player_command(hxServerGame *self, int cid, const char *cmd, int
     /* Firearms (slot 0 or 1) */
     if (g->clients[cid].money >= wp->cost) {
       g->clients[cid].money -= wp->cost;
+      {
+        char buy_icon[64];
+        snprintf(buy_icon, sizeof(buy_icon), "sprites/hud/inv_%.40s.dds", wp->id);
+        cs16_push_buy_feed(g, cid, buy_icon);
+      }
       if (wp->slot == 0) {
         if (g->clients[cid].primary_weap[0] &&
             strcmp(g->clients[cid].primary_weap, wp->id) != 0) {
