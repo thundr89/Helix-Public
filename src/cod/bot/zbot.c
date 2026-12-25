@@ -1640,8 +1640,9 @@ static void zbot_objective_control(ZBotManager* mgr,ZBotAgent* bot,const hxSGBot
     }
 }
 static void zbot_manage_quota(ZBotManager* mgr) {
-    int active_bots, total_clients = 0;
+    int active_bots, total_clients = 0, human_clients = 0;
     int i;
+    int is_dedicated = 0;
     if (mgr->now_ms < mgr->next_quota_check_ms) return;
     mgr->next_quota_check_ms = mgr->now_ms + 100;
 
@@ -1651,7 +1652,19 @@ static void zbot_manage_quota(ZBotManager* mgr) {
         hxSGBotState st;
         if (mgr->imp && mgr->imp->bot_state && mgr->imp->bot_state(mgr->eng, i, &st)) {
             total_clients++;
+            if (!mgr->bots[i].active) human_clients++;
         }
+    }
+
+    if (mgr->imp && mgr->imp->cvar_string) {
+        const char* ded = mgr->imp->cvar_string(mgr->eng, "dedicated");
+        if (ded && atoi(ded) != 0) is_dedicated = 1;
+    }
+
+    /* On listen/local games, let the real human player connect and initialize
+     * before bots start joining and claiming slots/spawns. */
+    if (!is_dedicated && (human_clients == 0 || mgr->now_ms < 500)) {
+        return;
     }
 
     if (mgr->quota > 0) {
