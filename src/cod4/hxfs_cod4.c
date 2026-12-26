@@ -17,6 +17,7 @@
 
 #include "helix/fs/iasset_plugin.h"
 #include "helix/game/ihost_facade.h"
+#include "../common/hxfs_cache.h"
 #include "cod4_bsp.h"
 #include "cod4_console.h"
 #include "cod4_ffmap.h"
@@ -75,7 +76,89 @@ typedef struct Cod4Plugin {
     Cod4Bsp* bsps;
     int bcount;
     int bcap;
+    unsigned char* tables;
+    unsigned int tables_n;
+    int tables_ready;
+    unsigned char* sound_aliases;
+    unsigned int sound_aliases_n;
+    int sound_aliases_ready;
+    Cod4LoadedWav* loaded_wavs;
+    unsigned int loaded_wav_count;
+    /* Absolute mount root captured by cod4_vfs_open; raw/ is resolved
+       against it as <root>/raw/<name> (or <root>/main/raw/<name> when the
+       pack lives in the main/ subdirectory). */
+    char* mount_root;
+    unsigned int zones_fp;
+    ZipFile* preconv_iwd;
+    void* preconv_iwd_lock;
 } Cod4Plugin;
+
+#define COD4_CACHE_TAG 0xC0D40001u
+#define COD4_MAP_CACHE_TAG 0xC0D40007u
+#define COD4_VIEWHAND_CACHE_TAG 0xC0D4000Cu
+static char g_cod4_cache_dir[512] = "";
+
+static void cod4_set_cache_dir(hxAssetPlugin* self, const char* dir) {
+    (void)self;
+    if (dir && dir[0]) snprintf(g_cod4_cache_dir, sizeof(g_cod4_cache_dir), "%s", dir);
+    else g_cod4_cache_dir[0] = '\0';
+}
+
+static const char* cod4_cache_dir(void) {
+    if (g_cod4_cache_dir[0]) return g_cod4_cache_dir;
+    const char* env = getenv("HXFS_CACHE_DIR");
+    return (env && env[0]) ? env : NULL;
+}
+
+static void cod4_close_preconv_iwd(Cod4Plugin* p) {
+    if (!p) return;
+    if (p->preconv_iwd) {
+        zip_close(p->preconv_iwd);
+        p->preconv_iwd = NULL;
+    }
+    if (p->preconv_iwd_lock) {
+        hxfs_cache_unlock_readonly(p->preconv_iwd_lock);
+        p->preconv_iwd_lock = NULL;
+    }
+}
+
+static void cod4_try_mount_preconv_iwd(Cod4Plugin* p) {
+    const char* cdir = cod4_cache_dir();
+    char iwd_path[1024];
+    char crc_path[1100];
+    char line[128];
+    unsigned int tag = 0, src = 0, pay_crc = 0, pay_sz = 0;
+    unsigned char* bytes = NULL;
+    unsigned int got_sz = 0;
+    FILE* f;
+    if (!p || !cdir || !p->zones_fp) return;
+    snprintf(iwd_path, sizeof(iwd_path), "%s/ff_preconverted.iwd", cdir);
+    snprintf(crc_path, sizeof(crc_path), "%s.crc", iwd_path);
+    f = fopen(crc_path, "rb");
+    if (!f) return;
+    if (!fgets(line, sizeof(line), f)) { fclose(f); return; }
+    fclose(f);
+    if (sscanf(line, "v2 %x %x %x %u", &tag, &src, &pay_crc, &pay_sz) != 4) return;
+    if (tag != COD4_CACHE_TAG || src != p->zones_fp || pay_sz == 0) return;
+
+    p->preconv_iwd_lock = hxfs_cache_lock_readonly(iwd_path);
+    if (!p->preconv_iwd_lock) return;
+
+    f = fopen(iwd_path, "rb");
+    if (!f) { cod4_close_preconv_iwd(p); return; }
+    bytes = (unsigned char*)malloc(pay_sz);
+    if (!bytes) { fclose(f); cod4_close_preconv_iwd(p); return; }
+    got_sz = (unsigned int)fread(bytes, 1, pay_sz, f);
+    fclose(f);
+    if (got_sz != pay_sz || hxfs_cache_crc32(bytes, pay_sz) != pay_crc) {
+        free(bytes);
+        cod4_close_preconv_iwd(p);
+        return;
+    }
+    free(bytes);
+    p->preconv_iwd = zip_open_file(iwd_path);
+    if (!p->preconv_iwd) cod4_close_preconv_iwd(p);
+}
 
 static void cod4_close_zones(Cod4Plugin* p) {
     int i;
@@ -116,8 +199,23 @@ static void cod4_close_all(Cod4Plugin* p) {
     p->packs = NULL;
     p->count = 0;
     p->cap = 0;
+    free(p->tables);
+    p->tables = NULL;
+    p->tables_n = 0;
+    p->tables_ready = 0;
+    free(p->sound_aliases);
+    p->sound_aliases = NULL;
+    p->sound_aliases_n = 0;
+    p->sound_aliases_ready = 0;
+    cod4_ff_free_loaded_wavs(p->loaded_wavs, p->loaded_wav_count);
+    p->loaded_wavs = NULL;
+    p->loaded_wav_count = 0;
+    cod4_close_preconv_iwd(p);
     cod4_close_zones(p);
     cod4_close_bsps(p);
+    free(p->mount_root);
+    p->mount_root = NULL;
+    p->zones_fp = 0;
 }
 
 /* maps/mp/mp_backlot.gsc and maps/createfx/mp_backlot_fx.gsc -> mp_backlot.ff.
@@ -641,6 +739,45 @@ static int raw_hidden(const char* name) {
     return !name || strcmp(name, "zone.bin") == 0 || strcmp(name, "ff.profile") == 0;
 }
 
+/* Plain reader for arbitrary loose files. Unlike read_whole it has no
+ * minimum-size guard (retail .menu/.inc files can be small) and no
+ * artificial cap. Returns 1 on success with *out and *out_size set
+ * (caller frees), 0 on failure. */
+static int plain_read(const char* path, unsigned char** out, unsigned int* out_size) {
+    FILE* f = fopen(path, "rb");
+    long sz;
+    unsigned char* buf;
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return 0;
+    }
+    sz = ftell(f);
+    if (sz < 0 || sz > 256L * 1024L * 1024L) {
+        fclose(f);
+        return 0;
+    }
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return 0;
+    }
+    buf = (unsigned char*)malloc((size_t)sz + 1u);
+    if (!buf) {
+        fclose(f);
+        return 0;
+    }
+    if (sz > 0 && fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        return 0;
+    }
+    fclose(f);
+    buf[sz] = 0;
+    *out = buf;
+    *out_size = (unsigned int)sz;
+    return 1;
+}
+
 static Cod4Zone* zone_by_base(Cod4Plugin* p, const char* base) {
     int i;
     for (i = 0; i < p->zcount; i++) if (hxfs_strcasecmp(p->zones[i].base, base) == 0) return &p->zones[i];
@@ -710,6 +847,10 @@ static int cod4_open_dir(hxAssetPlugin* self, const char* dir_path) {
     if (!p) return 0;
     cod4_close_all(p);
     if (!dir_path || !dir_path[0] || path_has_mods(dir_path)) return 0;
+    /* Contract (Cod4Plugin::mount_root): raw/ loose files live under the
+     * mount root; keep NULL for invalid or mods-bearing paths. */
+    p->mount_root = (char*)malloc(strlen(dir_path) + 1);
+    if (p->mount_root) memcpy(p->mount_root, dir_path, strlen(dir_path) + 1);
     snprintf(main_dir, sizeof(main_dir), "%s/main", dir_path);
     scan = is_dir(main_dir) ? main_dir : dir_path;
     if (path_has_mods(scan) || !collect_dir(scan, &found, &n)) {
@@ -730,6 +871,17 @@ static int cod4_open_dir(hxAssetPlugin* self, const char* dir_path) {
         attach_zones(p, game_root);
         attach_ff_maps(p);
         attach_bsps(p, game_root);
+        {
+            unsigned int zfp = 0xC0D41337u;
+            for (i = 0; i < p->zcount; i++) {
+                unsigned int fp = 0;
+                if (hxfs_cache_file_fingerprint(p->zones[i].path, &fp)) {
+                    zfp = (zfp * 16777619u) ^ fp;
+                }
+            }
+            p->zones_fp = p->zcount > 0 ? zfp : 0u;
+            cod4_try_mount_preconv_iwd(p);
+        }
     }
     if (opened == 0 && p->bcount == 0 && p->zcount == 0) return 0;
     return opened > 0 ? opened : 1;
@@ -945,42 +1097,78 @@ static const char* cod4_viewmodel_xmodel_name(const char* path) {
 typedef struct Cod4ViewhandSpec {
     const char* weapon;
     const char* xmodel;
+    const char* hands;
     float ads_fov;
     const char* anims[9]; /* idle, ads_up, ads_down, fire, adsfire, reload, melee, drop, raise */
 } Cod4ViewhandSpec;
 
-static const Cod4ViewhandSpec* cod4_viewhand_spec(const char* weapon) {
+static Cod4Plugin* g_cod4_mounted = NULL;
+static Cod4WeaponRecord* g_cod4_ff_weapons = NULL;
+static unsigned int g_cod4_ff_weapon_count = 0;
+
+static int cod4_viewhand_spec(const char* weapon, Cod4ViewhandSpec* out) {
     static const Cod4ViewhandSpec kSpecs[] = {
-        { "m16_mp", "viewmodel_m16_mp", 55.f, { "viewmodel_m16_idle", "viewmodel_m16_ads_up", "viewmodel_m16_ads_down", "viewmodel_m16_fire", "viewmodel_m16_fire_ads", "viewmodel_m16_reload", "knife_melee", "viewmodel_m16_putaway", "viewmodel_m16_pullout" } },
-        { "ak47_mp", "viewmodel_ak47_mp", 55.f, { "viewmodel_ak47_idle", "viewmodel_ak47_ads_up", "viewmodel_ak47_ads_down", "viewmodel_ak47_fire", "viewmodel_ak47_fire_ads", "viewmodel_ak47_reload", "knife_melee", "viewmodel_ak47_putaway", "viewmodel_ak47_pullout" } },
-        { "m4_mp", "viewmodel_m16m203_mp", 55.f, { "viewmodel_m16m203_idle", "viewmodel_m16m203_ads_up", "viewmodel_m16m203_ads_down", "viewmodel_m16m203_fire", "viewmodel_m16m203_fire_ads", "viewmodel_m16m203_reload", "knife_melee", "viewmodel_m16m203_putaway_quick", "viewmodel_m16m203_pullout" } },
-        { "mp5_mp", "viewmodel_mp5_mp", 55.f, { "viewmodel_mp5_idle", "viewmodel_mp5_ads_up", "viewmodel_mp5_ads_down", "viewmodel_mp5_fire", "viewmodel_mp5_ads_fire", "viewmodel_mp5_reload", "knife_melee", "viewmodel_mp5_putaway", "viewmodel_mp5_pullout" } },
-        { "saw_mp", "viewmodel_m60_mp", 55.f, { "viewmodel_m60_idle", "viewmodel_m60_ads_up", "viewmodel_m60_ads_down", "viewmodel_m60_fire", "viewmodel_m60_ads_fire", "viewmodel_m60_reload", "knife_melee", "viewmodel_m60_putaway", "viewmodel_m60_pullout" } },
-        { "m1014_mp", "viewmodel_benelli_m4_mp", 55.f, { "viewmodel_benellim4_idle", "viewmodel_benellim4_ads_up", "viewmodel_benellim4_ads_down", "viewmodel_benellim4_fire", "viewmodel_benellim4_ads_fire", "viewmodel_benellim4_reload_loop", "knife_melee", "viewmodel_benellim4_putaway", "viewmodel_benellim4_pullout" } },
-        { "m40a3_mp", "viewmodel_m40a3_mp", 20.f, { "viewmodel_m40a3_idle", "viewmodel_m40a3_ads_up", "viewmodel_m40a3_ads_down", "viewmodel_m40a3_fire", "viewmodel_m40a3_fire", "viewmodel_m40a3_reload_loop", "knife_melee", "viewmodel_m40a3_putaway", "viewmodel_m40a3_pullout" } },
-        { "beretta_mp", "viewmodel_beretta_mp", 55.f, { "viewmodel_beretta_idle", "viewmodel_beretta_ads_up", "viewmodel_beretta_ads_down", "viewmodel_beretta_fire", "viewmodel_beretta_fire_ads", "viewmodel_beretta_reload", "knife_melee", "viewmodel_beretta_putaway", "viewmodel_beretta_pullout" } },
-        { "usp_mp", "viewmodel_usp_mp", 55.f, { "viewmodel_usp_idle", "viewmodel_usp_ads_up", "viewmodel_usp_ads_down", "viewmodel_usp_fire", "viewmodel_usp_fire_ads", "viewmodel_usp_reload", "knife_melee", "viewmodel_usp_putaway", "viewmodel_usp_pullout" } },
-        { "deserteagle_mp", "viewmodel_desert_eagle", 55.f, { "viewmodel_desert_eagle_idle", "viewmodel_desert_eagle_ads_up", "viewmodel_desert_eagle_ads_down", "viewmodel_desert_eagle_fire", "viewmodel_desert_eagle_fire_ads", "viewmodel_desert_eagle_reload", "knife_melee", "viewmodel_desert_eagle_putaway", "viewmodel_desert_eagle_pullout" } },
-        { "frag_grenade_mp", "viewmodel_m67", 55.f, { "viewmodel_m67_idle", NULL, NULL, "viewmodel_m67_throw", NULL, NULL, "knife_melee", "viewmodel_m67_putaway", "viewmodel_m67_pullout" } },
+        { "m16_mp", "viewmodel_m16_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_m16_idle", "viewmodel_m16_ads_up", "viewmodel_m16_ads_down", "viewmodel_m16_fire", "viewmodel_m16_fire_ads", "viewmodel_m16_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_m16_putaway", "viewmodel_m16_pullout" } },
+        { "m16_gl_mp", "viewmodel_m16m203_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_m16m203_idle", "viewmodel_m16m203_ads_up", "viewmodel_m16m203_ads_down", "viewmodel_m16m203_fire", "viewmodel_m16m203_fire_ads", "viewmodel_m16m203_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_m16m203_putaway_quick", "viewmodel_m16m203_pullout" } },
+        { "ak47_mp", "viewmodel_ak47_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_ak47_idle", "viewmodel_ak47_ads_up", "viewmodel_ak47_ads_down", "viewmodel_ak47_fire", "viewmodel_ak47_fire_ads", "viewmodel_ak47_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_ak47_putaway", "viewmodel_ak47_pullout" } },
+        { "m4_mp", "viewmodel_m16m203_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_m16m203_idle", "viewmodel_m16m203_ads_up", "viewmodel_m16m203_ads_down", "viewmodel_m16m203_fire", "viewmodel_m16m203_fire_ads", "viewmodel_m16m203_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_m16m203_putaway_quick", "viewmodel_m16m203_pullout" } },
+        { "mp5_mp", "viewmodel_mp5_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_mp5_idle", "viewmodel_mp5_ads_up", "viewmodel_mp5_ads_down", "viewmodel_mp5_fire", "viewmodel_mp5_ads_fire", "viewmodel_mp5_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_mp5_putaway", "viewmodel_mp5_pullout" } },
+        { "saw_mp", "viewmodel_m60_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_m60_idle", "viewmodel_m60_ads_up", "viewmodel_m60_ads_down", "viewmodel_m60_fire", "viewmodel_m60_ads_fire", "viewmodel_m60_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_m60_putaway", "viewmodel_m60_pullout" } },
+        { "m1014_mp", "viewmodel_benelli_m4_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_benellim4_idle", "viewmodel_benellim4_ads_up", "viewmodel_benellim4_ads_down", "viewmodel_benellim4_fire", "viewmodel_benellim4_ads_fire", "viewmodel_benellim4_reload_loop", "viewmodel_m4m203_knife_melee_1", "viewmodel_benellim4_putaway", "viewmodel_benellim4_pullout" } },
+        { "winchester1200_mp", "viewmodel_benelli_m4_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_benellim4_idle", "viewmodel_benellim4_ads_up", "viewmodel_benellim4_ads_down", "viewmodel_benellim4_fire", "viewmodel_benellim4_ads_fire", "viewmodel_benellim4_reload_loop", "viewmodel_m4m203_knife_melee_1", "viewmodel_benellim4_putaway", "viewmodel_benellim4_pullout" } },
+        { "m40a3_mp", "viewmodel_m40a3_mp", "viewmodel_base_viewhands", 20.f, { "viewmodel_m40a3_idle", "viewmodel_m40a3_ads_up", "viewmodel_m40a3_ads_down", "viewmodel_m40a3_fire", "viewmodel_m40a3_fire", "viewmodel_m40a3_reload_loop", "viewmodel_m4m203_knife_melee_1", "viewmodel_m40a3_putaway", "viewmodel_m40a3_pullout" } },
+        { "beretta_mp", "viewmodel_beretta_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_beretta_idle", "viewmodel_beretta_ads_up", "viewmodel_beretta_ads_down", "viewmodel_beretta_fire", "viewmodel_beretta_fire_ads", "viewmodel_beretta_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_beretta_putaway", "viewmodel_beretta_pullout" } },
+        { "colt45_mp", "viewmodel_beretta_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_beretta_idle", "viewmodel_beretta_ads_up", "viewmodel_beretta_ads_down", "viewmodel_beretta_fire", "viewmodel_beretta_fire_ads", "viewmodel_beretta_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_beretta_putaway", "viewmodel_beretta_pullout" } },
+        { "usp_mp", "viewmodel_usp_mp", "viewmodel_base_viewhands", 55.f, { "viewmodel_usp_idle", "viewmodel_usp_ads_up", "viewmodel_usp_ads_down", "viewmodel_usp_fire", "viewmodel_usp_fire_ads", "viewmodel_usp_reload", "viewmodel_usp_melee", "viewmodel_usp_putaway", "viewmodel_usp_pullout" } },
+        { "deserteagle_mp", "viewmodel_desert_eagle", "viewmodel_base_viewhands", 55.f, { "viewmodel_desert_eagle_idle", "viewmodel_desert_eagle_ads_up", "viewmodel_desert_eagle_ads_down", "viewmodel_desert_eagle_fire", "viewmodel_desert_eagle_fire_ads", "viewmodel_desert_eagle_reload", "viewmodel_m4m203_knife_melee_1", "viewmodel_desert_eagle_putaway", "viewmodel_desert_eagle_pullout" } },
+        { "frag_grenade_mp", "viewmodel_m67", "viewmodel_base_viewhands", 55.f, { "viewmodel_m67_idle", NULL, NULL, "viewmodel_m67_throw", NULL, NULL, "viewmodel_m4m203_knife_melee_1", "viewmodel_m67_putaway", "viewmodel_m67_pullout" } },
     };
     size_t i;
-    if (!weapon) return NULL;
+    if (!weapon) return 0;
     if (strncmp(weapon, "cod4.", 5) == 0) weapon += 5;
     for (i = 0; i < sizeof(kSpecs) / sizeof(kSpecs[0]); ++i) {
-        if (hxfs_strcasecmp(weapon, kSpecs[i].weapon) == 0) return &kSpecs[i];
+        if (hxfs_strcasecmp(weapon, kSpecs[i].weapon) == 0) {
+            if (out) {
+                size_t j;
+                *out = kSpecs[i];
+                /* Prefer real viewmodel melee anim from FastFile WeaponDef if available. */
+                for (j = 0; j < (size_t)g_cod4_ff_weapon_count; ++j) {
+                    if (hxfs_strcasecmp(weapon, g_cod4_ff_weapons[j].name) == 0 &&
+                        strncmp(g_cod4_ff_weapons[j].anims[6], "viewmodel_", 10) == 0) {
+                        out->anims[6] = g_cod4_ff_weapons[j].anims[6];
+                        break;
+                    }
+                }
+            }
+            return 1;
+        }
     }
-    return NULL;
+    for (i = 0; i < (size_t)g_cod4_ff_weapon_count; ++i) {
+        const Cod4WeaponRecord* r = &g_cod4_ff_weapons[i];
+        if (hxfs_strcasecmp(weapon, r->name) == 0 && r->gun_xmodel[0]) {
+            if (out) {
+                int k;
+                memset(out, 0, sizeof(*out));
+                out->weapon = r->name;
+                out->xmodel = r->gun_xmodel;
+                out->hands = "viewmodel_base_viewhands";
+                out->ads_fov = (r->ads_fov >= 10.f && r->ads_fov <= 65.f) ? r->ads_fov : 55.f;
+                for (k = 0; k < 9; ++k)
+                    out->anims[k] = r->anims[k][0] ? r->anims[k] : NULL;
+                if (!out->anims[6]) out->anims[6] = "viewmodel_m4m203_knife_melee_1";
+            }
+            return 1;
+        }
+    }
+    return 0;
 }
 
-static int cod4_parse_viewhand_path(const char* path, const Cod4ViewhandSpec** out_spec, int* out_kind) {
+static int cod4_parse_viewhand_path(const char* path, Cod4ViewhandSpec* out_spec, int* out_kind) {
     char weap[64], file[32];
     int nation = 0;
-    const Cod4ViewhandSpec* sp;
     if (!path || strncmp(path, "cod4/viewhands/", 15) != 0) return 0;
     if (sscanf(path + 15, "%63[^/]/%d/%31s", weap, &nation, file) != 3) return 0;
-    sp = cod4_viewhand_spec(weap);
-    if (!sp) return 0;
-    if (out_spec) *out_spec = sp;
+    if (!cod4_viewhand_spec(weap, out_spec)) return 0;
     if (hxfs_strcasecmp(file, "hands.obj") == 0) { if (out_kind) *out_kind = 0; return 1; }
     if (hxfs_strcasecmp(file, "gun.obj") == 0) { if (out_kind) *out_kind = 1; return 1; }
     if (hxfs_strcasecmp(file, "profile.txt") == 0) { if (out_kind) *out_kind = 2; return 1; }
@@ -989,7 +1177,7 @@ static int cod4_parse_viewhand_path(const char* path, const Cod4ViewhandSpec** o
 }
 
 static int cod4_read_viewhand_bank(Cod4Plugin* p, const char* path, unsigned char** out_buf, unsigned int* out_size) {
-    const Cod4ViewhandSpec* sp = NULL;
+    Cod4ViewhandSpec sp;
     int kind = -1, ok = 0;
     Cod4Zone* cm;
     unsigned char* raw = NULL;
@@ -997,8 +1185,8 @@ static int cod4_read_viewhand_bank(Cod4Plugin* p, const char* path, unsigned cha
     if (!cod4_parse_viewhand_path(path, &sp, &kind)) return 0;
     cm = zone_by_base(p, "common_mp.ff");
     if (!cm || !read_whole(cm->path, &raw, &raw_n)) return 0;
-    ok = cod4_ff_viewhand_file(raw, raw_n, sp->weapon, sp->xmodel, "viewmodel_base_viewhands",
-                               sp->anims, sp->ads_fov, kind, out_buf, out_size);
+    ok = cod4_ff_viewhand_file(raw, raw_n, sp.weapon, sp.xmodel, sp.hands ? sp.hands : "viewmodel_base_viewhands",
+                               sp.anims, sp.ads_fov, kind, out_buf, out_size);
     free(raw);
     return ok;
 }
@@ -1032,12 +1220,245 @@ static int cod4_levelshot_iwi(const char* path, char* out, size_t cap) {
     return 1;
 }
 
+static int csv_path(const char* name) {
+    size_t n;
+    if (!name) return 0;
+    n = strlen(name);
+    return n > 4 && hxfs_strcasecmp(name + n - 4, ".csv") == 0;
+}
+
+static int quoted_text(const char** pp, char* out, size_t cap) {
+    const char* p = *pp;
+    size_t n = 0;
+    if (!p || *p != '"') return 0;
+    p++;
+    while (*p && *p != '"') {
+        if (n + 1 < cap) out[n++] = *p;
+        p++;
+    }
+    if (*p != '"') return 0;
+    out[n] = 0;
+    *pp = p + 1;
+    return 1;
+}
+
+static int tables_load(Cod4Plugin* p) {
+    static const char* zones[] = {
+        "code_post_gfx_mp.ff", "localized_code_post_gfx_mp.ff",
+        "common_mp.ff", "localized_common_mp.ff"
+    };
+    unsigned char* all = NULL;
+    unsigned int all_n = 0;
+    int i;
+    if (!p) return 0;
+    if (p->tables_ready) return p->tables != NULL;
+    p->tables_ready = 1;
+    for (i = 0; i < 2; i++) {
+        Cod4Zone* z = zone_by_base(p, zones[i]);
+        unsigned char *raw = NULL, *part = NULL;
+        unsigned int raw_n = 0, part_n = 0;
+        unsigned char* grown;
+        if (!z || !read_whole(z->path, &raw, &raw_n)) continue;
+        if (!cod4_ff_to_string_tables(raw, raw_n, &part, &part_n) || !part) {
+            free(raw);
+            continue;
+        }
+        free(raw);
+        grown = (unsigned char*)realloc(all, (size_t)all_n + part_n + 1u);
+        if (!grown) {
+            free(part);
+            free(all);
+            return 0;
+        }
+        all = grown;
+        memcpy(all + all_n, part, part_n);
+        all_n += part_n;
+        all[all_n] = 0;
+        free(part);
+    }
+    p->tables = all;
+    p->tables_n = all_n;
+    return all != NULL;
+}
+
+static int csv_escape(const char* cell, char* out, size_t cap) {
+    size_t n = 0;
+    int quote = 0;
+    const char* p;
+    if (!cell || !out || cap < 3) return 0;
+    for (p = cell; *p; p++) if (*p == ',' || *p == '"' || *p == '\n' || *p == '\r') quote = 1;
+    if (!quote) {
+        if (strlen(cell) + 1 > cap) return 0;
+        memcpy(out, cell, strlen(cell) + 1);
+        return 1;
+    }
+    out[n++] = '"';
+    for (p = cell; *p; p++) {
+        if (*p == '"') {
+            if (n + 2 >= cap) return 0;
+            out[n++] = '"';
+        }
+        if (n + 1 >= cap) return 0;
+        out[n++] = *p;
+    }
+    if (n + 2 > cap) return 0;
+    out[n++] = '"';
+    out[n] = 0;
+    return 1;
+}
+
+static int table_csv(Cod4Plugin* p, const char* name, unsigned char** out_buf, unsigned int* out_size) {
+    const char* dump;
+    const char* hit;
+    char found[256], cell[1024], escaped[2048];
+    unsigned cols = 0, rows = 0, i, n;
+    char* csv;
+    size_t used = 0, cap;
+    if (!tables_load(p) || !p->tables) return 0;
+    dump = (const char*)p->tables;
+    hit = dump;
+    while ((hit = strstr(hit, "stringTable ")) != NULL) {
+        const char* pcur = hit + 12;
+        while (*pcur == ' ') pcur++;
+        if (!quoted_text(&pcur, found, sizeof(found))) {
+            hit += 12;
+            continue;
+        }
+        if (hxfs_strcasecmp(found, name) != 0) {
+            hit = pcur;
+            continue;
+        }
+        if (sscanf(pcur, "%u %u", &cols, &rows) != 2 || cols == 0 || rows == 0 || cols > 4096 || rows > 100000)
+            return 0;
+        pcur = strchr(pcur, '{');
+        if (!pcur) return 0;
+        pcur++;
+        n = cols * rows;
+        cap = (size_t)n * 64u + 16u;
+        csv = (char*)malloc(cap);
+        if (!csv) return 0;
+        csv[0] = 0;
+        for (i = 0; i < n; i++) {
+            while (*pcur == ' ' || *pcur == '\n' || *pcur == '\r' || *pcur == '\t') pcur++;
+            if (!quoted_text(&pcur, cell, sizeof(cell)) || !csv_escape(cell, escaped, sizeof(escaped))) {
+                free(csv);
+                return 0;
+            }
+            if (used + strlen(escaped) + 3 >= cap) {
+                char* grown;
+                cap = cap * 2u + strlen(escaped) + 8u;
+                grown = (char*)realloc(csv, cap);
+                if (!grown) {
+                    free(csv);
+                    return 0;
+                }
+                csv = grown;
+            }
+            if (i && (i % cols) == 0) csv[used++] = '\n';
+            else if (i) csv[used++] = ',';
+            memcpy(csv + used, escaped, strlen(escaped));
+            used += strlen(escaped);
+            csv[used] = 0;
+        }
+        csv[used++] = '\n';
+        csv[used] = 0;
+        *out_buf = (unsigned char*)csv;
+        *out_size = (unsigned int)used;
+        return 1;
+    }
+    return 0;
+}
+
+static int sound_aliases_load(Cod4Plugin* p) {
+    static const char* const zones[] = { "common_mp.ff", "localized_common_mp.ff" };
+    unsigned char* all = NULL;
+    unsigned int all_n = 0;
+    Cod4LoadedWav* all_wavs = NULL;
+    unsigned int all_wav_n = 0;
+    int i;
+    if (!p) return 0;
+    if (p->sound_aliases_ready) return p->sound_aliases != NULL;
+    p->sound_aliases_ready = 1;
+    for (i = 0; i < 2; i++) {
+        Cod4Zone* z = zone_by_base(p, zones[i]);
+        unsigned char *raw = NULL, *part = NULL;
+        unsigned int raw_n = 0, part_n = 0;
+        Cod4LoadedWav* wpart = NULL;
+        unsigned int wpart_n = 0;
+        unsigned char* grown;
+        if (!z || !read_whole(z->path, &raw, &raw_n)) continue;
+        if (!cod4_ff_to_sound_aliases(raw, raw_n, &part, &part_n, &wpart, &wpart_n) || !part) {
+            free(raw);
+            continue;
+        }
+        free(raw);
+        grown = (unsigned char*)realloc(all, (size_t)all_n + part_n + 1u);
+        if (!grown) { free(part); cod4_ff_free_loaded_wavs(wpart, wpart_n); free(all); cod4_ff_free_loaded_wavs(all_wavs, all_wav_n); return 0; }
+        all = grown;
+        memcpy(all + all_n, part, part_n);
+        all_n += part_n;
+        all[all_n] = 0;
+        free(part);
+        if (wpart && wpart_n > 0) {
+            Cod4LoadedWav* wg = (Cod4LoadedWav*)realloc(all_wavs, (size_t)(all_wav_n + wpart_n) * sizeof(Cod4LoadedWav));
+            if (wg) {
+                all_wavs = wg;
+                memcpy(all_wavs + all_wav_n, wpart, (size_t)wpart_n * sizeof(Cod4LoadedWav));
+                all_wav_n += wpart_n;
+                free(wpart);
+            } else {
+                cod4_ff_free_loaded_wavs(wpart, wpart_n);
+            }
+        }
+    }
+    p->sound_aliases = all;
+    p->sound_aliases_n = all_n;
+    p->loaded_wavs = all_wavs;
+    p->loaded_wav_count = all_wav_n;
+    return all != NULL;
+}
+
+static const Cod4LoadedWav* find_loaded_wav(Cod4Plugin* p, const char* name) {
+    unsigned int i;
+    if (!p || !name || strncmp(name, "sound/", 6) != 0) return NULL;
+    if (!p->sound_aliases_ready) sound_aliases_load(p);
+    for (i = 0; i < p->loaded_wav_count; ++i) {
+        if (hxfs_strcasecmp(p->loaded_wavs[i].name, name) == 0)
+            return &p->loaded_wavs[i];
+    }
+    return NULL;
+}
+
+static int cod4_read_loaded_sound(Cod4Plugin* p, const char* name,
+                                  unsigned char** out_buf, unsigned int* out_size) {
+    const Cod4LoadedWav* w = find_loaded_wav(p, name);
+    if (!w || !w->data || !w->size) return 0;
+    *out_buf = (unsigned char*)malloc(w->size);
+    if (!*out_buf) return 0;
+    memcpy(*out_buf, w->data, w->size);
+    *out_size = w->size;
+    return 1;
+}
+
 static int cod4_contains(hxAssetPlugin* self, const char* name) {
     Cod4Plugin* p = (Cod4Plugin*)self;
     char alt[256];
     if (!p || !name) return 0;
+    if (!strcmp(name, "soundaliases/cod4_ff.csv"))
+        return zone_by_base(p, "common_mp.ff") || zone_by_base(p, "localized_common_mp.ff");
     if (!strcmp(name,"ui_mp/cod4_original.hxmenu")) return cod4_original_menu_available(p);
     if (!strcmp(name,"ui_mp/cod4_ingame.hxmenu")) return cod4_ingame_menu_available(p);
+    if (csv_path(name) && (zone_by_base(p, "code_post_gfx_mp.ff") ||
+                           zone_by_base(p, "localized_code_post_gfx_mp.ff") ||
+                           zone_by_base(p, "common_mp.ff") ||
+                           zone_by_base(p, "localized_common_mp.ff"))) {
+        unsigned char* csv = NULL;
+        unsigned int csv_n = 0;
+        if (table_csv(p, name, &csv, &csv_n)) {
+            free(csv);
+            return 1;
+        }
+    }
     if (cod4_parse_viewhand_path(name, NULL, NULL) && zone_by_base(p, "common_mp.ff")) return 1;
     if (cod4_viewmodel_xmodel_name(name) && zone_by_base(p, "common_mp.ff")) return 1;
     if (cod4_levelshot_iwi(name, alt, sizeof(alt)) && pack_contains(p, alt)) return 1;
@@ -1070,16 +1491,66 @@ static int cod4_contains(hxAssetPlugin* self, const char* name) {
         }
     }
     if (cod4_image_name(name)) return 0;
+    if (find_loaded_wav(p, name)) return 1;
     return find_raw(p, name) != NULL;
 }
 
 static int cod4_read(hxAssetPlugin* self, const char* name, unsigned char** out_buf, unsigned int* out_size) {
     Cod4Plugin* p = (Cod4Plugin*)self;
+    const char* cdir;
     if (!p || !name || !out_buf || !out_size) return 0;
-    if (!strcmp(name,"ui_mp/cod4_original.hxmenu")) return cod4_original_menu(p,out_buf,out_size);
-    if (!strcmp(name,"ui_mp/cod4_ingame.hxmenu")) return cod4_ingame_menu(p,out_buf,out_size);
-    if (cod4_parse_viewhand_path(name, NULL, NULL)) return cod4_read_viewhand_bank(p, name, out_buf, out_size);
-    if (cod4_viewmodel_xmodel_name(name)) return cod4_read_viewmodel(p, name, out_buf, out_size);
+    cdir = cod4_cache_dir();
+
+    /* Fast path: verified, OS-locked ff_preconverted.iwd (zero .ff inflate). */
+    if (p->preconv_iwd && zip_contains(p->preconv_iwd, name)) {
+        if (zip_read(p->preconv_iwd, name, out_buf, out_size)) return 1;
+    }
+
+    if (!strcmp(name, "soundaliases/cod4_ff.csv")) {
+        if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, COD4_CACHE_TAG, p->zones_fp, out_buf, out_size)) return 1;
+        if (!sound_aliases_load(p) || !p->sound_aliases || !p->sound_aliases_n) return 0;
+        *out_buf = (unsigned char*)malloc(p->sound_aliases_n);
+        if (!*out_buf) return 0;
+        memcpy(*out_buf, p->sound_aliases, p->sound_aliases_n);
+        *out_size = p->sound_aliases_n;
+        if (cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+        return 1;
+    }
+    if (!strcmp(name,"ui_mp/cod4_original.hxmenu")) {
+        if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, COD4_CACHE_TAG, p->zones_fp, out_buf, out_size)) return 1;
+        int ok = cod4_original_menu(p,out_buf,out_size);
+        if (ok && cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+        return ok;
+    }
+    if (!strcmp(name,"ui_mp/cod4_ingame.hxmenu")) {
+        if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, COD4_CACHE_TAG, p->zones_fp, out_buf, out_size)) return 1;
+        int ok = cod4_ingame_menu(p,out_buf,out_size);
+        if (ok && cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+        return ok;
+    }
+    if (csv_path(name)) {
+        if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, COD4_CACHE_TAG, p->zones_fp, out_buf, out_size)) return 1;
+        if (table_csv(p, name, out_buf, out_size)) {
+            if (cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+            return 1;
+        }
+    }
+    {
+        int vh_kind = -1;
+        if (cod4_parse_viewhand_path(name, NULL, &vh_kind)) {
+            unsigned int vh_tag = COD4_VIEWHAND_CACHE_TAG;
+            if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, vh_tag, p->zones_fp, out_buf, out_size)) return 1;
+            int ok = cod4_read_viewhand_bank(p, name, out_buf, out_size);
+            if (ok && cdir && p->zones_fp) hxfs_cache_store(cdir, name, vh_tag, p->zones_fp, *out_buf, *out_size);
+            return ok;
+        }
+    }
+    if (cod4_viewmodel_xmodel_name(name)) {
+        if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, COD4_CACHE_TAG, p->zones_fp, out_buf, out_size)) return 1;
+        int ok = cod4_read_viewmodel(p, name, out_buf, out_size);
+        if (ok && cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+        return ok;
+    }
     {
         char ls[256];
         if (cod4_levelshot_iwi(name, ls, sizeof(ls)) && pack_read(p, ls, out_buf, out_size)) return 1;
@@ -1089,11 +1560,17 @@ static int cod4_read(hxAssetPlugin* self, const char* name, unsigned char** out_
         unsigned char* raw = NULL;
         unsigned int raw_n = 0;
         if (bsp) {
+            unsigned int bsp_fp = 0;
+            int has_fp = cdir && hxfs_cache_file_fingerprint(bsp->path, &bsp_fp);
             int ok;
+            if (has_fp && hxfs_cache_load(cdir, name, COD4_MAP_CACHE_TAG, bsp_fp, out_buf, out_size)) {
+                return 1;
+            }
             if (!read_whole(bsp->path, &raw, &raw_n)) return 0;
             ok = bsp->from_ff ? cod4_ff_to_hxmap(raw, raw_n, bsp->vname, out_buf, out_size)
                               : cod4_bsp_to_hxmap(raw, raw_n, bsp->vname, out_buf, out_size);
             free(raw);
+            if (ok && has_fp) hxfs_cache_store(cdir, name, COD4_MAP_CACHE_TAG, bsp_fp, *out_buf, *out_size);
             return ok;
         }
     }
@@ -1126,8 +1603,16 @@ static int cod4_read(hxAssetPlugin* self, const char* name, unsigned char** out_
         }
     }
     if (!cod4_image_name(name)) {
+        if (cdir && p->zones_fp && hxfs_cache_load(cdir, name, COD4_CACHE_TAG, p->zones_fp, out_buf, out_size)) return 1;
         FfFile* f = find_raw(p, name);
-        if (f && ff_read(f, name, out_buf, out_size)) return 1;
+        if (f && ff_read(f, name, out_buf, out_size)) {
+            if (cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+            return 1;
+        }
+        if (cod4_read_loaded_sound(p, name, out_buf, out_size)) {
+            if (cdir && p->zones_fp) hxfs_cache_store(cdir, name, COD4_CACHE_TAG, p->zones_fp, *out_buf, *out_size);
+            return 1;
+        }
     }
     return 0;
 }
@@ -1146,6 +1631,15 @@ static void cod4_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
     *names = NULL;
     *count = 0;
     if (!p) return;
+    if (sound_aliases_load(p) && p->sound_aliases && p->sound_aliases_n) {
+        char** grown = (char**)realloc(all, (n + 1) * sizeof(char*));
+        if (grown) {
+            all = grown;
+            cap = n + 1;
+            all[n] = (char*)malloc(25);
+            if (all[n]) { memcpy(all[n], "soundaliases/cod4_ff.csv", 25); n++; }
+        }
+    }
     for (i = p->count - 1; i >= 0; i--) {
         char** part = NULL;
         unsigned int pn = 0;
@@ -1214,6 +1708,7 @@ static void cod4_close(hxAssetPlugin* self) { cod4_close_all((Cod4Plugin*)self);
 static void cod4_destroy(hxAssetPlugin* self) {
     Cod4Plugin* p = (Cod4Plugin*)self;
     if (!p) return;
+    if (g_cod4_mounted == p) g_cod4_mounted = NULL;
     cod4_close_all(p);
     free(p);
 }
@@ -1221,7 +1716,7 @@ static void cod4_destroy(hxAssetPlugin* self) {
 HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     Cod4Plugin* p = (Cod4Plugin*)calloc(1, sizeof(Cod4Plugin));
     if (!p) return NULL;
-    p->api.api_version = HELIX_ASSET_PLUGIN_API_VERSION;
+    p->api.api_version = HELIX_ASSET_PLUGIN_API_CACHE;
     p->api.format_name = "cod4";
     p->api.open = cod4_open;
     p->api.contains = cod4_contains;
@@ -1233,6 +1728,7 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->api.open_many = cod4_open_many;
     p->api.open_dir = cod4_open_dir;
     p->api.destroy = cod4_destroy;
+    p->api.set_cache_dir = cod4_set_cache_dir;
     return &p->api;
 }
 
@@ -1248,10 +1744,13 @@ static void HELIX_HOST_CALL cod4_vfs_destroy(void* userdata, void* instance) {
 }
 
 static int HELIX_HOST_CALL cod4_vfs_open(void* instance, const char* path) {
-    return cod4_open_dir(instance, path) > 0;
+    int ok = cod4_open_dir(instance, path) > 0;
+    if (ok) g_cod4_mounted = (Cod4Plugin*)instance;
+    return ok;
 }
 
 static void HELIX_HOST_CALL cod4_vfs_close(void* instance) {
+    if (g_cod4_mounted == (Cod4Plugin*)instance) g_cod4_mounted = NULL;
     cod4_close(instance);
 }
 
@@ -1307,7 +1806,7 @@ static int HELIX_HOST_CALL cod4_vfs_enumerate(void* instance, hxVfsEmitFn emit, 
     return ok;
 }
 
-static void cod4_define_weapons(const hxPackService* pack) {
+static void cod4_define_weapons(const hxPackService* pack, Cod4Plugin* mounted) {
     static const struct {
         int id;
         const char* name;
@@ -1318,22 +1817,26 @@ static void cod4_define_weapons(const hxPackService* pack) {
         const char* fire_sound;
         const char* reload_sound;
         const char* explosion_sound;
+        const char* scope;
     } kCod4Weapons[] = {
-        { 16, "cod4.m16_mp",         "M16A4",        40,  90, 30, 90, 180, 0, 2000, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weapons/m16_fire",     "weapons/rifle_reload", NULL },
-        { 17, "cod4.ak47_mp",        "AK-47",        40, 100, 30, 90, 180, 0, 2200, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weapons/ak47_fire",    "weapons/rifle_reload", NULL },
-        { 18, "cod4.m4_mp",          "M4 Carbine",   30,  75, 30, 90, 180, 0, 2000, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weapons/m4_fire",      "weapons/rifle_reload", NULL },
-        { 19, "cod4.mp5_mp",         "MP5",          35,  75, 30, 90, 180, 0, 1900, 1, 1, 3, 55, 0,   0,    0,   0,   0, "smg",     "weapons/mp5_fire",     "weapons/smg_reload",   NULL },
-        { 20, "cod4.saw_mp",         "M249 SAW",     30,  70, 100, 200, 300, 0, 3800, 1, 1, 4, 55, 0, 0,    0,   0,   0, "mg",      "weapons/saw_fire",     "weapons/mg_reload",    NULL },
-        { 21, "cod4.m1014_mp",       "M1014",        25, 300,  4, 24,  32, 0, 2200, 0, 6, 5, 55, 0,   0,    0,   0,   0, "shotgun", "weapons/m1014_fire",   "weapons/shotgun_reload", NULL },
-        { 22, "cod4.m40a3_mp",       "M40A3",        70, 950,  5, 20,  40, 0, 2600, 0, 1, 1, 20, 0,   0,    0,   0,   0, "sniper",  "weapons/m40a3_fire",   "weapons/sniper_reload", NULL },
-        { 23, "cod4.beretta_mp",     "M9",           40, 140, 15, 45,  90, 1, 1600, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weapons/beretta_fire", "weapons/pistol_reload", NULL },
-        { 24, "cod4.usp_mp",         "USP .45",      40, 140, 12, 36,  72, 1, 1600, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weapons/usp_fire",     "weapons/pistol_reload", NULL },
-        { 25, "cod4.deserteagle_mp", "Desert Eagle", 50, 200,  7, 21,  42, 1, 1800, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weapons/deagle_fire",  "weapons/pistol_reload", NULL },
-        { 26, "cod4.frag_grenade_mp","Frag Grenade",  0, 800,  1,  1,   2, 2,  500, 0, 1, 0,  0, 2, 850, 3500, 256, 150, "grenade", "weapons/frag_throw",  NULL, "weapons/frag_explode" },
+        { 16, "cod4.m16_mp",         "M16A4",        40,  90, 30, 90, 180, 0, 2000, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weap_m16_fire_plr",         "weap_m16_reload_plr", NULL, NULL },
+        { 17, "cod4.ak47_mp",        "AK-47",        40, 100, 30, 90, 180, 0, 2200, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weap_ak47_fire_plr",        "weap_ak47_reload_plr", NULL, NULL },
+        { 18, "cod4.m4_mp",          "M4 Carbine",   30,  75, 30, 90, 180, 0, 2000, 1, 1, 2, 55, 0,   0,    0,   0,   0, "rifle",   "weap_m4_fire_plr",          "weap_m4_reload_plr", NULL, NULL },
+        { 19, "cod4.mp5_mp",         "MP5",          35,  75, 30, 90, 180, 0, 1900, 1, 1, 3, 55, 0,   0,    0,   0,   0, "smg",     "weap_mp5_fire_plr",         "weap_mp5_reload_plr", NULL, NULL },
+        { 20, "cod4.saw_mp",         "M249 SAW",     30,  70, 100, 200, 300, 0, 3800, 1, 1, 4, 55, 0, 0,    0,   0,   0, "mg",      "weap_m249_fire_plr",        "weap_m249_reload_plr", NULL, NULL },
+        { 21, "cod4.m1014_mp",       "M1014",        25, 300,  4, 24,  32, 0, 2200, 0, 6, 5, 55, 0,   0,    0,   0,   0, "shotgun", "weap_m1014_fire_plr",       "weap_m1014_reload_plr", NULL, NULL },
+        { 22, "cod4.m40a3_mp",       "M40A3",        70, 950,  5, 20,  40, 0, 2600, 0, 1, 1, 20, 0,   0,    0,   0,   0, "sniper",  "weap_m40a3_fire_plr",       "weap_m40a3_reload_plr", NULL, "full:images/scope_overlay_m40a3_1024#0.iwi" },
+        { 23, "cod4.beretta_mp",     "M9",           40, 140, 15, 45,  90, 1, 1600, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weap_m9_fire_plr",          "weap_m9_reload_plr", NULL, NULL },
+        { 24, "cod4.usp_mp",         "USP .45",      40, 140, 12, 36,  72, 1, 1600, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weap_usp45_fire_plr",       "weap_usp45_reload_plr", NULL, NULL },
+        { 25, "cod4.deserteagle_mp", "Desert Eagle", 50, 200,  7, 21,  42, 1, 1800, 0, 1, 2, 55, 0,   0,    0,   0,   0, "pistol",  "weap_deserteagle_fire_plr", "weap_deserteagle_reload_plr", NULL, NULL },
+        { 26, "cod4.frag_grenade_mp","Frag Grenade",  0, 800,  1,  1,   2, 2,  500, 0, 1, 0, 55, 2, 850, 3500, 256, 150, "grenade", "weap_fraggrenade_pin_plr",  NULL, "grenade_explode_default", NULL },
     };
     size_t i;
+    int next_id = 16;
     if (!pack || pack->struct_size < offsetof(hxPackService, define_weapon) + sizeof(pack->define_weapon) ||
         !pack->define_weapon) return;
+
+    /* Always register the 11 core weapons first with guaranteed-valid IDs 16..26. */
     for (i = 0; i < sizeof(kCod4Weapons) / sizeof(kCod4Weapons[0]); ++i) {
         hxWeaponDesc w;
         memset(&w, 0, sizeof(w));
@@ -1351,12 +1854,13 @@ static void cod4_define_weapons(const hxPackService* pack) {
         w.reload_empty_ms = kCod4Weapons[i].reload_ms + 300;
         w.automatic = kCod4Weapons[i].automatic;
         w.melee_damage = 100;
-        w.melee_delay_ms = 500;
+        w.melee_delay_ms = 750;
+        w.melee_stab_ms = 750;
         w.melee_range = 64;
         w.pellets = kCod4Weapons[i].pellets;
         w.spread_deg = kCod4Weapons[i].spread_deg;
         w.ammo_per_shot = 1;
-        w.ads = (kCod4Weapons[i].ads_fov > 0) ? 1 : 0;
+        w.ads = (kCod4Weapons[i].slot != 2) ? 1 : 0;
         w.ads_in_ms = 220;
         w.ads_out_ms = 220;
         w.ads_spread_deg = 0;
@@ -1373,7 +1877,115 @@ static void cod4_define_weapons(const hxPackService* pack) {
         w.fire_sound = kCod4Weapons[i].fire_sound;
         w.reload_sound = kCod4Weapons[i].reload_sound;
         w.explosion_sound = kCod4Weapons[i].explosion_sound;
+        w.melee_slash_sound = "melee_knife_swing";
+        w.scope = kCod4Weapons[i].scope;
         (void)pack->define_weapon(pack->context, &w);
+        if (kCod4Weapons[i].id >= next_id) next_id = kCod4Weapons[i].id + 1;
+    }
+
+    if (mounted && !g_cod4_ff_weapons) {
+        Cod4Zone* cm = zone_by_base(mounted, "common_mp.ff");
+        unsigned char* raw = NULL;
+        unsigned raw_n = 0;
+        if (cm && read_whole(cm->path, &raw, &raw_n)) {
+            (void)cod4_ff_to_weapons(raw, raw_n, &g_cod4_ff_weapons, &g_cod4_ff_weapon_count);
+            free(raw);
+        }
+    }
+
+    if (g_cod4_ff_weapons && g_cod4_ff_weapon_count > 0) {
+        for (i = 0; i < (size_t)g_cod4_ff_weapon_count && next_id < 256; ++i) {
+            const Cod4WeaponRecord* r = &g_cod4_ff_weapons[i];
+            hxWeaponDesc w;
+            char full_name[96];
+            int is_sniper, slot, dmg, fire_ms, mag, start_a, max_a, rel_ms, rel_e_ms, pellets, spread, ads_fov;
+            size_t ki;
+            int already = 0;
+            if (!r->name[0]) continue;
+            if (!r->gun_xmodel[0] && r->weap_class >= 7) continue;
+            snprintf(full_name, sizeof(full_name), "cod4.%s", r->name);
+            for (ki = 0; ki < sizeof(kCod4Weapons) / sizeof(kCod4Weapons[0]); ++ki) {
+                if (hxfs_strcasecmp(full_name, kCod4Weapons[ki].name) == 0) { already = 1; break; }
+            }
+            if (already) continue;
+            is_sniper = (r->scope_material[0] != 0) ||
+                        strstr(r->name, "m40a3") != NULL ||
+                        strstr(r->name, "remington700") != NULL ||
+                        strstr(r->name, "dragunov") != NULL ||
+                        strstr(r->name, "m21") != NULL ||
+                        strstr(r->name, "barrett") != NULL;
+            slot = (r->weap_class == 4 || strstr(r->name, "beretta") || strstr(r->name, "usp") ||
+                    strstr(r->name, "colt45") || strstr(r->name, "deserteagle")) ? 1 :
+                   (r->weap_class == 5 || r->inventory_type == 1 || strstr(r->name, "grenade") ||
+                    strstr(r->name, "c4_") || strstr(r->name, "claymore")) ? 2 : 0;
+            dmg = (r->damage >= 0 && r->damage <= 1000) ? r->damage : 35;
+            fire_ms = (r->fire_time_ms >= 40 && r->fire_time_ms <= 3000) ? r->fire_time_ms : 100;
+            mag = (r->mag_size >= 0 && r->mag_size <= 500) ? r->mag_size : 30;
+            start_a = (r->start_ammo >= 0 && r->start_ammo <= 2000) ? r->start_ammo : (mag * 3);
+            max_a = (r->max_ammo >= start_a && r->max_ammo <= 4000) ? r->max_ammo : (start_a * 2);
+            rel_ms = (r->reload_ms >= 300 && r->reload_ms <= 8000) ? r->reload_ms : 2000;
+            rel_e_ms = (r->reload_empty_ms >= 300 && r->reload_empty_ms <= 8000) ? r->reload_empty_ms : (rel_ms + 300);
+            pellets = (r->shot_count >= 1 && r->shot_count <= 7) ? r->shot_count : (r->shot_count > 7 ? 7 : 1);
+            spread = (r->spread_deg >= 0.f && r->spread_deg <= 30.f) ? (int)(r->spread_deg + 0.5f) : 2;
+            ads_fov = (r->ads_fov >= 10.f && r->ads_fov <= 65.f) ? (int)(r->ads_fov + 0.5f) : (is_sniper ? 20 : 55);
+
+            memset(&w, 0, sizeof(w));
+            w.version = HELIX_WEAPON_DESC_VERSION;
+            w.struct_size = (uint32_t)sizeof(w);
+            w.name = full_name;
+            w.id = next_id;
+            w.damage = dmg;
+            w.fire_delay_ms = fire_ms;
+            w.mag_size = mag;
+            w.start_ammo = start_a;
+            w.max_ammo = max_a;
+            w.slot = slot;
+            w.reload_ms = rel_ms;
+            w.reload_empty_ms = rel_e_ms;
+            w.automatic = (r->fire_type == 0 && slot == 0 && !is_sniper && r->weap_class != 3) ? 1 : 0;
+            w.melee_damage = (r->melee_damage > 0 && r->melee_damage <= 500) ? r->melee_damage : 100;
+            w.melee_delay_ms = 750;
+            w.melee_stab_ms = 750;
+            w.melee_range = 64;
+            w.pellets = pellets;
+            w.spread_deg = spread;
+            w.ammo_per_shot = 1;
+            w.ads = (slot != 2) ? 1 : 0;
+            w.ads_in_ms = (r->ads_in_ms >= 50 && r->ads_in_ms <= 1000) ? r->ads_in_ms : 220;
+            w.ads_out_ms = (r->ads_out_ms >= 50 && r->ads_out_ms <= 1000) ? r->ads_out_ms : 220;
+            w.ads_spread_deg = 0;
+            w.ads_fov = ads_fov;
+            if (r->weap_type == 1) { /* grenade */
+                w.projectile_type = 2;
+                w.projectile_speed = (r->proj_speed > 0 && r->proj_speed <= 5000) ? r->proj_speed : 850;
+                w.fuse_ms = (r->fuse_ms > 0 && r->fuse_ms <= 10000) ? r->fuse_ms : 3500;
+                w.explosion_radius = (r->expl_rad > 0 && r->expl_rad <= 1024) ? r->expl_rad : 256;
+                w.explosion_damage = (r->expl_dmg > 0 && r->expl_dmg <= 1000) ? r->expl_dmg : 150;
+            } else if (r->weap_type == 2) { /* rocket/projectile */
+                w.projectile_type = 1;
+                w.projectile_speed = (r->proj_speed > 0 && r->proj_speed <= 5000) ? r->proj_speed : 1200;
+                w.explosion_radius = (r->expl_rad > 0 && r->expl_rad <= 1024) ? r->expl_rad : 256;
+                w.explosion_damage = (r->expl_dmg > 0 && r->expl_dmg <= 1000) ? r->expl_dmg : 150;
+            }
+            w.raise_ms = (r->raise_ms >= 100 && r->raise_ms <= 2000) ? r->raise_ms : 350;
+            w.drop_ms = (r->drop_ms >= 100 && r->drop_ms <= 2000) ? r->drop_ms : 250;
+            w.display_name = r->display[0] ? r->display : r->name;
+            w.category = (slot == 1) ? "pistol" :
+                         (slot == 2) ? "grenade" :
+                         is_sniper ? "sniper" :
+                         (r->weap_class == 3) ? "shotgun" :
+                         (r->weap_class == 2) ? "smg" :
+                         (r->weap_class == 1) ? "mg" :
+                         (r->weap_class == 6) ? "rocket" : "rifle";
+            w.fire_sound = r->fire_sound[0] ? r->fire_sound : NULL;
+            w.reload_sound = r->reload_sound[0] ? r->reload_sound : NULL;
+            w.reload_empty_sound = r->reload_empty_sound[0] ? r->reload_empty_sound : NULL;
+            w.explosion_sound = r->explosion_sound[0] ? r->explosion_sound : NULL;
+            w.melee_slash_sound = r->melee_sound[0] ? r->melee_sound : "melee_knife_swing";
+            if (is_sniper && !strstr(r->name, "acog"))
+                w.scope = "full:images/scope_overlay_m40a3_1024#0.iwi";
+            if (pack->define_weapon(pack->context, &w)) next_id++;
+        }
     }
 }
 
@@ -1388,21 +2000,27 @@ static int cod4_pack_setup(const hxHostFacade* host) {
         cod4_vfs_read, cod4_vfs_free, cod4_vfs_enumerate, cod4_vfs_verify
     };
     const hxVfsService* vfs;
+    const hxPackService* pack = NULL;
     const char* root;
+    int mounted_ok;
     if (!host || host->version != HELIX_HOST_FACADE_VERSION ||
         host->struct_size < offsetof(hxHostFacade, vfs) + sizeof(host->vfs)) return 0;
     vfs = host->vfs;
     if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
         vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
         !vfs->mount || !vfs->register_provider) return 0;
+    if (vfs->struct_size >= offsetof(hxVfsService, cache_dir) + sizeof(vfs->cache_dir) &&
+        vfs->cache_dir && vfs->cache_dir[0]) {
+        snprintf(g_cod4_cache_dir, sizeof(g_cod4_cache_dir), "%s", vfs->cache_dir);
+    }
     if (host->struct_size >= offsetof(hxHostFacade, pack) + sizeof(host->pack)) {
-        const hxPackService* pack = host->pack;
+        pack = host->pack;
         if (pack && pack->struct_size >= offsetof(hxPackService, set_rules) + sizeof(pack->set_rules) && pack->set_rules) {
             static const char kCod4Rules[] =
                 "quickmessage=quickmessage\n"
-                "keycmd=V:bash,B:quickmessage\n"
+                "keycmd=B:quickmessage\n"
                 "playercmd=team,class,mr,weapon,perk,perks\n"
-                "controls=ads,pose,aim:mouse2,leanleft:q,leanright:e,weap3:4,pistol:3\n"
+                "controls=ads,pose,aim:mouse2,leanleft:q,leanright:e,melee:v,sprint:shift,weap3:4,pistol:3\n"
                 "menus=ui_mp/menus.txt\n"
                 "viewhand=cod4/viewhands\n"
                 "viewmodel=fitstock:1,stockmaterial:images/me_metal_grey01_col\n"
@@ -1411,20 +2029,27 @@ static int cod4_pack_setup(const hxHostFacade* host) {
                 "iw3ui=1\n";
             (void)pack->set_rules(pack->context, kCod4Rules);
         }
-        cod4_define_weapons(pack);
         if (pack && pack->struct_size >= offsetof(hxPackService, define_cvar) + sizeof(pack->define_cvar) && pack->define_cvar) {
             (void)pack->define_cvar(pack->context, "ui_menu_session", "class", 0);
+            (void)pack->define_cvar(pack->context, "ui_default_melee_key", "V", 0);
+            (void)pack->define_cvar(pack->context, "ui_default_sprint_key", "Shift", 0);
         } else if (pack && pack->struct_size >= offsetof(hxPackService, set_cvar) + sizeof(pack->set_cvar) && pack->set_cvar) {
             (void)pack->set_cvar(pack->context, "ui_menu_session", "class");
+            (void)pack->set_cvar(pack->context, "ui_default_melee_key", "V");
+            (void)pack->set_cvar(pack->context, "ui_default_sprint_key", "Shift");
         }
     }
 
     root = getenv("HELIX_COD4_ROOT");
     if (!root || !*root) root = "retail";
     /* A listen server enters both roles. Reuse the server's existing mount. */
-    if (vfs->mount(vfs->context, type, root)) return 1;
-    return vfs->register_provider(vfs->context, type, &provider, &ops) &&
-           vfs->mount(vfs->context, type, root) != 0;
+    mounted_ok = vfs->mount(vfs->context, type, root);
+    if (!mounted_ok) {
+        mounted_ok = vfs->register_provider(vfs->context, type, &provider, &ops) &&
+                     vfs->mount(vfs->context, type, root) != 0;
+    }
+    if (pack) cod4_define_weapons(pack, g_cod4_mounted);
+    return mounted_ok;
 }
 
 HXFS_EXPORT int HELIX_HOST_CALL helix_game_server(const hxHostFacade* host) {

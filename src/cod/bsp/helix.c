@@ -563,6 +563,7 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                 char target[128] = {0};
                 char model[256] = {0};
                 char modelscale[32] = {0};
+                char spawnflags[32] = {0};
                 char key[128];
                 char val[256];
 
@@ -591,6 +592,8 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                         strncpy(model, val, sizeof(model)-1);
                     } else if (strcmp(key, "modelscale") == 0) {
                         strncpy(modelscale, val, sizeof(modelscale)-1);
+                    } else if (strcmp(key, "spawnflags") == 0) {
+                        strncpy(spawnflags, val, sizeof(spawnflags)-1);
                     }
                 }
                 entity_end=p;
@@ -610,8 +613,11 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                         }
                         if (visible_models && strcmp(classname, "script_brushmodel") == 0 &&
                             strcmp(targetname, "exploder") != 0 &&
-                            strcmp(targetname, "exploderchunk") != 0 &&
-                            !origin[0] && !angles[0] && !angle[0]) {
+                            strcmp(targetname, "exploderchunk") != 0
+#ifndef COD_SINGLEPLAYER
+                            && !origin[0] && !angles[0] && !angle[0]
+#endif
+                        ) {
                             visible_models[index] = 1;
                             linked_models[index] = 1;
                         } else if (linked_models && strncmp(classname, "trigger_", 8) == 0) {
@@ -690,13 +696,19 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                         const char* q=entity_start;
                         int is_intermission = strstr(classname,"intermission")!=NULL;
                         int is_target = strcmp(classname,"info_null")==0 || strcmp(classname,"info_notnull")==0;
+#ifdef COD_SINGLEPLAYER
+                        /* Bit 0 of spawnflags marks an actor spawner template (hidden until doSpawn/stalingradSpawn). */
+                        int is_sp_actor = strncmp(classname,"actor_",6)==0 && (atoi(spawnflags) & 1) == 0;
+#else
+                        int is_sp_actor = 0;
+#endif
                         sb_append(&sb,"entity {\n");
-                        sb_append_f(&sb,"  \"runtime_only\" \"%d\"\n", (is_intermission || is_target) ? 0 : 1);
+                        sb_append_f(&sb,"  \"runtime_only\" \"%d\"\n", (is_intermission || is_target || is_sp_actor) ? 0 : 1);
                         if(is_intermission) {
                             sb_append(&sb,"  \"spawn_anchor\" \"1\"\n");
                             if(origin[0])sb_append_f(&sb,"  \"cod_origin\" \"%s\"\n",origin);
                         }
-                        if((strcmp(classname,"script_model")==0 || strcmp(classname,"misc_mg42")==0) && model[0] && model[0]!='*' && strcmp(model,"xmodel/fx")!=0)
+                        if((strcmp(classname,"script_model")==0 || strcmp(classname,"misc_mg42")==0 || is_sp_actor) && model[0] && model[0]!='*' && strcmp(model,"xmodel/fx")!=0)
                             sb_append(&sb,"  \"render_model\" \"1\"\n");
                         while(q && q<entity_end) {
                             q=parse_token(q,entity_end,key,sizeof(key));if(!q || q>=entity_end)break;
@@ -727,11 +739,37 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                             sb_append_f(&sb,"  \"classname\" \"item_weapon_native\"\n  \"source_classname\" \"%s\"\n  \"weapon\" \"%s_mp\"\n  \"runtime_only\" \"0\"\n",classname,w);
                             sb_append(&sb,"  \"drop_to_floor\" \"1\"\n");
                         }
+#ifdef COD_SINGLEPLAYER
+                        else if(!strncmp(classname,"weapon_",7)){
+                            const char* w=classname+7;
+                            if(!strcmp(w,"kar98ksniper"))w="kar98k_sniper";
+                            if(!strcmp(w,"mosinnagant"))w="mosin_nagant";
+                            if(!strcmp(w,"mosinnagantsniper"))w="mosin_nagant_sniper";
+                            sb_append_f(&sb,"  \"classname\" \"item_weapon_native\"\n  \"source_classname\" \"%s\"\n  \"weapon\" \"%s\"\n  \"runtime_only\" \"0\"\n",classname,w);
+                            sb_append(&sb,"  \"drop_to_floor\" \"1\"\n");
+                        } else if(!strncmp(classname,"item_health",11)){
+                            const char* hmodel = !strcmp(classname,"item_health_large") ? "xmodel/health_large"
+                                               : !strcmp(classname,"item_health_small") ? "xmodel/health_small"
+                                                                                        : "xmodel/health_medium";
+                            int heal = !strcmp(classname,"item_health_large") ? 50
+                                     : !strcmp(classname,"item_health_small") ? 15 : 25;
+                            sb_append_f(&sb,"  \"classname\" \"item_health\"\n  \"source_classname\" \"%s\"\n  \"model\" \"%s\"\n  \"count\" \"%d\"\n  \"runtime_only\" \"0\"\n  \"drop_to_floor\" \"1\"\n",
+                                        classname, hmodel, heal);
+                        }
+#endif
                         if(model[0]=='*') {
                             int id=atoi(model+1);
                             int vis=id>0 && (unsigned int)id<model_count && visible_models[id];
                             int lnk=id>0 && (unsigned int)id<model_count && linked_models[id];
                             sb_append_f(&sb,"  \"visible\" \"%d\"\n  \"linked\" \"%d\"\n",vis,lnk);
+#ifdef COD_SINGLEPLAYER
+                            if (models && id > 0 && (unsigned int)id < model_count) {
+                                float cx = 0.5f * (models[id].mins[0] + models[id].maxs[0]);
+                                float cy = 0.5f * (models[id].mins[1] + models[id].maxs[1]);
+                                float cz = 0.5f * (models[id].mins[2] + models[id].maxs[2]);
+                                sb_append_f(&sb, "  \"trigger_center\" \"%.1f %.1f %.1f\"\n", cx, cy, cz);
+                            }
+#endif
                         } else if(strcmp(model,"xmodel/fx")==0 || strstr(targetname,"exploder")) {
                             sb_append(&sb,"  \"visible\" \"0\"\n");
                         }
@@ -1101,21 +1139,30 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
             if(soup->lightmap_index>=0 && (unsigned int)soup->lightmap_index<lumps[LUMP_LIGHTMAPS].length/(512u*512u*3u))
                 sb_append_f(&sb,"  lightmap \"codlightmaps/%s/%d.tga\"\n",mname,(int)soup->lightmap_index);
 
-            for (v = 0; v < soup->vertex_count; v++) {
-                const CoD1Vertex* vert = &verts[soup->vertex_offset + v];
-                float tu = vert->uv[0];
-                float tv = vert->uv[1];
-                /* Z is up, so a water plane is continuous in world XY, not per-face 0..1. */
-                if (name_has(mat_name, "water")) {
-                    tu = vert->pos[0] * (1.f / 192.f);
-                    tv = vert->pos[1] * (1.f / 192.f);
+            {
+                int mowner = model_owner(models, model_count, s, 1);
+                float mox = (mowner > 0 && model_origins) ? model_origins[mowner * 3 + 0] : 0.f;
+                float moy = (mowner > 0 && model_origins) ? model_origins[mowner * 3 + 1] : 0.f;
+                float moz = (mowner > 0 && model_origins) ? model_origins[mowner * 3 + 2] : 0.f;
+                for (v = 0; v < soup->vertex_count; v++) {
+                    const CoD1Vertex* vert = &verts[soup->vertex_offset + v];
+                    float vx = vert->pos[0] + mox;
+                    float vy = vert->pos[1] + moy;
+                    float vz = vert->pos[2] + moz;
+                    float tu = vert->uv[0];
+                    float tv = vert->uv[1];
+                    /* Z is up, so a water plane is continuous in world XY, not per-face 0..1. */
+                    if (name_has(mat_name, "water")) {
+                        tu = vx * (1.f / 192.f);
+                        tv = vy * (1.f / 192.f);
+                    }
+                    const unsigned char* rgba=(const unsigned char*)&vert->color;
+                    sb_append_f(&sb, "  v %.1f %.1f %.1f %.4f %.4f %.2f %.2f %.2f %.6f %.6f %.6f %.6f %.6f %.6f\n",
+                                vx, vy, vz,
+                                tu, tv,
+                                vert->normal[0], vert->normal[1], vert->normal[2],vert->lightmap[0],vert->lightmap[1],
+                                rgba[0]/255.0,rgba[1]/255.0,rgba[2]/255.0,rgba[3]/255.0);
                 }
-                const unsigned char* rgba=(const unsigned char*)&vert->color;
-                sb_append_f(&sb, "  v %.1f %.1f %.1f %.4f %.4f %.2f %.2f %.2f %.6f %.6f %.6f %.6f %.6f %.6f\n",
-                            vert->pos[0], vert->pos[1], vert->pos[2],
-                            tu, tv,
-                            vert->normal[0], vert->normal[1], vert->normal[2],vert->lightmap[0],vert->lightmap[1],
-                            rgba[0]/255.0,rgba[1]/255.0,rgba[2]/255.0,rgba[3]/255.0);
             }
 
             for (t = 0; t + 2 < soup->triangle_count; t += 3) {

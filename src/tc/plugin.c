@@ -249,28 +249,31 @@ static int tc_contains(hxAssetPlugin* self, const char* name) {
     return 0;
 }
 
-static void plugin_dir(char* out, size_t cap) {
-    if (!out || cap == 0) return;
-    out[0] = 0;
-#ifdef _WIN32
-    {
-        HMODULE hm = NULL;
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                               GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               (LPCSTR)plugin_dir, &hm)) {
-            char path[MAX_PATH];
-            DWORD len = GetModuleFileNameA(hm, path, MAX_PATH);
-            if (len > 0 && len < MAX_PATH) {
-                char* slash = strrchr(path, '\\');
-                char* fwd = strrchr(path, '/');
-                if (fwd && (!slash || fwd > slash)) slash = fwd;
-                if (slash) *slash = 0;
-                snprintf(out, cap, "%s", path);
-            }
-        }
+static char g_tc_host_cache_dir[512] = "";
+
+static void tc_set_cache_dir(hxAssetPlugin* self, const char* dir) {
+    (void)self;
+    if (dir && dir[0]) {
+        snprintf(g_tc_host_cache_dir, sizeof(g_tc_host_cache_dir), "%s", dir);
+    } else {
+        g_tc_host_cache_dir[0] = '\0';
     }
-#endif
-    if (!out[0]) snprintf(out, cap, ".");
+}
+
+static int tc_cache_dir(char* out, size_t cap) {
+    const char* env;
+    if (!out || cap == 0) return 0;
+    out[0] = 0;
+    if (g_tc_host_cache_dir[0]) {
+        snprintf(out, cap, "%s", g_tc_host_cache_dir);
+        return 1;
+    }
+    env = getenv("HXFS_CACHE_DIR");
+    if (env && env[0]) {
+        snprintf(out, cap, "%s", env);
+        return 1;
+    }
+    return 0;
 }
 
 static int tc_read(hxAssetPlugin* self, const char* name,
@@ -279,6 +282,7 @@ static int tc_read(hxAssetPlugin* self, const char* name,
     char candidates[3][256];
     char map_name[128];
     char cache_dir[512];
+    int has_cache;
     int n, i;
 
     if (!p || !p->archive || !name || !name[0] || !out_buf || !out_size) return 0;
@@ -286,6 +290,7 @@ static int tc_read(hxAssetPlugin* self, const char* name,
     *out_size = 0;
 
     /* Virtual .hxmap translation */
+    has_cache = tc_cache_dir(cache_dir, sizeof(cache_dir));
     n = bsp_candidate_paths(name, candidates, 3, map_name, sizeof(map_name));
     for (i = 0; i < n; i++) {
         unsigned char* bsp_data = NULL;
@@ -294,8 +299,7 @@ static int tc_read(hxAssetPlugin* self, const char* name,
         if (!tc_archive_contains(p->archive, candidates[i])) continue;
         if (!tc_archive_checksum(p->archive, candidates[i], &crc)) continue;
 
-        plugin_dir(cache_dir, sizeof(cache_dir));
-        if (tc_cache_load(cache_dir, name, crc, out_buf, out_size)) {
+        if (has_cache && tc_cache_load(cache_dir, name, crc, out_buf, out_size)) {
             return 1;
         }
 
@@ -303,7 +307,7 @@ static int tc_read(hxAssetPlugin* self, const char* name,
             int ok = bsp_to_helix_map(bsp_data, (size_t)bsp_sz, map_name, out_buf, out_size);
             free(bsp_data);
             if (ok) {
-                tc_cache_store(cache_dir, name, crc, *out_buf, *out_size);
+                if (has_cache) tc_cache_store(cache_dir, name, crc, *out_buf, *out_size);
                 return 1;
             }
         }
@@ -410,7 +414,7 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
         free(p);
         return NULL;
     }
-    p->api.api_version = HELIX_ASSET_PLUGIN_API_VERSION;
+    p->api.api_version = HELIX_ASSET_PLUGIN_API_CACHE;
     p->api.format_name = "tc";
     p->api.open        = tc_open;
     p->api.open_many   = tc_open_many;
@@ -422,6 +426,7 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->api.free_list   = tc_free_list;
     p->api.close       = tc_close;
     p->api.destroy     = tc_destroy;
+    p->api.set_cache_dir = tc_set_cache_dir;
     return &p->api;
 }
 
@@ -488,6 +493,10 @@ static int tc_pack_setup(const hxHostFacade* host) {
     if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
         vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
         !vfs->mount || !vfs->register_provider) return 0;
+    if (vfs->struct_size >= offsetof(hxVfsService, cache_dir) + sizeof(vfs->cache_dir) &&
+        vfs->cache_dir && vfs->cache_dir[0]) {
+        snprintf(g_tc_host_cache_dir, sizeof(g_tc_host_cache_dir), "%s", vfs->cache_dir);
+    }
     const char* root = getenv("HELIX_TC_ROOT");
     if (!root || !*root) root = "../truecombat";
     /* A listen server enters both roles and shares the existing mount. */

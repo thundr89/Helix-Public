@@ -1,98 +1,220 @@
-// cod4/ui/pause.hxmenu
+// cod4/ui/pause.hxmenu - Call of Duty 4: Modern Warfare style in-game menu
 menuDef {
     name        "pause"
     rect        0 0 640 480
-    fullscreen  1
+    fullscreen  0
     visible     0
-    style       filled
-    backcolor   0.02 0.03 0.04 0.78
     onESC       { close pause }
 
+    /* Left tactical dark translucent panel (CoD4 MW in-game layout) */
     itemDef {
-        name        "title"
+        name        "bg_panel"
         type        label
-        rect        200 60 240 32
-        text        "CALL OF DUTY 4"
-        textscale   0.8
-        textalign   center
-        forecolor   0.78 0.92 0.65 1.0
+        rect        0 0 264 480
+        style       filled
+        backcolor   0.04 0.06 0.05 0.86
+        decoration  1
+    }
+    itemDef {
+        name        "bg_border"
+        type        label
+        rect        264 0 2 480
+        style       filled
+        backcolor   0.52 0.64 0.42 0.70
+        decoration  1
     }
 
+    /* Header */
+    itemDef {
+        name        "title_main"
+        type        label
+        rect        22 22 224 24
+        text        "CALL OF DUTY 4"
+        textscale   0.52
+        forecolor   0.82 0.94 0.68 1.0
+        decoration  1
+    }
+    itemDef {
+        name        "title_sub"
+        type        label
+        rect        22 44 224 16
+        text        "MODERN WARFARE"
+        textscale   0.28
+        forecolor   0.62 0.72 0.56 0.90
+        decoration  1
+    }
+    itemDef {
+        name        "hdr_line"
+        type        label
+        rect        22 64 220 1
+        style       filled
+        backcolor   0.52 0.64 0.42 0.55
+        decoration  1
+    }
+
+    /* Resume */
     itemDef {
         name        "btn_resume"
         type        button
-        rect        210 120 220 28
+        rect        22 76 220 24
         text        "RESUME GAME"
-        textscale   0.45
-        textalign   center
-        forecolor   0.92 0.94 0.92 1.0
-        backcolor   0.12 0.16 0.14 0.9
-        focuscolor  0.78 0.96 0.55 1.0
+        textscale   0.38
+        forecolor   0.92 0.95 0.90 1.0
+        backcolor   0.10 0.14 0.11 0.75
+        focuscolor  0.98 0.86 0.36 1.0
         action      { close pause }
     }
 
+    /* Team Section */
+    itemDef {
+        name        "sec_team"
+        type        label
+        rect        22 112 220 16
+        text        "CHOOSE TEAM"
+        textscale   0.28
+        forecolor   0.64 0.78 0.54 0.95
+        decoration  1
+    }
+    itemDef {
+        name        "btn_allies"
+        type        button
+        rect        22 130 220 22
+        text        "1.  MARINES / SAS (ALLIES)"
+        textscale   0.33
+        forecolor   0.88 0.92 0.86 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse team_marinesopfor allies" ; close pause }
+    }
+    itemDef {
+        name        "btn_axis"
+        type        button
+        rect        22 155 220 22
+        text        "2.  OPFOR / SPETSNAZ (AXIS)"
+        textscale   0.33
+        forecolor   0.88 0.92 0.86 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse team_marinesopfor axis" ; close pause }
+    }
+    itemDef {
+        name        "btn_auto"
+        type        button
+        rect        22 180 108 20
+        text        "AUTO-ASSIGN"
+        textscale   0.29
+        forecolor   0.82 0.88 0.80 1.0
+        backcolor   0.08 0.12 0.09 0.65
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse team_marinesopfor autoassign" ; close pause }
+    }
+    itemDef {
+        name        "btn_spec"
+        type        button
+        rect        134 180 108 20
+        text        "SPECTATOR"
+        textscale   0.29
+        forecolor   0.78 0.82 0.76 1.0
+        backcolor   0.08 0.12 0.09 0.65
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse team_marinesopfor spectator" ; close pause }
+    }
+
+    /* Class Section */
+    itemDef {
+        name        "sec_class"
+        type        label
+        rect        22 214 220 16
+        text        "CHOOSE CLASS"
+        textscale   0.28
+        forecolor   0.64 0.78 0.54 0.95
+        decoration  1
+    }
     itemDef {
         name        "btn_assault"
         type        button
-        rect        210 156 220 26
-        text        "CLASS: ASSAULT (M16A4)"
-        textscale   0.4
-        textalign   center
-        forecolor   0.88 0.90 0.88 1.0
-        backcolor   0.12 0.16 0.14 0.85
-        focuscolor  0.78 0.96 0.55 1.0
-        action      { exec "cod4_class assault" ; close pause }
+        rect        22 232 220 22
+        text        "ASSAULT   |  M16A4"
+        textscale   0.33
+        forecolor   0.90 0.92 0.88 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse changeclass assault_mp,0" ; close pause }
     }
-
     itemDef {
         name        "btn_specops"
         type        button
-        rect        210 188 220 26
-        text        "CLASS: SPEC OPS (MP5)"
-        textscale   0.4
-        textalign   center
-        forecolor   0.88 0.90 0.88 1.0
-        backcolor   0.12 0.16 0.14 0.85
-        focuscolor  0.78 0.96 0.55 1.0
-        action      { exec "cod4_class specops" ; close pause }
+        rect        22 257 220 22
+        text        "SPEC OPS  |  MP5"
+        textscale   0.33
+        forecolor   0.90 0.92 0.88 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse changeclass specops_mp,0" ; close pause }
     }
-
+    itemDef {
+        name        "btn_heavy"
+        type        button
+        rect        22 282 220 22
+        text        "HEAVY     |  M249 SAW"
+        textscale   0.33
+        forecolor   0.90 0.92 0.88 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse changeclass heavygunner_mp,0" ; close pause }
+    }
+    itemDef {
+        name        "btn_demo"
+        type        button
+        rect        22 307 220 22
+        text        "DEMO      |  M1014"
+        textscale   0.33
+        forecolor   0.90 0.92 0.88 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse changeclass demolitions_mp,0" ; close pause }
+    }
     itemDef {
         name        "btn_sniper"
         type        button
-        rect        210 220 220 26
-        text        "CLASS: SNIPER (M40A3)"
-        textscale   0.4
-        textalign   center
-        forecolor   0.88 0.90 0.88 1.0
-        backcolor   0.12 0.16 0.14 0.85
-        focuscolor  0.78 0.96 0.55 1.0
-        action      { exec "cod4_class sniper" ; close pause }
+        rect        22 332 220 22
+        text        "SNIPER    |  M40A3"
+        textscale   0.33
+        forecolor   0.90 0.92 0.88 1.0
+        backcolor   0.08 0.12 0.09 0.70
+        focuscolor  0.98 0.86 0.36 1.0
+        action      { exec "menuresponse changeclass sniper_mp,0" ; close pause }
     }
 
+    /* Footer */
+    itemDef {
+        name        "ftr_line"
+        type        label
+        rect        22 372 220 1
+        style       filled
+        backcolor   0.52 0.64 0.42 0.45
+        decoration  1
+    }
     itemDef {
         name        "btn_options"
         type        button
-        rect        210 258 220 28
-        text        "OPTIONS"
-        textscale   0.45
-        textalign   center
-        forecolor   0.92 0.94 0.92 1.0
-        backcolor   0.12 0.16 0.14 0.9
-        focuscolor  0.78 0.96 0.55 1.0
+        rect        22 384 220 24
+        text        "CONTROLS & OPTIONS"
+        textscale   0.35
+        forecolor   0.90 0.93 0.88 1.0
+        backcolor   0.10 0.14 0.11 0.75
+        focuscolor  0.98 0.86 0.36 1.0
         action      { close pause ; open options_graphics }
     }
-
     itemDef {
         name        "btn_leave"
         type        button
-        rect        210 294 220 28
+        rect        22 414 220 24
         text        "LEAVE GAME"
-        textscale   0.45
-        textalign   center
-        forecolor   0.95 0.75 0.70 1.0
-        backcolor   0.20 0.12 0.12 0.9
-        focuscolor  1.0 0.55 0.45 1.0
+        textscale   0.35
+        forecolor   0.96 0.72 0.68 1.0
+        backcolor   0.18 0.09 0.09 0.80
+        focuscolor  1.00 0.50 0.42 1.0
         action      { exec "disconnect" }
     }
 }

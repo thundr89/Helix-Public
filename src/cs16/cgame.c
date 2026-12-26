@@ -105,6 +105,7 @@ static void preview(Cs16CGame* g, int index, int now) {
     char value[8] = "";
     if (index >= 0) snprintf(value,sizeof(value),"%d",index+1);
     g->imp->cvar_set(g->eng,"ui_cs16_pick",value);
+    g->imp->cvar_set(g->eng,"ui_cs16_inv_show",index >= 0 ? "1" : "0");
 }
 
 static uint32_t filter_buttons(void* self, uint32_t buttons, uint32_t pulses,

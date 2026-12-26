@@ -111,8 +111,81 @@ static void test_animation_bridge(void){
         CHECK(gsc_runtime_level_int(r,"treesame",&value) && value==1,"animtree retains its distinct type");
         gsc_runtime_destroy(r);}
 }
+static void test_language_builtins(void) {
+    const char* source =
+        "main(){"
+        "level.str=isString(\"dm\");level.num=isString(1);"
+        "level.lower=toLower(\"BackLot\");"
+        "level.cos0=int(cos(0)*100);"
+        "a=[];a[\"z\"]=1;a[\"a\"]=2;keys=getArrayKeys(a);"
+        "level.nkeys=keys.size;level.newest=keys[0];"
+        "level.empty=int(\"\");"
+        "fwd=anglesToForward((0,0,0));level.fwd=int(fwd[0]*100);"
+        "fwd2=anglesToForward(\"0 90 0\");level.fwd2=int(fwd2[1]*100);"
+        "up=anglesToUp((0,0,0));level.up=int(up[2]*100);"
+        "level.dot=int(vectorDot((1,0,0),(1,0,0)));"
+        "tok=strTok(\"m4_mp gl,silencer\",\" ,\");level.ntok=tok.size;level.tok1=tok[1];"
+        "level.slen=\"scriptgen_done\".size;level.sch=\"scriptgen_done\"[0];"
+        "level.prefix=(\"aa_flag\"[0]==\"a\" && \"aa_flag\"[1]==\"a\");"
+        "}";
+    GscHost host;
+    GscRuntime* r;
+    GscArgument out;
+    int n = 0;
+    memset(&host, 0, sizeof(host));
+    host.error = native_error;
+    r = gsc_runtime_create(&host);
+    CHECK(r && gsc_runtime_start(r, "lang.gsc", source, strlen(source), "main", -1),
+          "language builtin fixture compiles");
+    if (!r) return;
+    gsc_runtime_tick(r, 0, 20000);
+    CHECK(!gsc_runtime_errors(r), "language builtins run without unbound natives");
+    CHECK(gsc_runtime_level_int(r, "str", &n) && n == 1, "isString accepts a string");
+    CHECK(gsc_runtime_level_int(r, "num", &n) && n == 0, "isString rejects a number");
+    CHECK(gsc_runtime_get_entity_value(r, -1, "lower", NULL, &out) && out.kind == 3 &&
+              out.text && !strcmp(out.text, "backlot"),
+          "toLower folds ASCII");
+    CHECK(gsc_runtime_level_int(r, "cos0", &n) && n == 100, "cos uses degrees");
+    CHECK(gsc_runtime_level_int(r, "nkeys", &n) && n == 2, "getArrayKeys returns both keys");
+    CHECK(gsc_runtime_get_entity_value(r, -1, "newest", NULL, &out) && out.kind == 3 &&
+              out.text && !strcmp(out.text, "a"),
+          "getArrayKeys lists the newest key first");
+    CHECK(gsc_runtime_level_int(r, "empty", &n) && n == 0, "int of an empty string is zero");
+    CHECK(gsc_runtime_level_int(r, "fwd", &n) && n == 100, "anglesToForward of zero yaw is +X");
+    CHECK(gsc_runtime_level_int(r, "fwd2", &n) && n == 100, "anglesToForward accepts an angle string");
+    CHECK(gsc_runtime_level_int(r, "up", &n) && n == 100, "anglesToUp of zero pitch is +Z");
+    CHECK(gsc_runtime_level_int(r, "dot", &n) && n == 1, "vectorDot of parallel unit vectors is one");
+    CHECK(gsc_runtime_level_int(r, "ntok", &n) && n == 3, "strTok splits on any delimiter character");
+    CHECK(gsc_runtime_get_entity_value(r, -1, "tok1", NULL, &out) && out.kind == 3 &&
+              out.text && !strcmp(out.text, "gl"),
+          "strTok keeps the middle token");
+    CHECK(gsc_runtime_level_int(r, "slen", &n) && n == 14, "string size is the character count");
+    CHECK(gsc_runtime_get_entity_value(r, -1, "sch", NULL, &out) && out.kind == 3 &&
+              out.text && !strcmp(out.text, "s"),
+          "string index returns a one-character string");
+    CHECK(gsc_runtime_level_int(r, "prefix", &n) && n == 1, "indexed characters compare equal to literals");
+    gsc_runtime_destroy(r);
+    source = "main(){game[\"strings\"][\"a\"]=\"x\";game[\"strings\"][\"b\"]=\"y\";"
+             "level.defined=isDefined(game[\"strings\"]);level.sz=game[\"strings\"].size;"
+             "keys=getArrayKeys(game[\"strings\"]);level.nkeys=keys.size;level.newest=keys[0];}";
+    r = gsc_runtime_create(&host);
+    CHECK(r && gsc_runtime_start(r, "keys.gsc", source, strlen(source), "main", -1),
+          "game array key fixture compiles");
+    if (r) {
+        gsc_runtime_tick(r, 0, 20000);
+        CHECK(gsc_runtime_level_int(r, "defined", &n) && n == 1, "game string map is defined");
+        CHECK(gsc_runtime_level_int(r, "sz", &n) && n == 2, "game string map size is two");
+        CHECK(!gsc_runtime_errors(r), "getArrayKeys accepts game string maps");
+        CHECK(gsc_runtime_level_int(r, "nkeys", &n) && n == 2, "game string map exposes both keys");
+        CHECK(gsc_runtime_get_entity_value(r, -1, "newest", NULL, &out) && out.kind == 3 &&
+                  out.text && !strcmp(out.text, "b"),
+              "game string map keys stay newest first");
+        gsc_runtime_destroy(r);
+    }
+}
+
 int main(void) {
-    test_native();test_animation_bridge();
+    test_native();test_animation_bridge();test_language_builtins();
     {
         GscProg p;GscCompileDiagnostic d;
         const char* empty="setAnim(animName,val,val,val){ /* unused compatibility arguments */ }";

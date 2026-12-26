@@ -230,11 +230,19 @@ int iw_shader_read(const void* data, size_t size, const IwShaderRules* rules, Iw
             } else if (strcmp(kind, "turb") == 0) {
                 char t0[32], t1[32], t2[32], t3[32];
                 if (take_token(&p, end, t0, sizeof(t0)) && take_token(&p, end, t1, sizeof(t1)) &&
-                    take_token(&p, end, t2, sizeof(t2)) && take_token(&p, end, t3, sizeof(t3))) {
+                    take_token(&p, end, t2, sizeof(t2))) {
+                    const char* save = p;
                     s->uv_turb[0] = (float)strtod(t0, NULL);
                     s->uv_turb[1] = (float)strtod(t1, NULL);
                     s->uv_turb[2] = (float)strtod(t2, NULL);
-                    s->uv_turb[3] = (float)strtod(t3, NULL);
+                    /* Retail water.shader uses 3-arg tcMod turb (amp freq phase) before '}'. */
+                    if (take_token(&p, end, t3, sizeof(t3)) &&
+                        (isdigit((unsigned char)t3[0]) || t3[0] == '.' || t3[0] == '-' || t3[0] == '+')) {
+                        s->uv_turb[3] = (float)strtod(t3, NULL);
+                    } else {
+                        s->uv_turb[3] = 0.f;
+                        p = save;
+                    }
                 }
             }
         } else if (out->count > 0 && strcmp(tok, "polygonOffset") == 0) {

@@ -1,5 +1,8 @@
 #include "helix/fs/iasset_plugin.h"
+#include "common/hxfs_cache.h"
 #include "goldsrc/bsp.h"
+
+static char g_cs16_cache_dir[512] = "";
 #include "goldsrc/mdl.h"
 #include "goldsrc/miptex.h"
 #include "goldsrc/spr.h"
@@ -67,6 +70,7 @@ typedef struct {
     StoredDiscard* discards;
     int discard_count;
     char* opened_root;
+    int hd_available;
 } Cs16Plugin;
 
 static int cs_strcasecmp(const char* a, const char* b) {
@@ -618,39 +622,80 @@ static void cs16_set_discard(hxAssetPlugin* self, const hxAssetDiscard* rules, i
     reload_layers(p);
 }
 
+static int cs16_hd_requested(void) {
+    const char* env = getenv("HELIX_GS_HD_MODELS");
+    if (env && *env) return strcmp(env, "0") != 0;
+    FILE* f = fopen("cs16/config.cfg", "r");
+    if (!f) f = fopen("config.cfg", "r");
+    if (!f) return 0;
+    char line[256];
+    int enabled = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (strstr(line, "gs_hd_models") != NULL) {
+            if (strstr(line, "\"1\"") != NULL || strstr(line, " 1") != NULL) enabled = 1;
+            else if (strstr(line, "\"0\"") != NULL || strstr(line, " 0") != NULL) enabled = 0;
+        }
+    }
+    fclose(f);
+    return enabled;
+}
+
 static int cs16_open_dir(hxAssetPlugin* self, const char* dir_path) {
     Cs16Plugin* p = (Cs16Plugin*)self;
     if (!dir_path || !dir_path[0]) return 0;
-    if (p->opened_root) free(p->opened_root);
-    p->opened_root = cs_strdup(dir_path);
 
+    char cstrike_path[1024];
     char valve_path[1024];
-    valve_path[0] = '\0';
+    char cstrike_hd[1024];
+    char valve_hd[1024];
+    cstrike_path[0] = valve_path[0] = cstrike_hd[0] = valve_hd[0] = '\0';
     size_t dlen = strlen(dir_path);
     if (cs_ends_with(dir_path, "/cstrike") || cs_ends_with(dir_path, "\\cstrike")) {
+        snprintf(cstrike_path, sizeof(cstrike_path), "%s", dir_path);
         snprintf(valve_path, sizeof(valve_path), "%.*s/valve", (int)(dlen - 8), dir_path);
+        snprintf(cstrike_hd, sizeof(cstrike_hd), "%.*s/cstrike_hd", (int)(dlen - 8), dir_path);
+        snprintf(valve_hd, sizeof(valve_hd), "%.*s/valve_hd", (int)(dlen - 8), dir_path);
+    } else {
+        snprintf(cstrike_path, sizeof(cstrike_path), "%s/cstrike", dir_path);
+        snprintf(valve_path, sizeof(valve_path), "%s/valve", dir_path);
+        snprintf(cstrike_hd, sizeof(cstrike_hd), "%s/cstrike_hd", dir_path);
+        snprintf(valve_hd, sizeof(valve_hd), "%s/valve_hd", dir_path);
+        if (!dir_exists(cstrike_path)) {
+            snprintf(cstrike_path, sizeof(cstrike_path), "%s", dir_path);
+        }
     }
 
-    if (valve_path[0] && dir_exists(valve_path)) {
-        const char* layers[2];
-        layers[0] = valve_path;
-        layers[1] = dir_path;
-        cs16_set_layers(self, layers, 2);
+    if (p->opened_root) free(p->opened_root);
+    p->opened_root = cs_strdup(cstrike_path);
 
-        /* Default GoldSrc discard rules if none configured yet */
-        if (p->discard_count == 0) {
-            hxAssetDiscard default_rules[3];
-            memset(default_rules, 0, sizeof(default_rules));
-            default_rules[0].layer = "valve";
-            default_rules[0].prefix = "maps";
-            default_rules[1].layer = "valve";
-            default_rules[1].prefix = "cl_dlls";
-            default_rules[2].prefix = "config.cfg";
-            cs16_set_discard(self, default_rules, 3);
-        }
-    } else {
-        const char* paths[] = { dir_path };
-        cs16_set_layers(self, paths, 1);
+    const int has_valve = valve_path[0] && dir_exists(valve_path);
+    const int has_valve_hd = valve_hd[0] && dir_exists(valve_hd);
+    const int has_cstrike_hd = cstrike_hd[0] && dir_exists(cstrike_hd);
+    p->hd_available = (has_valve_hd || has_cstrike_hd) ? 1 : 0;
+
+    int want_hd = cs16_hd_requested();
+    if (want_hd && !p->hd_available) {
+        fprintf(stderr, "[CS16] HD asset folders (valve_hd / cstrike_hd) not found; falling back to standard assets.\n");
+        want_hd = 0;
+    }
+
+    const char* layers[4];
+    int nlayers = 0;
+    if (has_valve) layers[nlayers++] = valve_path;
+    if (want_hd && has_valve_hd) layers[nlayers++] = valve_hd;
+    layers[nlayers++] = cstrike_path;
+    if (want_hd && has_cstrike_hd) layers[nlayers++] = cstrike_hd;
+
+    cs16_set_layers(self, (const char**)layers, nlayers);
+    if (has_valve && p->discard_count == 0) {
+        hxAssetDiscard default_rules[3];
+        memset(default_rules, 0, sizeof(default_rules));
+        default_rules[0].layer = "valve";
+        default_rules[0].prefix = "maps";
+        default_rules[1].layer = "valve";
+        default_rules[1].prefix = "cl_dlls";
+        default_rules[2].prefix = "config.cfg";
+        cs16_set_discard(self, default_rules, 3);
     }
     return (p->file_count > 0 || p->wad_count > 0) ? 1 : 0;
 }
@@ -878,7 +923,8 @@ static const Cs16AnimMap s_cs16_anims[] = {
     { "cs16/animations/reload_pistol.hxac", "ref_reload_onehanded", 0, 2 },
     { "cs16/animations/aim_knife.hxac",     "ref_aim_knife",        1, 2 },
     { "cs16/animations/shoot_knife.hxac",   "ref_shoot_knife",      0, 2 },
-    { "cs16/animations/crouch_plant.hxac",  "crouch_plant",         1, 2 }
+    { "cs16/animations/crouch_plant.hxac",  "crouch_plant",         1, 2 },
+    { "cs16/animations/death.hxac",         "die_simple",           0, 0 }
 };
 
 static int parse_vm_anim_path(const char* name, char* mdl_path, size_t mdl_sz, char* action, size_t act_sz) {
@@ -1201,8 +1247,9 @@ static int hud_icon(const Cs16Plugin* p, const char* name, unsigned char** out, 
     if (!strcmp(key,"d_mp5")) wanted="d_mp5navy";
     if (!strcmp(key,"d_hegrenade")) wanted="d_grenade";
     if (!strcmp(key,"d_c4")) wanted="c4";
+    if (!strcmp(key,"inv_c4")) wanted="c4";
     char manifest_path[96] = "sprites/hud.txt";
-    if (!strncmp(key, "inv_", 4) || !strncmp(key, "sel_", 4)) {
+    if ((!strncmp(key, "inv_", 4) || !strncmp(key, "sel_", 4)) && strcmp(key, "inv_c4")) {
         const char* weapon = key + 4;
         if (!strcmp(weapon, "glock")) weapon = "glock18";
         if (!strcmp(weapon, "elites")) weapon = "elite";
@@ -1262,14 +1309,24 @@ static int hud_icon(const Cs16Plugin* p, const char* name, unsigned char** out, 
     for (unsigned i=0;i<h;++i)
         memmove(dds+128+i*pitch,dds+128+((y+i)*aw+x)*4,pitch);
     /* The original HUD uses additive monochrome masks. The SPR decoder
-     * already put the mask intensity in alpha. Tint the inventory only. */
-    if (!strncmp(key,"inv_",4) || !strncmp(key,"sel_",4) ||
-        !strcmp(key,"c4") || !strcmp(key,"defuser")) {
+     * already put the mask intensity in alpha. Tint HUD icons to CS 1.6 colors. */
+    const int green_icon = !strcmp(key,"buyzone") || !strcmp(key,"c4") || !strcmp(key,"defuser");
+    const int amber_icon = !strncmp(key,"inv_",4) || !strncmp(key,"sel_",4) ||
+        !strncmp(key,"d_",2) ||
+        !strcmp(key,"cross") || !strcmp(key,"stopwatch") || !strcmp(key,"dollar") ||
+        !strncmp(key,"suit",4) || !strncmp(key,"flash_",6);
+    if (green_icon || amber_icon) {
         for (unsigned i=0; i<w*h; ++i) {
             unsigned char* pixel=dds+128+4*i;
-            pixel[0]=32;
-            pixel[1]=key[0]=='s' ? 226 : 184;
-            pixel[2]=255;
+            if (green_icon) {
+                pixel[0]=64;
+                pixel[1]=255;
+                pixel[2]=64;
+            } else {
+                pixel[0]=32;
+                pixel[1]=key[0]=='s' && key[1]=='e' ? 226 : 184;
+                pixel[2]=255;
+            }
         }
     }
     memcpy(dds+12,&h,4);
@@ -1283,6 +1340,7 @@ static int hud_icon(const Cs16Plugin* p, const char* name, unsigned char** out, 
 static int cs16_contains(hxAssetPlugin* self, const char* name) {
     Cs16Plugin* p = (Cs16Plugin*)self;
     if (!name || !name[0]) return 0;
+    if (!strcmp(name, "cs16/hd_available")) return p->hd_available;
     if (!strncmp(name,"sprites/hud/",12)) return hud_icon(p,name,NULL,NULL);
 
     if (cs_strcasecmp(name, "cod/arsenal.txt") == 0) return 0;
@@ -1320,6 +1378,15 @@ static int cs16_contains(hxAssetPlugin* self, const char* name) {
 static int cs16_read(hxAssetPlugin* self, const char* name, unsigned char** out_buf, unsigned int* out_size) {
     Cs16Plugin* p = (Cs16Plugin*)self;
     if (!name || !out_buf || !out_size) return 0;
+    if (!strcmp(name, "cs16/hd_available")) {
+        if (!p->hd_available) return 0;
+        unsigned char* b = (unsigned char*)malloc(2);
+        if (!b) return 0;
+        b[0] = '1'; b[1] = '\0';
+        *out_buf = b;
+        *out_size = 1;
+        return 1;
+    }
     if (!strncmp(name,"sprites/hud/",12)) return hud_icon(p,name,out_buf,out_size);
 
     if (cs_strcasecmp(name, "cod/arsenal.txt") == 0) return 0;
@@ -1372,6 +1439,20 @@ static int cs16_read(hxAssetPlugin* self, const char* name, unsigned char** out_
     if (bsp_path_for_hxmap(name, bsp_path, sizeof(bsp_path))) {
         const LooseEntry* bsp = find_loose(p, bsp_path);
         if (!bsp) return 0;
+        char cdir[512];
+        unsigned int src_crc = 0;
+        int has_cache = 0;
+        {
+            const char* env = getenv("HXFS_CACHE_DIR");
+            const char* picked = g_cs16_cache_dir[0] ? g_cs16_cache_dir : (env && env[0] ? env : NULL);
+            if (picked && hxfs_cache_file_fingerprint(bsp->disk_path, &src_crc)) {
+                snprintf(cdir, sizeof(cdir), "%s", picked);
+                has_cache = 1;
+                if (hxfs_cache_load(cdir, name, 0xC5160001u, src_crc, out_buf, out_size)) {
+                    return 1;
+                }
+            }
+        }
         unsigned char* raw = NULL;
         unsigned int raw_sz = 0;
         if (!read_disk_file(bsp->disk_path, &raw, &raw_sz)) return 0;
@@ -1381,6 +1462,9 @@ static int cs16_read(hxAssetPlugin* self, const char* name, unsigned char** out_
         const GoldSrcBspRules rules = {NULL, 0, spawn_classes, 2, 0};
         int ok = goldsrc_bsp_to_hxmap(raw, raw_sz, bsp_path, &rules, out_buf, out_size);
         free(raw);
+        if (ok && has_cache) {
+            hxfs_cache_store(cdir, name, 0xC5160001u, src_crc, *out_buf, *out_size);
+        }
         return ok;
     }
 
@@ -1476,6 +1560,7 @@ static void cs16_list(hxAssetPlugin* self, char*** names, unsigned int* count) {
         "cs16/animations/aim_knife.hxac",
         "cs16/animations/shoot_knife.hxac",
         "cs16/animations/crouch_plant.hxac",
+        "cs16/animations/death.hxac",
         "textures/models/player.tga",
         "textures/models/player_t1.tga",
         "textures/models/player_t2.tga",
@@ -1542,6 +1627,15 @@ static void cs16_free_list(hxAssetPlugin* self, char** names, unsigned int count
     free(names);
 }
 
+static void cs16_set_cache_dir(hxAssetPlugin* self, const char* dir) {
+    (void)self;
+    if (dir && dir[0]) {
+        snprintf(g_cs16_cache_dir, sizeof(g_cs16_cache_dir), "%s", dir);
+    } else {
+        g_cs16_cache_dir[0] = '\0';
+    }
+}
+
 static void cs16_destroy(hxAssetPlugin* self) {
     cs16_close(self);
     free(self);
@@ -1550,7 +1644,7 @@ static void cs16_destroy(hxAssetPlugin* self) {
 CS16_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     Cs16Plugin* p = (Cs16Plugin*)calloc(1, sizeof(Cs16Plugin));
     if (!p) return NULL;
-    p->base.api_version = HELIX_ASSET_PLUGIN_API_LAYERS;
+    p->base.api_version = HELIX_ASSET_PLUGIN_API_CACHE;
     p->base.format_name = "cs16";
     p->base.open = cs16_open;
     p->base.contains = cs16_contains;
@@ -1564,5 +1658,6 @@ CS16_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->base.open_dir = cs16_open_dir;
     p->base.set_layers = cs16_set_layers;
     p->base.set_discard = cs16_set_discard;
+    p->base.set_cache_dir = cs16_set_cache_dir;
     return &p->base;
 }

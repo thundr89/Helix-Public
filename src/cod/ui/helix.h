@@ -42,6 +42,7 @@ int ui_menu_context_push(CodMenuContext* context);
 void ui_menu_context_pop(void);
 
 /* package is the .str filename without extension (menu -> @MENU_KEY). */
+void ui_loc_set_language(const char* lang);
 int ui_loc_add_str(const char* package, const void* data, size_t size);
 const char* ui_loc_find(const char* key);
 int ui_loc_export(unsigned char** out, unsigned int* size);

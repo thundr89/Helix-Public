@@ -430,6 +430,59 @@ static void test_ff_map(void) {
     free(ff);
 }
 
+static int retail_root(char* out, size_t cap) {
+    static const char* candidates[] = {
+        "retail", "../retail", "../../build/retail", "../../../build/retail"
+    };
+    const char* configured = getenv("HELIX_COD4_ROOT");
+    unsigned i;
+    FILE* f;
+    if (configured && *configured) {
+        snprintf(out, cap, "%s", configured);
+        return 1;
+    }
+    for (i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/zone/english/code_post_gfx_mp.ff", candidates[i]);
+        f = fopen(path, "rb");
+        if (f) {
+            fclose(f);
+            snprintf(out, cap, "%s", candidates[i]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_csv_tables(void) {
+    const char* root = "cod4_csv_test_tmp";
+    hxAssetPlugin* plug;
+    unsigned char* text = NULL;
+    unsigned int text_n = 0;
+    char retail[512];
+    test_mkdir(root);
+    test_mkdir("cod4_csv_test_tmp/main");
+    CHECK(write_stored("cod4_csv_test_tmp/main/iw_00.iwd", "images/white.iwi", "old"));
+    plug = helix_asset_plugin_create();
+    CHECK(plug && plug->open_dir(plug, root) == 1);
+    CHECK(plug->contains(plug, "mp/ranktable.csv") == 0);
+    CHECK(plug->read(plug, "mp/ranktable.csv", &text, &text_n) == 0);
+    plug->destroy(plug);
+    remove("cod4_csv_test_tmp/main/iw_00.iwd");
+    rmdir("cod4_csv_test_tmp/main");
+    rmdir(root);
+    if (!retail_root(retail, sizeof(retail))) return;
+    plug = helix_asset_plugin_create();
+    CHECK(plug && plug->open_dir(plug, retail) > 0);
+    CHECK(plug->contains(plug, "mp/ranktable.csv") == 1);
+    CHECK(plug->read(plug, "mp/ranktable.csv", &text, &text_n) == 1);
+    CHECK(text && text_n > 16 && strstr((char*)text, "maxrank") && strstr((char*)text, "RANK_PFC"));
+    if (plug && text) plug->free_buf(plug, text);
+    text = NULL;
+    CHECK(plug->contains(plug, "mp/missing_table.csv") == 0);
+    if (plug) plug->destroy(plug);
+}
+
 static void test_iwi_alias(void) {
     const char* root = "cod4_iwi_test_tmp";
     hxAssetPlugin* plug;
@@ -535,6 +588,7 @@ int main(int argc, char** argv) {
     test_iwi_alias();
     test_bsp_map();
     test_ff_map();
+    test_csv_tables();
     test_stock_order_skips_mods();
     if (g_fails) {
         fprintf(stderr, "%d check(s) failed\n", g_fails);

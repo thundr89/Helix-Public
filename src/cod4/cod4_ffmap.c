@@ -127,6 +127,9 @@ typedef struct Cur {
     AnimCap anim_cap;
     const char* want_anims[9];
     AnimCap anim_caps[9];
+    struct Buf* sound_csv;
+    Cod4LoadedWav* wavs;
+    unsigned wav_n, wav_cap;
 } Cur;
 
 typedef struct Buf {
@@ -281,6 +284,7 @@ static int shader_body(Cur* c, const unsigned char* b) {
     unsigned size = rd_u16(b + 12);
     if (!xstr(c, name)) return 0;
     if (!prog) return 1;
+    world_alloc(c, 4, size * 4u);
     return skip_mul(c, size, 4);
 }
 
@@ -292,22 +296,33 @@ static int one_pass(Cur* c, const unsigned char* b) {
     unsigned args = rd_u32(b + 16);
     unsigned i;
     const unsigned char* raw;
-    if (is_neg(decl) && !take(c, 100)) return 0;
+    if (is_neg(decl)) {
+        world_alloc(c, 4, 100);
+        if (!take(c, 100)) return 0;
+    }
     if (is_neg(vs)) {
-        const unsigned char* sh = take(c, 16);
+        const unsigned char* sh;
+        world_alloc(c, 4, 16);
+        sh = take(c, 16);
         if (!sh || !shader_body(c, sh)) return 0;
     }
     if (is_neg(ps)) {
-        const unsigned char* sh = take(c, 16);
+        const unsigned char* sh;
+        world_alloc(c, 4, 16);
+        sh = take(c, 16);
         if (!sh || !shader_body(c, sh)) return 0;
     }
     if (!args || !argc) return 1;
+    world_alloc(c, 4, argc * 8u);
     raw = take(c, argc * 8u);
     if (!raw) return 0;
     for (i = 0; i < argc; i++) {
         unsigned typ = rd_u16(raw + i * 8u);
         unsigned val = rd_u32(raw + i * 8u + 4u);
-        if ((typ == 1u || typ == 7u) && is_neg(val) && !take(c, 16)) return 0;
+        if ((typ == 1u || typ == 7u) && is_neg(val)) {
+            world_alloc(c, 4, 16);
+            if (!take(c, 16)) return 0;
+        }
     }
     return 1;
 }
@@ -318,6 +333,7 @@ static int technique(Cur* c, const unsigned char* b) {
     const unsigned char* raw;
     unsigned i;
     if (pc > 64u) return 0;
+    world_alloc(c, 4, 8u + pc * 20u);
     raw = pc ? take(c, pc * 20u) : b;
     if (!raw) return 0;
     for (i = 0; i < pc; i++)
@@ -333,7 +349,6 @@ static int techset(Cur* c) {
         unsigned tp = rd_u32(b + 12u + i * 4u);
         const unsigned char* tb;
         if (!is_neg(tp)) continue;
-        if(c->world_tracking)c->world_valid=0;
         tb = take(c, 8);
         if (!tb || !technique(c, tb)) return 0;
     }
@@ -572,12 +587,12 @@ static int material(Cur* c) {
 
 static const char* color_image(const ColorMap* colors, unsigned n, const char* mat);
 
-static char g_inl_name[2048][64];
-static unsigned g_inl_nonvi[2048];
-static unsigned g_inl_addr[2048];
+static char g_inl_name[8192][64];
+static unsigned g_inl_nonvi[8192];
+static unsigned g_inl_addr[8192];
 static unsigned g_inl_n;
-static unsigned g_mat_addr[2048];
-static char g_mat_addr_name[2048][64];
+static unsigned g_mat_addr[8192];
+static char g_mat_addr_name[8192][64];
 static unsigned g_mat_addr_n;
 
 static const char* mat_addr_name(unsigned addr) {
@@ -588,7 +603,7 @@ static const char* mat_addr_name(unsigned addr) {
 }
 
 static void remember_mat_addr(unsigned addr, const char* name) {
-    if (!name || !name[0] || g_mat_addr_n >= 2048u || mat_addr_name(addr)) return;
+    if (!name || !name[0] || g_mat_addr_n >= 8192u || mat_addr_name(addr)) return;
     g_mat_addr[g_mat_addr_n] = addr;
     snprintf(g_mat_addr_name[g_mat_addr_n], 64, "%s", name);
     g_mat_addr_n++;
@@ -611,6 +626,8 @@ static const char* known_model_image(const char* name) {
     if (strcmp(tail, "me_metal_rust_03_col") == 0) return "me_metal_rusty03_col";
     if (strcmp(tail, "mtl_marine_glovesleeve") == 0) return "viewhands_marine_gloves_col";
     if (strcmp(tail, "mtl_weapon_m60_misc_nocamo") == 0) return "m60_col";
+    if (strcmp(tail, "mtl_weapon_ak47_misc_nocamo") == 0) return "weapon_ak47_c";
+    if (strcmp(tail, "mtl_weapon_trinium_sight") == 0) return "weapon_trinium_site_c";
     if (strcmp(tail, "mtl_weapon_benelli_super_90_misc_nocamo") == 0) return "weapon_benelli_super_90_col";
     if (strcmp(tail, "mtl_xmas_pine_canopy") == 0) return "tree_xmas_pine_col";
     if (strcmp(tail, "mtl_facade_building_01") == 0) return "facade_building_01";
@@ -626,6 +643,36 @@ static const char* known_model_image(const char* name) {
     if (strcmp(tail, "office_redwall_01_col") == 0) return "ch_brickwall07_col";
     if (strcmp(tail, "mtl_bus_window_c_outside") == 0) return "bus_windows_col";
     if (strcmp(tail, "mtl_bus_wire") == 0) return "me_wire_black";
+    if (strcmp(tail, "lambert1") == 0) return "grey";
+    if (strcmp(tail, "mtl_biohazard2") == 0) return "icbm_hazard_stripe";
+    if (strcmp(tail, "mtl_lightfluohang_on") == 0) return "lightfluohang_col";
+    if (strcmp(tail, "jeepride_shrubgroup_mtl_02") == 0) return "jeepride_shrubgroup_02";
+    if (strcmp(tail, "mtl_80s_econ_glass_inside") == 0) return "80s_econ_glass_col";
+    if (strcmp(tail, "mtl_ivy_tree") == 0) return "ivy_col#1";
+    if (strcmp(tail, "mtl_m1a1_abrams_dmg_cardboard") == 0) return "cardboard_box_color";
+    if (strcmp(tail, "mtl_tanker_truck_alpha") == 0) return "tanker_truck_glass_col";
+    if (strcmp(tail, "mtl_truck_cab") == 0) return "mtl_truck_cab_col";
+    if (strcmp(tail, "ch_brick_wall_04_col") == 0) return "ch_brickwall04_col";
+    if (strcmp(tail, "gfx_spotlight_lensflare_eye15_godray50") == 0) return "spotlight_lensflare";
+    if (strcmp(tail, "mtl_barrier_dark") == 0) return "barrier";
+    if (strcmp(tail, "mtl_cargoship_spotlight_on") == 0) return "cargoship_spotlight_col";
+    if (strcmp(tail, "mtl_cargoship_wall_light_off") == 0) return "cargoship_wall_light1_col";
+    if (strcmp(tail, "mtl_ch_sign_grocerystore") == 0) return "ch_sign_grocerystore";
+    if (strcmp(tail, "mtl_ch_sign_taxi") == 0) return "ch_sign_taxi";
+    if (strcmp(tail, "mtl_cinderblock") == 0) return "cinderblocks_col";
+    if (strcmp(tail, "mtl_destroyed_trees_canopy") == 0) return "dead_pine_col";
+    if (strcmp(tail, "mtl_facade_building_03_d") == 0) return "facade_building_03_d";
+    if (strcmp(tail, "mtl_icbm_elevatorswitch_on") == 0) return "mtl_elevatorswitch";
+    if (strcmp(tail, "mtl_sign_atm2") == 0) return "ch_sign_24hour_store";
+    if (strcmp(tail, "mtl_statue_chinese_lion") == 0) return "statue_chinese_lion_col";
+    if (strcmp(tail, "mtl_stone_column2") == 0 || strcmp(tail, "mtl_stone_column3") == 0) return "ch_plaster04_col";
+    if (strcmp(tail, "mtl_tanker_rubber_civ") == 0 || strcmp(tail, "mtl_tanker_truck_civ_chrome") == 0) return "tanker_truck_civ_col";
+    if (strcmp(tail, "mtl_tanker_truck_chrome") == 0) return "tanker_truck_col";
+    if (strcmp(tail, "mtl_tripodstudiolight_on") == 0) return "tripod_studio_light_col";
+    if (strcmp(tail, "mtl_twolightsfixture_on") == 0) return "twolightsfixture_col";
+    if (strcmp(tail, "me_cargocontainer_interiorwall_col") == 0) return "ac130_cargocontainer_ext_wall";
+    if (strcmp(tail, "me_plaster_brown_col") == 0) return "ch_plaster04_col";
+    if (strcmp(tail, "mtl_river_birch_canopy") == 0) return "tree_river_birch_col";
     return NULL;
 }
 
@@ -635,9 +682,12 @@ static const ColorMap* color_row(const ColorMap* colors, unsigned n, const char*
 static int decorate_model_image(const char* image, const ColorMap* row, char* out, int cap) {
     char path[120];
     int n, tinted;
+    const char* aliased;
     // FastFile marks references to shared images with a leading comma.
     if (image && image[0] == ',') ++image;
     if (!image || !image[0] || !out || cap < 16) return 0;
+    aliased = known_model_image(image);
+    if (aliased) image = aliased;
     if (strncmp(image, "images/", 7) == 0 || strncmp(image, "textures/", 9) == 0)
         snprintf(path, sizeof(path), "%s", image);
     else
@@ -651,7 +701,7 @@ static int decorate_model_image(const char* image, const ColorMap* row, char* ou
             row->blend == 1 ? "*a" : row->blend == 2 ? "*add" : row->blend == 3 ? "*modulate" : "",
             row->cutout == 1 ? "*cutout=0.003921569" : row->cutout == 2 ? "*cutoutlt=0.5" : row->cutout == 3 ? "*cutout=0.5" : "",
             row->cull == 1 ? "*cull=none" : row->cull == 2 ? "*cull=back" : row->cull == 3 ? "*cull=front" : "",
-            row->unlit ? "*unlit" : "");
+            (row->unlit || row->blend == 3) ? "*unlit" : "");
         if (f < 0 || f >= (int)sizeof(flags)) return 0;
         if (tinted) n += snprintf(out+n, (size_t)(cap-n), "*{%.3f,%.3f,%.3f}", (double)row->tint[0], (double)row->tint[1], (double)row->tint[2]);
         if (n >= cap) return 0;
@@ -668,7 +718,7 @@ static int decorate_image(const char* image, const ColorMap* row, char* out, int
     world=*row;
     if (row->blend == 2 || row->blend == 3) {
         world.blend = row->blend;
-        world.unlit = (row->blend == 2) ? 1 : 0;
+        world.unlit = 1;
     } else {
         world.blend = row->world_alpha ? 1 : 0;
         world.unlit = 0;
@@ -791,7 +841,9 @@ static int surface_model(Cur* c, const unsigned char* b) {
     if (c3 < 0) c3 = 0;
     nblend = c0 + 3 * c1 + 5 * c2 + 7 * c3;
     if (is_neg(blend) && nblend) {
-        const unsigned char* raw = take(c, (unsigned)nblend * 2u);
+        const unsigned char* raw;
+        world_alloc(c, 2, (unsigned)nblend * 2u);
+        raw = take(c, (unsigned)nblend * 2u);
         if (!raw) return 0;
         g_surf_blend = raw;
         g_surf_blend_bytes = (unsigned)nblend * 2u;
@@ -822,6 +874,7 @@ static int surface_model(Cur* c, const unsigned char* b) {
         const unsigned char* raw;
         unsigned i;
         if (vlc > 4096u) return 0;
+        if (vlc) world_alloc(c, 4, vlc * 12u);
         raw = vlc ? take(c, vlc * 12u) : NULL;
         if (vlc && !raw) return 0;
         g_surf_rigid = raw;
@@ -831,14 +884,15 @@ static int surface_model(Cur* c, const unsigned char* b) {
             const unsigned char* tb;
             unsigned nc, nodes, lc, leafs;
             if (!is_neg(tree)) continue;
+            world_alloc(c, 4, 40);
             tb = take(c, 40);
             if (!tb) return 0;
             nc = rd_u32(tb + 24);
             nodes = rd_u32(tb + 28);
             lc = rd_u32(tb + 32);
             leafs = rd_u32(tb + 36);
-            if (nodes && !skip_mul(c, nc, 16)) return 0;
-            if (leafs && !skip_mul(c, lc, 2)) return 0;
+            if (nodes) { world_alloc(c, 16, nc * 16u); if (!skip_mul(c, nc, 16)) return 0; }
+            if (leafs) { world_alloc(c, 2, lc * 2u); if (!skip_mul(c, lc, 2)) return 0; }
         }
     }
     if (is_neg(tri)) {
@@ -878,13 +932,14 @@ static int brush_wrap(Cur* c, const unsigned char* b) {
         const unsigned char* sb;
         unsigned i;
         if (ns > 256u) return 0;
+        world_alloc(c, 4, ns * 12u);
         sb = take(c, ns * 12u);
         if (!sb) return 0;
         for (i = 0; i < ns; i++)
-            if (is_neg(rd_u32(sb + i * 12u)) && !take(c, 20)) return 0;
+            if (is_neg(rd_u32(sb + i * 12u))) { world_alloc(c, 4, 20); if (!take(c, 20)) return 0; }
     }
-    if (base && total > 0 && !take(c, (unsigned)total)) return 0;
-    if (is_neg(planes) && !skip_mul(c, ns, 20)) return 0;
+    if (base && total > 0) { world_alloc(c, 1, (unsigned)total); if (!take(c, (unsigned)total)) return 0; }
+    if (is_neg(planes)) { world_alloc(c, 4, ns * 20u); if (!skip_mul(c, ns, 20)) return 0; }
     return 1;
 }
 
@@ -950,19 +1005,21 @@ static int xmodel(Cur* c) {
     geoms = rd_u32(b + 216);
     const unsigned char *p_bnames = NULL, *p_plist = NULL, *p_quats = NULL, *p_trans = NULL, *p_bmat = NULL;
     extra = nb > nroot ? nb - nroot : 0;
-    if (is_neg(field[0]) && nb) { p_bnames = take(c, nb * 2u); if (!p_bnames) return 0; }
-    if (is_neg(field[1]) && extra) { p_plist = take(c, extra); if (!p_plist) return 0; }
-    if (is_neg(field[2]) && extra) { p_quats = take(c, extra * 8u); if (!p_quats) return 0; }
-    if (is_neg(field[3]) && extra) { p_trans = take(c, extra * 16u); if (!p_trans) return 0; }
-    if (is_neg(field[4]) && nb && !take(c, nb)) return 0;
-    if (is_neg(field[5]) && nb) { p_bmat = take(c, nb * 32u); if (!p_bmat) return 0; }
+    if (is_neg(field[0]) && nb) { world_alloc(c, 2, nb * 2u); p_bnames = take(c, nb * 2u); if (!p_bnames) return 0; }
+    if (is_neg(field[1]) && extra) { world_alloc(c, 1, extra); p_plist = take(c, extra); if (!p_plist) return 0; }
+    if (is_neg(field[2]) && extra) { world_alloc(c, 2, extra * 8u); p_quats = take(c, extra * 8u); if (!p_quats) return 0; }
+    if (is_neg(field[3]) && extra) { world_alloc(c, 4, extra * 16u); p_trans = take(c, extra * 16u); if (!p_trans) return 0; }
+    if (is_neg(field[4]) && nb) { world_alloc(c, 1, nb); if (!take(c, nb)) return 0; }
+    if (is_neg(field[5]) && nb) { world_alloc(c, 4, nb * 32u); p_bmat = take(c, nb * 32u); if (!p_bmat) return 0; }
     if (ns > 512u) return 0;
     if (ns) {
         surfs = (PropSurf*)calloc(ns, sizeof(PropSurf));
         if (!surfs) return 0;
     }
     if (field[6] && ns) {
-        const unsigned char* sb = take(c, ns * 56u);
+        const unsigned char* sb;
+        world_alloc(c, 4, ns * 56u);
+        sb = take(c, ns * 56u);
         if (!sb) {
             free(surfs);
             return 0;
@@ -985,7 +1042,9 @@ static int xmodel(Cur* c) {
         }
     }
     if (is_neg(field[7]) && ns) {
-        const unsigned char* mb = take(c, ns * 4u);
+        const unsigned char* mb;
+        world_alloc(c, 4, ns * 4u);
+        mb = take(c, ns * 4u);
         unsigned mb_nonvi = c->o - g_vert_fill - g_idx_fill;
         unsigned inl_base = g_inl_n;
         unsigned first_inline = ns;
@@ -1004,20 +1063,16 @@ static int xmodel(Cur* c) {
             surfs[i].mat_ptr = mp;
             if (is_neg(mp)) {
                 unsigned before = c->mat_n;
-                unsigned before_alloc = c->world_alloc_n;
                 if(first_inline==ns)first_inline=i;
                 if (!material(c)) {
                     free(surfs);
                     return 0;
                 }
                 if (c->mat_n > before) name = c->mat_names + (c->mat_n - 1u) * 64u;
-                if (name && c->world_tracking && c->world_valid && c->world_alloc_n > before_alloc) {
-                    remember_mat_addr(c->world_allocs[before_alloc].offset, name);
-                }
-                if (g_inl_n < 2048u) {
+                if (g_inl_n < 8192u) {
                     snprintf(g_inl_name[g_inl_n], 64, "%s", name ? name : "");
                     g_inl_nonvi[g_inl_n] = mb_nonvi + (g_inl_n - inl_base) * 4u;
-                    g_inl_addr[g_inl_n] = 0;
+                    g_inl_addr[g_inl_n] = 0u;
                     g_inl_n++;
                 }
                 apply_mat_image(c, &surfs[i], name);
@@ -1118,6 +1173,7 @@ static int xmodel(Cur* c) {
         float* tris = NULL;
         unsigned tn = 0, cap = 0;
         if (ncoll > 4096) return 0;
+        world_alloc(c, 4, (unsigned)ncoll * 44u);
         cb = take(c, (unsigned)ncoll * 44u);
         if (!cb) return 0;
         for (i = 0; i < (unsigned)ncoll; i++) {
@@ -1127,6 +1183,7 @@ static int xmodel(Cur* c) {
             int t;
             if (!ct || nt <= 0) continue;
             if ((unsigned)nt > 8192u) { free(tris); return 0; }
+            world_alloc(c, 4, (unsigned)nt * 48u);
             raw = take(c, (unsigned)nt * 48u);
             if (!raw) {
                 free(tris);
@@ -1153,25 +1210,31 @@ static int xmodel(Cur* c) {
         c->props[c->prop_n - 1u].coll = tris;
         c->props[c->prop_n - 1u].coll_n = tn;
     }
-    if (binfo && !skip_mul(c, nb, 40)) return 0;
+    if (binfo) { world_alloc(c, 4, nb * 40u); if (!skip_mul(c, nb, 40)) return 0; }
     if (is_neg(phys)) {
-        const unsigned char* pb = take(c, 44);
+        const unsigned char* pb;
+        world_alloc(c, 4, 44);
+        pb = take(c, 44);
         if (!pb || !xstr(c, rd_u32(pb)) || !xstr(c, rd_u32(pb + 28))) return 0;
     }
     if (is_neg(geoms)) {
-        const unsigned char* gb = take(c, 44);
+        const unsigned char* gb;
         unsigned cnt, gp;
+        world_alloc(c, 4, 44);
+        gb = take(c, 44);
         if (!gb) return 0;
         cnt = rd_u32(gb);
         gp = rd_u32(gb + 4);
         if (gp && cnt) {
             const unsigned char* ib;
             if (cnt > 256u) return 0;
+            world_alloc(c, 4, cnt * 68u);
             ib = take(c, cnt * 68u);
             if (!ib) return 0;
             for (i = 0; i < cnt; i++) {
                 const unsigned char* br;
                 if (!is_neg(rd_u32(ib + i * 68u))) continue;
+                world_alloc(c, 4, 80);
                 br = take(c, 80);
                 if (!br || !brush_wrap(c, br)) return 0;
             }
@@ -1188,7 +1251,9 @@ static int raw_file(Cur* c) {
     if(!b || !xstr(c,rd_u32(b)))return 0;
     len=rd_u32(b+4);
     if(len>=0x7fffffffu)return 0;
-    return !is_neg(rd_u32(b+8)) || skip_mul(c,len+1u,1);
+    if (!is_neg(rd_u32(b+8))) return 1;
+    world_alloc(c, 1, len + 1u);
+    return skip_mul(c, len + 1u, 1);
 }
 
 static int anim_parts(Cur* c) {
@@ -1211,36 +1276,55 @@ static int anim_parts(Cur* c) {
         }
     }
     if(is_neg(rd_u32(b+48))) {
+        if (b[27]) world_alloc(c, 2, (unsigned)b[27] * 2u);
         bnames_raw = b[27] ? take(c, (unsigned)b[27] * 2u) : NULL;
         if(b[27] && !bnames_raw)return 0;
     }
-    if(is_neg(rd_u32(b+80)) && !skip_mul(c,b[28],8))return 0;
+    if(is_neg(rd_u32(b+80))) { world_alloc(c, 4, (unsigned)b[28] * 8u); if(!skip_mul(c,b[28],8))return 0; }
     if(is_neg(rd_u32(b+84))) {
-        const unsigned char* d=take(c,8);
+        const unsigned char* d;
         unsigned width=rd_u16(b+14)<256u?1u:2u;
+        world_alloc(c, 4, 8);
+        d=take(c,8);
         if(!d)return 0;
         if(is_neg(rd_u32(d))) {
-            const unsigned char* h=take(c,4);
+            const unsigned char* h;
             unsigned n;
+            world_alloc(c, 4, 4);
+            h=take(c,4);
             if(!h)return 0;
             n=rd_u16(h);
-            if(!n) { if(!take(c,12))return 0; }
+            if(!n) { world_alloc(c, 4, 12); if(!take(c,12))return 0; }
             else {
-                const unsigned char* f=take(c,28);
-                if(!f || !skip_mul(c,n+1u,width))return 0;
-                if(is_neg(rd_u32(f+24)) && !skip_mul(c,n+1u,h[2]?3u:6u))return 0;
+                const unsigned char* f;
+                world_alloc(c, 4, 28);
+                f=take(c,28);
+                if(!f)return 0;
+                world_alloc(c, width, (n+1u)*width);
+                if(!skip_mul(c,n+1u,width))return 0;
+                if(is_neg(rd_u32(f+24))) {
+                    unsigned frame = h[2]?3u:6u;
+                    world_alloc(c, h[2]?1u:4u, (n+1u)*frame);
+                    if(!skip_mul(c,n+1u,frame))return 0;
+                }
             }
         }
         if(is_neg(rd_u32(d+4))) {
-            const unsigned char* h=take(c,4);
+            const unsigned char* h;
             unsigned n;
+            world_alloc(c, 4, 4);
+            h=take(c,4);
             if(!h)return 0;
             n=rd_u16(h);
-            if(!n) { if(!take(c,4))return 0; }
+            if(!n) { world_alloc(c, 4, 4); if(!take(c,4))return 0; }
             else {
-                const unsigned char* f=take(c,4);
-                if(!f || !skip_mul(c,n+1u,width))return 0;
-                if(is_neg(rd_u32(f)) && !skip_mul(c,n+1u,4))return 0;
+                const unsigned char* f;
+                world_alloc(c, 4, 4);
+                f=take(c,4);
+                if(!f)return 0;
+                world_alloc(c, width, (n+1u)*width);
+                if(!skip_mul(c,n+1u,width))return 0;
+                if(is_neg(rd_u32(f))) { world_alloc(c, 4, (n+1u)*4u); if(!skip_mul(c,n+1u,4))return 0; }
             }
         }
     }
@@ -1250,7 +1334,9 @@ static int anim_parts(Cur* c) {
     for(i=0;i<7;i++) {
         if(is_neg(rd_u32(b+fields[i]))) {
             unsigned bytes = counts[i] * strides[i];
+            unsigned align = strides[i] ? strides[i] : 1u;
             if(bytes) {
+                world_alloc(c, align, bytes);
                 fptrs[i] = take(c, bytes);
                 if(!fptrs[i])return 0;
             }
@@ -1312,62 +1398,206 @@ static int fx_effect(Cur* c) {
     if(rd_u32(b+24)>4096u-count)return 0;
     count+=rd_u32(b+24);
     if(!is_neg(rd_u32(b+28)) || !count)return 1;
+    world_alloc(c, 4, count*252u);
     elems=take(c,count*252u);if(!elems)return 0;
     for(i=0;i<count;i++) {
         const unsigned char* e=elems+i*252u;
         unsigned type=e[176],vc=e[177],vp=rd_u32(e+188),j;
         if(type>10u)return 0;
-        if(is_neg(rd_u32(e+180)) && !skip_mul(c,(unsigned)e[178]+1u,96))return 0;
-        if(is_neg(rd_u32(e+184)) && !skip_mul(c,(unsigned)e[179]+1u,48))return 0;
+        if(is_neg(rd_u32(e+180))) { world_alloc(c, 4, ((unsigned)e[178]+1u)*96u); if(!skip_mul(c,(unsigned)e[178]+1u,96))return 0; }
+        if(is_neg(rd_u32(e+184))) { world_alloc(c, 4, ((unsigned)e[179]+1u)*48u); if(!skip_mul(c,(unsigned)e[179]+1u,48))return 0; }
         if(type==9u) {
             if(is_neg(vp) && vc) {
-                const unsigned char* marks=take(c,vc*8u);if(!marks)return 0;
+                const unsigned char* marks;
+                world_alloc(c, 4, vc*8u);
+                marks=take(c,vc*8u);if(!marks)return 0;
                 for(j=0;j<vc*2u;j++)if(is_neg(rd_u32(marks+j*4u)) && !material(c))return 0;
             }
         } else if(vc>1u) {
             if(is_neg(vp)) {
-                const unsigned char* visuals=take(c,vc*4u);if(!visuals)return 0;
+                const unsigned char* visuals;
+                world_alloc(c, 4, vc*4u);
+                visuals=take(c,vc*4u);if(!visuals)return 0;
                 for(j=0;j<vc;j++)if(!fx_visual(c,type,rd_u32(visuals+j*4u)))return 0;
             }
         } else if(vc && !fx_visual(c,type,vp))return 0;
         if(!xstr(c,rd_u32(e+216)) || !xstr(c,rd_u32(e+220)) || !xstr(c,rd_u32(e+224)))return 0;
         if(is_neg(rd_u32(e+244))) {
-            const unsigned char* t=take(c,28);if(!t)return 0;
+            const unsigned char* t;
+            world_alloc(c, 4, 28);
+            t=take(c,28);if(!t)return 0;
             if(rd_u32(t+12)>100000u || rd_u32(t+20)>300000u)return 0;
-            if(is_neg(rd_u32(t+16)) && !skip_mul(c,rd_u32(t+12),20))return 0;
-            if(is_neg(rd_u32(t+24)) && !skip_mul(c,rd_u32(t+20),2))return 0;
+            if(is_neg(rd_u32(t+16))) { world_alloc(c, 4, rd_u32(t+12)*20u); if(!skip_mul(c,rd_u32(t+12),20))return 0; }
+            if(is_neg(rd_u32(t+24))) { world_alloc(c, 2, rd_u32(t+20)*2u); if(!skip_mul(c,rd_u32(t+20),2))return 0; }
         }
     }
+    return 1;
+}
+
+static int ci_eq_sound(const char* a, const char* b) {
+    if (!a || !b) return 0;
+    if (strncmp(a, "sound/", 6) == 0 || strncmp(a, "sound\\", 6) == 0) a += 6;
+    if (strncmp(b, "sound/", 6) == 0 || strncmp(b, "sound\\", 6) == 0) b += 6;
+    while (*a && *b) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca == '\\') ca = '/';
+        if (cb == '\\') cb = '/';
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
+        if (ca != cb) return 0;
+    }
+    return *a == 0 && *b == 0;
+}
+
+static int pack_loaded_wav(const unsigned char* l, const unsigned char* pcm,
+                           unsigned data_len, unsigned char** out, unsigned* out_n) {
+    unsigned format = rd_u32(l + 4);
+    unsigned rate = rd_u32(l + 16);
+    unsigned bits = rd_u32(l + 20);
+    unsigned channels = rd_u32(l + 24);
+    if (format != 1u || !(bits == 8u || bits == 16u) || channels < 1u || channels > 2u || rate == 0u || !pcm || data_len == 0u)
+        return 0;
+    unsigned block = channels * (bits / 8u);
+    unsigned len = (data_len / block) * block;
+    unsigned byte_rate = rate * block;
+    unsigned riff = len + 36u;
+    unsigned char* wav = (unsigned char*)malloc(44u + len);
+    if (!wav) return 0;
+    memcpy(wav, "RIFF", 4);
+    wav[4] = (unsigned char)(riff & 0xffu); wav[5] = (unsigned char)((riff >> 8) & 0xffu);
+    wav[6] = (unsigned char)((riff >> 16) & 0xffu); wav[7] = (unsigned char)((riff >> 24) & 0xffu);
+    memcpy(wav + 8, "WAVEfmt ", 8);
+    wav[16] = 16; wav[17] = 0; wav[18] = 0; wav[19] = 0;
+    wav[20] = 1; wav[21] = 0;
+    wav[22] = (unsigned char)channels; wav[23] = 0;
+    wav[24] = (unsigned char)(rate & 0xffu); wav[25] = (unsigned char)((rate >> 8) & 0xffu);
+    wav[26] = (unsigned char)((rate >> 16) & 0xffu); wav[27] = (unsigned char)((rate >> 24) & 0xffu);
+    wav[28] = (unsigned char)(byte_rate & 0xffu); wav[29] = (unsigned char)((byte_rate >> 8) & 0xffu);
+    wav[30] = (unsigned char)((byte_rate >> 16) & 0xffu); wav[31] = (unsigned char)((byte_rate >> 24) & 0xffu);
+    wav[32] = (unsigned char)block; wav[33] = 0;
+    wav[34] = (unsigned char)bits; wav[35] = 0;
+    memcpy(wav + 36, "data", 4);
+    wav[40] = (unsigned char)(len & 0xffu); wav[41] = (unsigned char)((len >> 8) & 0xffu);
+    wav[42] = (unsigned char)((len >> 16) & 0xffu); wav[43] = (unsigned char)((len >> 24) & 0xffu);
+    memcpy(wav + 44, pcm, len);
+    *out = wav;
+    *out_n = 44u + len;
     return 1;
 }
 
 static int sound_alias(Cur* c) {
     const unsigned char* b=take(c,12),*a;
     unsigned count,i,j;
-    if(!b || !xstr(c,rd_u32(b)))return 0;
+    const char* list_name = NULL;
+    if(!b) return 0;
+    if (is_neg(rd_u32(b))) list_name = (const char*)(c->d + c->o);
+    if(!xstr(c,rd_u32(b)))return 0;
     count=rd_u32(b+8);
     if(count>4096u)return 0;
     if(!is_neg(rd_u32(b+4)))return 1;
+    world_alloc(c, 4, count*92u);
     a=take(c,count*92u);if(!a)return 0;
     for(i=0;i<count;i++) {
         const unsigned char* e=a+i*92u;
-        for(j=0;j<4;j++)if(!xstr(c,rd_u32(e+j*4u)))return 0;
+        const char* alias_name = list_name;
+        const char* snd_dir = NULL;
+        const char* snd_name = NULL;
+        for(j=0;j<4;j++) {
+            const char* s = is_neg(rd_u32(e+j*4u)) ? (const char*)(c->d + c->o) : NULL;
+            if(!xstr(c,rd_u32(e+j*4u)))return 0;
+            if (j == 0 && s && *s) alias_name = s;
+        }
         if(is_neg(rd_u32(e+16))) {
-            const unsigned char* f=take(c,12);if(!f)return 0;
+            const unsigned char* f;
+            world_alloc(c, 4, 12);
+            f=take(c,12);if(!f)return 0;
             if(f[0]==2) {
-                if(!xstr(c,rd_u32(f+4)) || !xstr(c,rd_u32(f+8)))return 0;
+                snd_dir = is_neg(rd_u32(f+4)) ? (const char*)(c->d + c->o) : NULL;
+                if(!xstr(c,rd_u32(f+4)))return 0;
+                snd_name = is_neg(rd_u32(f+8)) ? (const char*)(c->d + c->o) : NULL;
+                if(!xstr(c,rd_u32(f+8)))return 0;
             } else if(f[0]==1 && is_neg(rd_u32(f+4))) {
                 const unsigned char* l=take(c,44);
-                if(!l || !xstr(c,rd_u32(l)))return 0;
-                if(is_neg(rd_u32(l+40)) && !skip_mul(c,rd_u32(l+12),1))return 0;
+                const unsigned char* pcm = NULL;
+                unsigned data_len = 0;
+                if(!l)return 0;
+                snd_name = is_neg(rd_u32(l)) ? (const char*)(c->d + c->o) : NULL;
+                if(!xstr(c,rd_u32(l)))return 0;
+                data_len = rd_u32(l+12);
+                /* Loaded-sound samples stay in the temporary block. */
+                if(is_neg(rd_u32(l+40))) {
+                    pcm = c->d + c->o;
+                    if(!skip_mul(c,data_len,1))return 0;
+                    if (c->sound_csv && snd_name && *snd_name && data_len > 0u) {
+                        unsigned char* wav = NULL;
+                        unsigned wn = 0;
+                        if (pack_loaded_wav(l, pcm, data_len, &wav, &wn)) {
+                            if (c->wav_n == c->wav_cap) {
+                                unsigned nc = c->wav_cap ? c->wav_cap * 2u : 64u;
+                                Cod4LoadedWav* g = (Cod4LoadedWav*)realloc(c->wavs, nc * sizeof(Cod4LoadedWav));
+                                if (g) { c->wavs = g; c->wav_cap = nc; }
+                            }
+                            if (c->wavs && c->wav_n < c->wav_cap) {
+                                Cod4LoadedWav* slot = &c->wavs[c->wav_n++];
+                                snprintf(slot->name, sizeof(slot->name), "sound/%s", snd_name);
+                                { char* q; for (q = slot->name; *q; ++q) if (*q == '\\') *q = '/'; }
+                                slot->data = wav;
+                                slot->size = wn;
+                            } else {
+                                free(wav);
+                            }
+                        }
+                    }
+                }
             } else if(f[0]!=1)return 0;
         }
+        if (c->sound_csv && alias_name && *alias_name && snd_name && *snd_name) {
+            float vol = rd_f32(e + 28);
+            float dmin = rd_f32(e + 40);
+            float dmax = rd_f32(e + 44);
+            if (!(vol > 0.f && vol <= 4.f)) vol = 1.f;
+            if (!(dmin >= 0.f && dmin < 100000.f)) dmin = 64.f;
+            if (!(dmax >= 0.f && dmax < 100000.f)) dmax = 0.f;
+            int spatial = dmax > 1.f ? 1 : 0;
+            char fpath[256];
+            if (snd_dir && *snd_dir) snprintf(fpath, sizeof(fpath), "sound/%s/%s", snd_dir, snd_name);
+            else snprintf(fpath, sizeof(fpath), "sound/%s", snd_name);
+            {
+                char* q;
+                for (q = fpath; *q; ++q) if (*q == '\\') *q = '/';
+            }
+            {
+                char line[512];
+                int ln = snprintf(line, sizeof(line),
+                    "sound \"%s\" { file \"%s\" volume %.3f min_dist %.1f max_dist %.1f spatial %d }\n",
+                    alias_name, fpath, vol, dmin, dmax > dmin ? dmax : dmin + 64.f, spatial);
+                if (ln > 0) {
+                    unsigned need = c->sound_csv->n + (unsigned)ln + 1u;
+                    if (need > c->sound_csv->cap) {
+                        unsigned nc = c->sound_csv->cap ? c->sound_csv->cap * 2u : 4096u;
+                        while (nc < need) nc *= 2u;
+                        char* g = (char*)realloc(c->sound_csv->p, nc);
+                        if (g) { c->sound_csv->p = g; c->sound_csv->cap = nc; }
+                    }
+                    if (c->sound_csv->p && need <= c->sound_csv->cap) {
+                        memcpy(c->sound_csv->p + c->sound_csv->n, line, (size_t)ln);
+                        c->sound_csv->n += (unsigned)ln;
+                        c->sound_csv->p[c->sound_csv->n] = 0;
+                    }
+                }
+            }
+        }
         if(is_neg(rd_u32(e+72))) {
-            const unsigned char* curve=take(c,72);
+            const unsigned char* curve;
+            world_alloc(c, 4, 72);
+            curve=take(c,72);
             if(!curve || !xstr(c,rd_u32(curve)))return 0;
         }
         if(is_neg(rd_u32(e+88))) {
-            const unsigned char* speaker=take(c,408);
+            const unsigned char* speaker;
+            world_alloc(c, 4, 408);
+            speaker=take(c,408);
             if(!speaker || !xstr(c,rd_u32(speaker+4)))return 0;
         }
     }
@@ -1377,6 +1607,7 @@ static int sound_alias(Cur* c) {
 static int sound_name(Cur* c, unsigned ptr) {
     const unsigned char* b;
     if(!is_neg(ptr))return 1;
+    world_alloc(c, 4, 4);
     b=take(c,4);
     return b && xstr(c,rd_u32(b));
 }
@@ -1493,12 +1724,15 @@ static int weapon_def(Cur* c) {
             else if(kind==2) { if(!fx_effect(c))return 0; }
             else if(kind==3) { if(!material(c))return 0; }
             else if(kind==5) {
-                const unsigned char* a=take(c,29u*4u);
+                const unsigned char* a;
                 unsigned k;
+                world_alloc(c, 4, 29u*4u);
+                a=take(c,29u*4u);
                 if(!a)return 0;
                 for(k=0;k<29;k++)if(!sound_name(c,rd_u32(a+k*4u)))return 0;
             } else {
                 unsigned count=rd_u32(b+((off==1908u || off==1916u)?1924u:1928u));
+                world_alloc(c, 4, count*8u);
                 if(!skip_mul(c,count,8))return 0;
             }
         }
@@ -2101,6 +2335,83 @@ static int load_clip(Cur* c, WorldGeom* w) {
     return 1;
 }
 
+static void resolve_cross_model_materials(Cur* c) {
+    unsigned pi, si;
+    if (!c || !c->props || !c->prop_n || g_inl_n == 0) return;
+    for (pi = 0; pi < c->prop_n; pi++) {
+        PropModel* pm = &c->props[pi];
+        for (si = 0; si < pm->surf_n; si++) {
+            PropSurf* s = &pm->surfs[si];
+            unsigned mp = s->mat_ptr;
+            unsigned addr, k;
+            const char* nm;
+            if (s->image[0] || s->camera_hidden || mp <= 1u || is_neg(mp) || ((mp - 1u) >> 28) != 4u) continue;
+            addr = (mp - 1u) & 0x0fffffffu;
+            nm = mat_addr_name(addr);
+            if (!nm) {
+                int lo = -1, hi = -1;
+                for (k = 0; k < g_inl_n; k++) {
+                    if (!g_inl_addr[k]) continue;
+                    if (g_inl_addr[k] < addr && (lo < 0 || g_inl_addr[k] > g_inl_addr[lo])) lo = (int)k;
+                    if (g_inl_addr[k] > addr && (hi < 0 || g_inl_addr[k] < g_inl_addr[hi])) hi = (int)k;
+                }
+                if (lo >= 0 && hi > lo) {
+                    int cand_cnt = 0, best = -1;
+                    double best_err = 1e30;
+                    double frac = (double)(addr - g_inl_addr[lo]) / (double)(g_inl_addr[hi] - g_inl_addr[lo]);
+                    double target_nonvi = (double)g_inl_nonvi[lo] + frac * (double)(g_inl_nonvi[hi] - g_inl_nonvi[lo]);
+                    unsigned hi_lim = ((unsigned)hi < pm->inl_limit) ? (unsigned)hi : pm->inl_limit;
+                    for (k = (unsigned)lo + 1u; k < hi_lim; k++) {
+                        if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
+                        cand_cnt++;
+                        {
+                            double err = fabs((double)g_inl_nonvi[k] - target_nonvi);
+                            if (err < best_err) { best_err = err; best = (int)k; }
+                        }
+                    }
+                    if (best >= 0 && (cand_cnt == 1 || best_err < 16384.0)) {
+                        nm = g_inl_name[best];
+                        remember_mat_addr(addr, nm);
+                        g_inl_addr[best] = addr;
+                    }
+                } else if (lo < 0 && hi >= 0) {
+                    int best = -1;
+                    double best_err = 1e30;
+                    double target_nonvi = (double)g_inl_nonvi[hi] - (double)(g_inl_addr[hi] - addr);
+                    unsigned hi_lim = ((unsigned)hi < pm->inl_limit) ? (unsigned)hi : pm->inl_limit;
+                    for (k = 0; k < hi_lim; k++) {
+                        double err;
+                        if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
+                        err = fabs((double)g_inl_nonvi[k] - target_nonvi);
+                        if (err < best_err) { best_err = err; best = (int)k; }
+                    }
+                    if (best >= 0 && best_err < 16384.0) {
+                        nm = g_inl_name[best];
+                        remember_mat_addr(addr, nm);
+                        g_inl_addr[best] = addr;
+                    }
+                } else if (lo >= 0 && hi < 0) {
+                    int best = -1;
+                    double best_err = 1e30;
+                    double target_nonvi = (double)g_inl_nonvi[lo] + (double)(addr - g_inl_addr[lo]);
+                    for (k = (unsigned)lo + 1u; k < g_inl_n; k++) {
+                        double err;
+                        if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
+                        err = fabs((double)g_inl_nonvi[k] - target_nonvi);
+                        if (err < best_err) { best_err = err; best = (int)k; }
+                    }
+                    if (best >= 0) {
+                        nm = g_inl_name[best];
+                        remember_mat_addr(addr, nm);
+                        g_inl_addr[best] = addr;
+                    }
+                }
+            }
+            if (nm) apply_mat_image(c, s, nm);
+        }
+    }
+}
+
 static int walk_assets(const unsigned char* zone, unsigned zn, WorldGeom* w) {
     Cur c;
     unsigned strings, str_ptr, assets, asset_ptr, i, count;
@@ -2181,89 +2492,18 @@ static int walk_assets(const unsigned char* zone, unsigned zn, WorldGeom* w) {
         } else if (t == 4u) {
             unsigned before = c.mat_n;
             if (!material(&c)) goto fail;
-            if (c.mat_n > before) memcpy(c.asset_names + i * 64u, c.mat_names + (c.mat_n - 1u) * 64u, 64u);
+            if (c.mat_n > before) {
+                const char* nm = c.mat_names + (c.mat_n - 1u) * 64u;
+                memcpy(c.asset_names + i * 64u, nm, 64u);
+                if (c.asset_slot) remember_mat_addr(c.asset_slot + i * 8u, nm);
+            }
         } else {
             goto fail;
         }
     }
     /* Resolve remaining cross-model VIRTUAL material pointers using anchored
        monotonic inline-material addresses + non-vertex/index stream offsets. */
-    if (c.props && c.prop_n && g_inl_n > 0) {
-        unsigned pi, si;
-        for (pi = 0; pi < c.prop_n; pi++) {
-            PropModel* pm = &c.props[pi];
-            for (si = 0; si < pm->surf_n; si++) {
-                PropSurf* s = &pm->surfs[si];
-                unsigned mp = s->mat_ptr;
-                unsigned addr, k;
-                const char* nm;
-                if (s->image[0] || s->camera_hidden || mp <= 1u || is_neg(mp) || ((mp - 1u) >> 28) != 4u) continue;
-                addr = (mp - 1u) & 0x0fffffffu;
-                nm = mat_addr_name(addr);
-                if (!nm) {
-                    int lo = -1, hi = -1;
-                    for (k = 0; k < g_inl_n; k++) {
-                        if (!g_inl_addr[k]) continue;
-                        if (g_inl_addr[k] < addr && (lo < 0 || g_inl_addr[k] > g_inl_addr[lo])) lo = (int)k;
-                        if (g_inl_addr[k] > addr && (hi < 0 || g_inl_addr[k] < g_inl_addr[hi])) hi = (int)k;
-                    }
-                    if (lo >= 0 && hi > lo) {
-                        int cand_cnt = 0, best = -1;
-                        double best_err = 1e30;
-                        double frac = (double)(addr - g_inl_addr[lo]) / (double)(g_inl_addr[hi] - g_inl_addr[lo]);
-                        double target_nonvi = (double)g_inl_nonvi[lo] + frac * (double)(g_inl_nonvi[hi] - g_inl_nonvi[lo]);
-                        unsigned hi_lim = ((unsigned)hi < pm->inl_limit) ? (unsigned)hi : pm->inl_limit;
-                        for (k = (unsigned)lo + 1u; k < hi_lim; k++) {
-                            if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
-                            cand_cnt++;
-                            {
-                                double err = fabs((double)g_inl_nonvi[k] - target_nonvi);
-                                if (err < best_err) { best_err = err; best = (int)k; }
-                            }
-                        }
-                        if (best >= 0 && (cand_cnt == 1 || best_err < 2048.0)) {
-                            nm = g_inl_name[best];
-                            remember_mat_addr(addr, nm);
-                            g_inl_addr[best] = addr;
-                        }
-                    } else if (lo < 0 && hi >= 0) {
-                        int best = -1;
-                        double best_err = 1e30;
-                        double target_nonvi = (double)g_inl_nonvi[hi] - (double)(g_inl_addr[hi] - addr);
-                        unsigned hi_lim = ((unsigned)hi < pm->inl_limit) ? (unsigned)hi : pm->inl_limit;
-                        for (k = 0; k < hi_lim; k++) {
-                            double err;
-                            if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
-                            err = fabs((double)g_inl_nonvi[k] - target_nonvi);
-                            if (err < best_err) { best_err = err; best = (int)k; }
-                        }
-                        if (best >= 0 && best_err < 2048.0) {
-                            nm = g_inl_name[best];
-                            remember_mat_addr(addr, nm);
-                            g_inl_addr[best] = addr;
-                        }
-                    } else if (lo >= 0 && hi < 0) {
-                        /* Past the last anchored material: pick closest by non_vi delta. */
-                        int best = -1;
-                        double best_err = 1e30;
-                        double target_nonvi = (double)g_inl_nonvi[lo] + (double)(addr - g_inl_addr[lo]);
-                        for (k = (unsigned)lo + 1u; k < g_inl_n; k++) {
-                            double err;
-                            if (g_inl_addr[k] || !g_inl_name[k][0]) continue;
-                            err = fabs((double)g_inl_nonvi[k] - target_nonvi);
-                            if (err < best_err) { best_err = err; best = (int)k; }
-                        }
-                        if (best >= 0) {
-                            nm = g_inl_name[best];
-                            remember_mat_addr(addr, nm);
-                            g_inl_addr[best] = addr;
-                        }
-                    }
-                }
-                if (nm) apply_mat_image(&c, s, nm);
-            }
-        }
-    }
+    resolve_cross_model_materials(&c);
     w->colors = c.colors;
     w->color_n = c.color_n;
     w->mat_names = c.mat_names;
@@ -2875,8 +3115,11 @@ static void image_for_mat(int idx, const unsigned char* cmats, unsigned cmat_n, 
         if (!decorate_image(mapped, color_row(colors, color_n, name), out, cap))
             memcpy(out, fallback, strlen(fallback) + 1);
     } else {
-        char tmp[96];
-        n = snprintf(out, (size_t)cap, "images/%s_col", image_tail(name, tmp, (int)sizeof(tmp)));
+        char tmp[96], cand[112];
+        const char* aliased;
+        snprintf(cand, sizeof(cand), "%s_col", image_tail(name, tmp, (int)sizeof(tmp)));
+        aliased = known_model_image(cand);
+        n = snprintf(out, (size_t)cap, "images/%s", aliased ? aliased : cand);
         if (n <= 0 || n >= cap) memcpy(out, fallback, strlen(fallback) + 1);
     }
 }
@@ -3193,15 +3436,83 @@ static int emit_clip_brushes(Buf* b, const WorldGeom* w, int hide) {
         {
             float kept[kPlaneMax][9];
             int kept_i[kPlaneMax];
+            double sumx = 0.0, sumy = 0.0, sumz = 0.0;
+            int sum_n = 0;
             for (f = 0; f < np; f++) {
                 FacePt seed[4], clipped[kPolyMax];
-                int vn;
+                int vn, vi;
                 if (!plane_quad(pn[f * 3], pn[f * 3 + 1], pn[f * 3 + 2], pd[f], cx, cy, cz, radius, seed)) continue;
                 vn = clip_against(pn, pd, np, f, seed, 4, clipped);
                 if (vn < 3 || !poly_tri(clipped, vn, pn[f * 3], pn[f * 3 + 1], pn[f * 3 + 2], pts)) continue;
                 memcpy(kept[emitted], pts, sizeof(pts));
                 kept_i[emitted] = f;
+                for (vi = 0; vi < vn; vi++) {
+                    sumx += clipped[vi].x;
+                    sumy += clipped[vi].y;
+                    sumz += clipped[vi].z;
+                    sum_n++;
+                }
                 emitted++;
+            }
+            if (emitted >= 4) {
+                /* Mirror hxmap_loader's orient_planes_inward_negative + convex_planes_bounds check. */
+                double pln[kPlaneMax][4];
+                double cxp = 0.0, cyp = 0.0, czp = 0.0;
+                int hull_ok = 1, a, b2, c2, k, verts = 0;
+                for (f = 0; f < emitted; f++) {
+                    cxp += kept[f][0] + kept[f][3] + kept[f][6];
+                    cyp += kept[f][1] + kept[f][4] + kept[f][7];
+                    czp += kept[f][2] + kept[f][5] + kept[f][8];
+                }
+                cxp /= (double)(emitted * 3);
+                cyp /= (double)(emitted * 3);
+                czp /= (double)(emitted * 3);
+                for (f = 0; f < emitted; f++) {
+                    const float* p = kept[f];
+                    double ux = p[3] - p[0], uy = p[4] - p[1], uz = p[5] - p[2];
+                    double vx = p[6] - p[0], vy = p[7] - p[1], vz = p[8] - p[2];
+                    double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    double len = sqrt(nx * nx + ny * ny + nz * nz);
+                    double d;
+                    if (len < 1e-4) { hull_ok = 0; break; }
+                    nx /= len; ny /= len; nz /= len;
+                    d = nx * p[0] + ny * p[1] + nz * p[2];
+                    if (nx * cxp + ny * cyp + nz * czp - d > 0.0) {
+                        nx = -nx; ny = -ny; nz = -nz; d = -d;
+                    }
+                    pln[f][0] = nx; pln[f][1] = ny; pln[f][2] = nz; pln[f][3] = d;
+                }
+                if (hull_ok) {
+                    for (a = 0; a < emitted && !verts; a++)
+                        for (b2 = a + 1; b2 < emitted && !verts; b2++)
+                            for (c2 = b2 + 1; c2 < emitted && !verts; c2++) {
+                                double bcx = pln[b2][1]*pln[c2][2] - pln[b2][2]*pln[c2][1];
+                                double bcy = pln[b2][2]*pln[c2][0] - pln[b2][0]*pln[c2][2];
+                                double bcz = pln[b2][0]*pln[c2][1] - pln[b2][1]*pln[c2][0];
+                                double det = pln[a][0]*bcx + pln[a][1]*bcy + pln[a][2]*bcz;
+                                double cax, cay, caz, abx, aby, abz, px, py, pz;
+                                int inside = 1;
+                                if (fabs(det) < 1e-5) continue;
+                                cax = pln[c2][1]*pln[a][2] - pln[c2][2]*pln[a][1];
+                                cay = pln[c2][2]*pln[a][0] - pln[c2][0]*pln[a][2];
+                                caz = pln[c2][0]*pln[a][1] - pln[c2][1]*pln[a][0];
+                                abx = pln[a][1]*pln[b2][2] - pln[a][2]*pln[b2][1];
+                                aby = pln[a][2]*pln[b2][0] - pln[a][0]*pln[b2][2];
+                                abz = pln[a][0]*pln[b2][1] - pln[a][1]*pln[b2][0];
+                                px = (pln[a][3]*bcx + pln[b2][3]*cax + pln[c2][3]*abx) / det;
+                                py = (pln[a][3]*bcy + pln[b2][3]*cay + pln[c2][3]*aby) / det;
+                                pz = (pln[a][3]*bcz + pln[b2][3]*caz + pln[c2][3]*abz) / det;
+                                if (!isfinite(px) || !isfinite(py) || !isfinite(pz)) continue;
+                                for (k = 0; k < emitted; k++) {
+                                    if (pln[k][0]*px + pln[k][1]*py + pln[k][2]*pz - pln[k][3] > 0.01) {
+                                        inside = 0; break;
+                                    }
+                                }
+                                if (inside) verts++;
+                            }
+                    if (!verts) hull_ok = 0;
+                }
+                if (!hull_ok) continue;
             }
             if (emitted < 4 && ns > 0) continue;
             if (!buf_str(b, "brush {\n")) return 0;
@@ -3257,9 +3568,12 @@ static int image_for_world_mat(const char* mat, const ColorMap* colors, unsigned
     if (mapped && strcmp(mapped, "case64blue") == 0) mapped = "kh_mud_puddle02_col";
     if (mapped && mapped[0]) return decorate_image(mapped, color_row(colors, color_n, mat), out, cap);
     {
-        char tmp[96];
+        char tmp[96], cand[112];
         const char* tail = image_tail(mat, tmp, (int)sizeof(tmp));
-        n = snprintf(out, (size_t)cap, "images/%s_col", tail);
+        const char* aliased;
+        snprintf(cand, sizeof(cand), "%s_col", tail);
+        aliased = known_model_image(cand);
+        n = snprintf(out, (size_t)cap, "images/%s", aliased ? aliased : cand);
     }
     return n > 0 && n < cap;
 }

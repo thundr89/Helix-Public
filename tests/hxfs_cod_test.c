@@ -64,7 +64,8 @@ static void test_plugin_create(void) {
     hxAssetPlugin* p = helix_asset_plugin_create();
     expect(p != NULL, "create");
     if (!p) return;
-    expect(p->api_version == HELIX_ASSET_PLUGIN_API_VERSION, "api version");
+    expect(p->api_version == HELIX_ASSET_PLUGIN_API_CACHE, "api version");
+    expect(p->set_cache_dir != NULL, "set_cache_dir");
     expect(p->format_name && strcmp(p->format_name, "cod") == 0, "format cod");
     expect(p->contains(p,"ui/strings.hxloc"),"localization virtual file is discoverable");
     expect(p->open && p->contains && p->read && p->free_buf, "read fns");
@@ -1604,8 +1605,9 @@ static void test_cvar_menu_and_cache(void) {
                 }
             }
         }
-        expect(plugin->read(plugin, "ui_mp/gate.menu", &out, &sz) == 1, "cache hit");
-        expect(out && sz == 5 && memcmp(out, "STALE", 5) == 0, "cached bytes");
+        expect(plugin->read(plugin, "ui_mp/gate.menu", &out, &sz) == 1, "tampered cache reconverts");
+        expect(out && strstr((char*)out, "name \"alpha\"") != NULL, "tampered bytes rejected and reconverted");
+        expect(out && strstr((char*)out, "STALE") == NULL, "tampered STALE bytes never served");
         plugin->free_buf(plugin, out);
         out = NULL;
         items[0].data = beta;

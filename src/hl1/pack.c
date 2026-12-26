@@ -1,4 +1,5 @@
 #include "helix/game/ihost_facade.h"
+#include "common/hxfs_cache.h"
 #include "goldsrc/bsp.h"
 #include "goldsrc/pak_file.h"
 #include "goldsrc/walk.h"
@@ -148,6 +149,14 @@ static int HELIX_HOST_CALL hl_assets_open(void* instance, const char* root) {
     return 0;
 }
 
+static char g_hl1_cache_dir[512] = "";
+
+static const char* hl1_cache_dir(void) {
+    if (g_hl1_cache_dir[0]) return g_hl1_cache_dir;
+    const char* env = getenv("HXFS_CACHE_DIR");
+    return (env && env[0]) ? env : NULL;
+}
+
 static int HELIX_HOST_CALL hl_assets_read(void* instance, const char* path,
                                          unsigned char** bytes, uint32_t* size) {
     HlAssets* assets = instance;
@@ -171,6 +180,18 @@ static int HELIX_HOST_CALL hl_assets_read(void* instance, const char* path,
         page = (int)value;
     }
 
+    const char* cdir = hl1_cache_dir();
+    unsigned int src_crc = 0;
+    int has_loose_fp = 0;
+    if (cdir && map->loose_path && hxfs_cache_file_fingerprint(map->loose_path, &src_crc)) {
+        unsigned int cached_sz = 0;
+        has_loose_fp = 1;
+        if (hxfs_cache_load(cdir, path, 0x484C0001u, src_crc, bytes, &cached_sz)) {
+            *size = cached_sz;
+            return 1;
+        }
+    }
+
     char bsp_path[80];
     snprintf(bsp_path, sizeof(bsp_path), "maps/%s.bsp", map->name);
     unsigned char* bsp = NULL;
@@ -178,12 +199,24 @@ static int HELIX_HOST_CALL hl_assets_read(void* instance, const char* path,
     int found = map->loose_path ? read_file(map->loose_path, &bsp, &bsp_size)
                                 : goldsrc_pak_read(assets->pak, bsp_path, &bsp, &bsp_size);
     if (!found) return -1;
+    if (cdir && !has_loose_fp) {
+        unsigned int cached_sz = 0;
+        src_crc = hxfs_cache_crc32(bsp, bsp_size);
+        if (hxfs_cache_load(cdir, path, 0x484C0001u, src_crc, bytes, &cached_sz)) {
+            free(bsp);
+            *size = cached_sz;
+            return 1;
+        }
+    }
     unsigned int output_size = 0;
     int converted = page < 0
         ? goldsrc_bsp_to_hxmap(bsp, bsp_size, bsp_path, NULL, bytes, &output_size)
         : goldsrc_bsp_lightmap_page(bsp, bsp_size, page, bytes, &output_size);
     free(bsp);
     if (!converted) return page < 0 ? -1 : 0;
+    if (cdir) {
+        hxfs_cache_store(cdir, path, 0x484C0001u, src_crc, *bytes, output_size);
+    }
     *size = output_size;
     return 1;
 }
@@ -218,12 +251,44 @@ static int hl_pack_setup(const hxHostFacade* host) {
     if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
         vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
         !vfs->mount || !vfs->register_provider) return 0;
+    if (vfs->struct_size >= offsetof(hxVfsService, cache_dir) + sizeof(vfs->cache_dir) &&
+        vfs->cache_dir && vfs->cache_dir[0]) {
+        snprintf(g_hl1_cache_dir, sizeof(g_hl1_cache_dir), "%s", vfs->cache_dir);
+    }
     const char* root = getenv("HELIX_HL1_ROOT");
     if (!root || !*root) root = "valve";
     /* A listen server enters both roles and shares the existing mount. */
-    if (vfs->mount(vfs->context, type, root)) return 1;
-    return vfs->register_provider(vfs->context, type, &provider, &ops) &&
-           vfs->mount(vfs->context, type, root) != 0;
+    int mounted = vfs->mount(vfs->context, type, root) != 0;
+    if (!mounted) {
+        mounted = vfs->register_provider(vfs->context, type, &provider, &ops) &&
+                  vfs->mount(vfs->context, type, root) != 0;
+    }
+    if (mounted) {
+        const char* hd_env = getenv("HELIX_GS_HD_MODELS");
+        int want_hd = (hd_env && *hd_env) ? (strcmp(hd_env, "0") != 0) : 0;
+        if (!want_hd && (!hd_env || !*hd_env)) {
+            FILE* cf = fopen("hl1/config.cfg", "r");
+            if (!cf) cf = fopen("config.cfg", "r");
+            if (cf) {
+                char line[256];
+                while (fgets(line, sizeof(line), cf)) {
+                    if (strstr(line, "gs_hd_models") != NULL) {
+                        if (strstr(line, "\"1\"") != NULL || strstr(line, " 1") != NULL) want_hd = 1;
+                        else if (strstr(line, "\"0\"") != NULL || strstr(line, " 0") != NULL) want_hd = 0;
+                    }
+                }
+                fclose(cf);
+            }
+        }
+        if (want_hd) {
+            char hd_root[1024];
+            snprintf(hd_root, sizeof(hd_root), "%s_hd", root);
+            if (!vfs->mount(vfs->context, type, hd_root)) {
+                fprintf(stderr, "[HL1] HD asset folder (%s) not found; falling back to standard valve assets.\n", hd_root);
+            }
+        }
+    }
+    return mounted;
 }
 
 HL1_EXPORT int HELIX_HOST_CALL helix_game_server(const hxHostFacade* host) {

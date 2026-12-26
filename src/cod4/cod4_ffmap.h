@@ -40,7 +40,57 @@ int cod4_ff_to_ingame_menu_bundle(const unsigned char* data,unsigned int size,
     const Cod4UiZone* shared_zones,unsigned int shared_count,
     unsigned char** out_buf,unsigned int* out_size);
 
+typedef struct Cod4LoadedWav {
+    char name[128];
+    unsigned char* data;
+    unsigned int size;
+} Cod4LoadedWav;
+
 int cod4_ff_to_string_tables(const unsigned char* data,unsigned int size,unsigned char** out_buf,unsigned int* out_size);
+int cod4_ff_to_sound_aliases(const unsigned char* data,unsigned int size,unsigned char** out_buf,unsigned int* out_size,
+                             Cod4LoadedWav** out_wavs, unsigned int* out_wav_count);
+void cod4_ff_free_loaded_wavs(Cod4LoadedWav* wavs, unsigned int count);
+
+typedef struct Cod4WeaponRecord {
+    char name[64];
+    char display[64];
+    char gun_xmodel[64];
+    char hand_xmodel[64];
+    char anims[9][64]; /* idle, ads_up, ads_down, fire, adsfire, reload, melee, drop, raise */
+    char fire_sound[64];
+    char reload_sound[64];
+    char reload_empty_sound[64];
+    char explosion_sound[64];
+    char melee_sound[64];
+    char scope_material[64];
+    int weap_type;
+    int weap_class;
+    int inventory_type;
+    int fire_type;
+    int damage;
+    int melee_damage;
+    int fire_time_ms;
+    int reload_ms;
+    int reload_empty_ms;
+    int raise_ms;
+    int drop_ms;
+    int ads_in_ms;
+    int ads_out_ms;
+    int mag_size;
+    int start_ammo;
+    int max_ammo;
+    int shot_count;
+    int fuse_ms;
+    int proj_speed;
+    int expl_rad;
+    int expl_dmg;
+    float ads_fov;
+    float spread_deg;
+} Cod4WeaponRecord;
+
+int cod4_ff_to_weapons(const unsigned char* data, unsigned int size,
+                       Cod4WeaponRecord** out_weapons, unsigned int* out_count);
+void cod4_ff_free_weapons(Cod4WeaponRecord* weapons);
 
 /* Export one XModel (plus an optional companion XModel such as viewhands) from
  * a fastfile zone as Wavefront OBJ. Caller frees *out_buf. */

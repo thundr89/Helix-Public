@@ -47,6 +47,8 @@
 #define GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS 0x00000004
 #define GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT 0x00000002
 #endif
+#else
+#include <dlfcn.h>
 #endif
 
 typedef struct CodPlugin {
@@ -332,39 +334,31 @@ static int replace_hxmap_title(unsigned char** buf, unsigned int* size, const ch
     return 1;
 }
 
+static char g_cod_host_cache_dir[512] = "";
+
+static void cod_set_cache_dir(hxAssetPlugin* self, const char* dir) {
+    (void)self;
+    if (dir && dir[0]) {
+        snprintf(g_cod_host_cache_dir, sizeof(g_cod_host_cache_dir), "%s", dir);
+    } else {
+        g_cod_host_cache_dir[0] = '\0';
+    }
+}
+
 static int cache_dir(char* out, size_t cap) {
-    const char* env = getenv("HXFS_CACHE_DIR");
+    const char* env;
+    if (g_cod_host_cache_dir[0]) {
+        snprintf(out, cap, "%s", g_cod_host_cache_dir);
+        return 1;
+    }
+    env = getenv("HXFS_CACHE_DIR");
     if (env && env[0]) {
         snprintf(out, cap, "%s", env);
         return 1;
     }
-#ifdef HXFS_COD_EXPORTS
-#ifdef _WIN32
-    {
-        HMODULE mod = NULL;
-        char path[MAX_PATH];
-        char* slash;
-        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                (LPCSTR)(void*)cache_dir, &mod))
-            return 0;
-        if (!GetModuleFileNameA(mod, path, MAX_PATH)) return 0;
-        slash = strrchr(path, '\\');
-        if (!slash) slash = strrchr(path, '/');
-        if (!slash) return 0;
-        *slash = 0;
-        snprintf(out, cap, "%s/cache", path);
-        return 1;
-    }
-#else
-    snprintf(out, cap, "cache");
-    return 1;
-#endif
-#else
     (void)out;
     (void)cap;
     return 0;
-#endif
 }
 
 static int cache_try(const char* key, unsigned crc, unsigned char** out, unsigned* sz) {
@@ -400,10 +394,16 @@ static int menus_txt_to_helix(const CodArchive* ar, const void* data, size_t siz
             path[k] = '\0';
             if (i < size && text[i] == '"') i++;
             if (ends_ci(path, ".menu")) {
+#ifdef COD_SINGLEPLAYER
+                /* Singleplayer menus live under ui/. Exclude ui_mp/. */
+                if (strncmp(path, "ui/", 3) != 0)
+                    continue;
+#else
                 /* MP menus, shared options, and the popups menus.txt names. */
                 if (strncmp(path, "ui_mp/", 6) != 0 && strncmp(path, "ui/options_", 11) != 0 &&
                     !shared_popup_menu(path))
                     continue;
+#endif
                 if (ar && !cod_archive_contains(ar, path)) continue;
                 if (!cod_emit_fmt(&e, "    loadMenu { \"%s\" }\n", path)) {
                     cod_emit_free(&e);
@@ -473,10 +473,17 @@ static int sp_menu(const char* name) {
     if (!name) return 0;
     n = strlen(name);
     if (n < 5 || !ends_ci(name, ".menu")) return 0;
+#ifdef COD_SINGLEPLAYER
+    /* In SP mode, exclude MP menus (ui_mp/) and retail test stubs; allow ui/*.menu. */
+    if (strncmp(name, "ui_mp/", 6) == 0) return 1;
+    if (strncmp(name, "ui/scriptmenus/", 15) == 0) return 1;
+    return 0;
+#else
     if (strncmp(name, "ui_mp/", 6) == 0) return 0;
     if (strncmp(name, "ui/options_", 11) == 0) return 0;
     if (shared_popup_menu(name)) return 0;
     return 1;
+#endif
 }
 
 static int sp_gsc(const char* name) {
@@ -485,7 +492,12 @@ static int sp_gsc(const char* name) {
     n = strlen(name);
     if (n < 4 || !ends_ci(name, ".gsc")) return 0;
     if (starts_ci(name, "rawgsc/")) return 0;
+#ifdef COD_SINGLEPLAYER
+    /* In SP mode, exclude maps/mp/*.gsc and allow SP maps, aitype, character, animscripts. */
+    return strncmp(name, "maps/mp/", 8) == 0;
+#else
     return strncmp(name, "maps/mp/", 8) != 0;
+#endif
 }
 
 static int menu_music_alias(const char* name) {
@@ -564,7 +576,11 @@ static int dependency_source(const char* name, char* source, size_t cap) {
     n = strlen(name) - strlen(".hxprecache");
     if (!n || n >= cap) return 0;
     memcpy(source, name, n); source[n] = '\0';
+#ifdef COD_SINGLEPLAYER
+    return starts_ci(source, "weapons/sp/") || (starts_ci(source, "fx/") && ends_ci(source, ".efx"));
+#else
     return starts_ci(source, "weapons/mp/") || (starts_ci(source, "fx/") && ends_ci(source, ".efx"));
+#endif
 }
 static int dependency_emit(CodEmit* out, const char* kind, const char* name) {
     const char* c; char piece[3];
@@ -583,8 +599,13 @@ static int dependency_asset(CodEmit* out, const char* kind, const char* value) {
     if (!value || !value[0] || strcmp(value, "none") == 0) return 1;
     if (strcmp(kind, "model") == 0 && !starts_ci(value,"xmodel/") && !starts_ci(value,"models/"))
         snprintf(path,sizeof(path),"xmodel/%s",value);
-    else if (strcmp(kind, "weapon") == 0 && !starts_ci(value,"weapons/"))
+    else if (strcmp(kind, "weapon") == 0 && !starts_ci(value,"weapons/")) {
+#ifdef COD_SINGLEPLAYER
+        snprintf(path,sizeof(path),"weapons/sp/%s",value);
+#else
         snprintf(path,sizeof(path),"weapons/mp/%s",value);
+#endif
+    }
     else if (strcmp(kind, "fx") == 0)
         snprintf(path,sizeof(path),"%s%s%s",starts_ci(value,"fx/")?"":"fx/",value,ends_ci(value,".efx")?"":".efx");
     else snprintf(path,sizeof(path),"%s",value);
@@ -717,9 +738,14 @@ static int cod_contains(hxAssetPlugin* self, const char* name) {
         char source[512];return dependency_source(name,source,sizeof(source)) && cod_archive_contains(p->archive,source);
     }
     if (sp_sound_table(name) || sp_menu(name) || sp_gsc(name)) return 0;
-    if (strcmp(name, "ui/gameplay.hxmenu") == 0 || strcmp(name, "ui/voices.hxvoice") == 0 || strcmp(name,"ui/strings.hxloc")==0) return 1;
+    if (strcmp(name, "ui/gameplay.hxmenu") == 0 || strcmp(name, "ui/voices.hxvoice") == 0 ||
+        strcmp(name, "ui/strings.hxloc") == 0 || strcmp(name, "ui/subtitles.hxsub") == 0) return 1;
     if (strcmp(name, "cod/weapons.txt") == 0) return 1;
+#ifdef COD_SINGLEPLAYER
+    if (cod_strcasecmp(name, "ui/menus.txt") == 0) return cod_archive_contains(p->archive, "ui/menus.txt");
+#else
     if (cod_strcasecmp(name, "ui/menus.txt") == 0) return cod_archive_contains(p->archive, "ui_mp/menus.txt");
+#endif
     if (strcmp(name, "cod/viewhand.txt") == 0) {
         unsigned char* buf = NULL;
         unsigned sz = 0;
@@ -763,6 +789,36 @@ static int menu_include(void* user, const char* path,
     return cod_archive_read(ar, path, data, size);
 }
 
+static void detect_loc_language(const CodArchive* ar) {
+    unsigned char* raw = NULL;
+    unsigned int rsz = 0;
+    char lang[48];
+    size_t i = 0, j = 0;
+    lang[0] = '\0';
+    if (ar && cod_archive_read(ar, "localization.txt", &raw, &rsz) && raw && rsz) {
+        while (i < rsz && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\r' || raw[i] == '\n')) ++i;
+        while (i < rsz && j + 1 < sizeof(lang) && (isalnum(raw[i]) || raw[i] == '_')) lang[j++] = (char)raw[i++];
+        lang[j] = '\0';
+        free(raw);
+    }
+    if (!lang[0]) {
+        /* Fallback: check loose localization.txt in current/parent directory. */
+        static const char* paths[] = { "localization.txt", "../localization.txt", "hxcod/localization.txt", "../hxcod/localization.txt" };
+        int k;
+        for (k = 0; k < 4 && !lang[0]; ++k) {
+            FILE* f = fopen(paths[k], "rb");
+            if (!f) continue;
+            if (fgets(lang, (int)sizeof(lang), f)) {
+                size_t n = 0;
+                while (lang[n] && (isalnum((unsigned char)lang[n]) || lang[n] == '_')) ++n;
+                lang[n] = '\0';
+            }
+            fclose(f);
+        }
+    }
+    ui_loc_set_language(lang[0] ? lang : "english");
+}
+
 static void ensure_menu_loc(CodPlugin* p) {
     char** names = NULL;
     unsigned int count = 0, i;
@@ -770,6 +826,7 @@ static void ensure_menu_loc(CodPlugin* p) {
     if (!p || !p->archive || p->loc_loaded) return;
     ar = p->archive;
     p->loc_loaded = 1;
+    detect_loc_language(ar);
     cod_archive_list(ar, &names, &count);
     for (i = 0; i < count; i++) {
         const char* n = names[i];
@@ -860,6 +917,65 @@ static int emit_world_decal_shader(const CodArchive* archive, unsigned char** ou
     return ok;
 }
 
+static int subtitle_definitions(const CodArchive* ar, unsigned char** out_buf, unsigned int* out_size) {
+    static const char* csvs[] = { "soundaliases/iw_voiceovers.csv", "soundaliases/dialog_generic.csv" };
+    CodEmit e;
+    int f;
+    if (!ar || !cod_emit_init(&e)) return 0;
+    for (f = 0; f < 2; ++f) {
+        unsigned char* raw = NULL;
+        unsigned int rsz = 0;
+        const char* p;
+        const char* end;
+        if (!cod_archive_read(ar, csvs[f], &raw, &rsz) || !raw) continue;
+        p = (const char*)raw;
+        end = p + rsz;
+        while (p < end) {
+            const char* line = p;
+            const char* nl = p;
+            char alias[128], sub[128];
+            int col = 0;
+            while (nl < end && *nl != '\n') ++nl;
+            p = (nl < end) ? nl + 1 : end;
+            while (line < nl && (*line == ' ' || *line == '\t' || *line == '\r')) ++line;
+            if (line >= nl || *line == '#' || *line == '"') continue;
+            alias[0] = sub[0] = '\0';
+            {
+                const char* cur = line;
+                while (cur <= nl && col <= 20) {
+                    const char* comma = cur;
+                    const char* s;
+                    const char* se;
+                    while (comma < nl && *comma != ',') ++comma;
+                    s = cur; se = comma;
+                    while (s < se && (*s == ' ' || *s == '\t' || *s == '\r')) ++s;
+                    while (se > s && (se[-1] == ' ' || se[-1] == '\t' || se[-1] == '\r')) --se;
+                    if (col == 0 && se > s) {
+                        size_t len = (size_t)(se - s);
+                        if (len >= sizeof(alias)) len = sizeof(alias) - 1;
+                        memcpy(alias, s, len); alias[len] = '\0';
+                    } else if (col >= 14 && se > s && !sub[0] &&
+                               (size_t)(se - s) > 9 && strncmp(s, "SUBTITLE_", 9) == 0) {
+                        size_t len = (size_t)(se - s);
+                        if (len >= sizeof(sub)) len = sizeof(sub) - 1;
+                        memcpy(sub, s, len); sub[len] = '\0';
+                    }
+                    if (comma >= nl) break;
+                    cur = comma + 1;
+                    ++col;
+                }
+            }
+            if (alias[0] && sub[0] && strcmp(alias, "name") != 0) {
+                if (!cod_emit_fmt(&e, "%s %s\n", alias, sub)) {
+                    free(raw); cod_emit_free(&e); return 0;
+                }
+            }
+        }
+        free(raw);
+    }
+    return cod_emit_take(&e, out_buf, out_size);
+}
+
 static int cod_read_mounted(hxAssetPlugin* self, const char* name,
                     unsigned char** out_buf, unsigned int* out_size) {
     CodPlugin* p = (CodPlugin*)self;
@@ -870,7 +986,13 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
     if (!strcmp(name, world_decal_shader)) return emit_world_decal_shader(p->archive, out_buf, out_size);
     if(cod_bot_virtual_exists(name))return cod_bot_virtual_read(name,out_buf,out_size);
     if (!strcmp(name,"ui/cvars.hxdefaults")) {
-        int ok;cod_archive_read(p->archive,"default_mp.cfg",&raw,&rsz);
+        int ok;
+#ifdef COD_SINGLEPLAYER
+        if (!cod_archive_read(p->archive,"default.cfg",&raw,&rsz))
+            cod_archive_read(p->archive,"default_mp.cfg",&raw,&rsz);
+#else
+        cod_archive_read(p->archive,"default_mp.cfg",&raw,&rsz);
+#endif
         ok=ui_cvar_defaults_from_cfg(raw,rsz,out_buf,out_size);free(raw);return ok;
     }
     if(!strncmp(name,"cod/animations/",15)){
@@ -900,6 +1022,7 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
     if (ends_ci(name,".hxprecache")) return dependency_text(p->archive,name,out_buf,out_size);
     if (sp_sound_table(name) || sp_menu(name) || sp_gsc(name)) return 0;
     if (strcmp(name,"ui/strings.hxloc")==0) {ensure_menu_loc(p);return ui_loc_export(out_buf,out_size);}
+    if (strcmp(name,"ui/subtitles.hxsub")==0) {return subtitle_definitions(p->archive,out_buf,out_size);}
     if (strcmp(name, "ui/voices.hxvoice") == 0) { ensure_menu_loc(p); return voice_definitions(out_buf, out_size); }
     if (strcmp(name, "ui/gameplay.hxmenu") == 0) {
         static const char text[] =
@@ -921,7 +1044,11 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
     if (strcmp(name, "cod/weapons.txt") == 0) return weapons_text(p->archive, out_buf, out_size);
     if (cod_strcasecmp(name, "ui/menus.txt") == 0) {
         int ok = 0;
+#ifdef COD_SINGLEPLAYER
+        if (!cod_archive_read(p->archive, "ui/menus.txt", &raw, &rsz)) return 0;
+#else
         if (!cod_archive_read(p->archive, "ui_mp/menus.txt", &raw, &rsz)) return 0;
+#endif
         ok = menus_txt_to_helix(p->archive, raw, rsz, out_buf, out_size);
         free(raw);
         return ok;
@@ -981,7 +1108,11 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
             {unsigned int sky_crc=0;if(cod_archive_checksum(p->archive,"scripts/sky.shader",&sky_crc))crc^=(sky_crc<<1)|(sky_crc>>31);}
             {char** paths=NULL;unsigned int count=0,k;cod_archive_list(p->archive,&paths,&count);
              for(k=0;k<count;k++){unsigned int dependency=0;if(ends_ci(paths[k],".sun") && cod_archive_checksum(p->archive,paths[k],&dependency))crc^=dependency;free(paths[k]);}free(paths);}
-            crc ^= 0x2026101du; /* Entity metadata now uses source_classname. */
+#ifdef COD_SINGLEPLAYER
+            crc ^= 0x2026122Au; /* SP live actor_* + weapon_* + item_health* + brush trigger_center. */
+#else
+            crc ^= 0x20261226u; /* Entity metadata uses source_classname. */
+#endif
             note_arena_longname(p->archive, mname, &crc, longname, sizeof(longname));
             if (cache_try(name, crc, out_buf, out_size)) {
                 note_map_body(p, mname);
@@ -1003,7 +1134,8 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
     }
     if (len >= 5 && cod_strcasecmp(name + len - 5, ".menu") == 0) {
         /* This retail include contains itemDefs without a standalone menuDef. */
-        if (cod_strcasecmp(name, "ui_mp/menu_background.menu") == 0)
+        if (cod_strcasecmp(name, "ui_mp/menu_background.menu") == 0 ||
+            cod_strcasecmp(name, "ui/menu_background.menu") == 0)
             return cod_archive_read(p->archive, name, out_buf, out_size);
         unsigned crc = 0;
         int ok = 0;
@@ -1012,6 +1144,9 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
         have = cod_archive_checksum(p->archive, name, &crc);
         if (have) crc ^= p->loc_crc;
         crc ^= 0x55494e5Au; /* Session groups, editable fields and complete vote menu actions. */
+#ifdef COD_SINGLEPLAYER
+        crc ^= 0x53504D4Fu; /* SP spmap -> map, difficulty actions, and clean tank HUD filter. */
+#endif
         if (have && cache_try(name, crc, out_buf, out_size)) return 1;
         if (!cod_archive_read(p->archive, name, &raw, &rsz)) return 0;
         {
@@ -1205,7 +1340,7 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
         free(p);
         return NULL;
     }
-    p->api.api_version = HELIX_ASSET_PLUGIN_API_VERSION;
+    p->api.api_version = HELIX_ASSET_PLUGIN_API_CACHE;
     p->api.format_name = "cod";
     p->api.open = cod_open;
     p->api.contains = cod_contains;
@@ -1217,6 +1352,7 @@ HXFS_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->api.open_many = cod_open_many;
     p->api.open_dir = cod_open_dir;
     p->api.destroy = cod_destroy;
+    p->api.set_cache_dir = cod_set_cache_dir;
     return &p->api;
 }
 
@@ -1307,8 +1443,54 @@ static int mount_install(const hxVfsService* vfs, const char* type,
            vfs->mount(vfs->context, type, path) != 0;
 }
 
+#ifdef COD_SINGLEPLAYER
+static int sibling_hxcod_main(char* out, size_t cap) {
+    char self_path[4096];
+    char* slash;
+    if (!out || cap < 32) return 0;
+    self_path[0] = '\0';
+#ifdef _WIN32
+    {
+        HMODULE mod = NULL;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                (LPCSTR)(void*)&sibling_hxcod_main, &mod) || !mod)
+            return 0;
+        if (!GetModuleFileNameA(mod, self_path, (DWORD)sizeof(self_path))) return 0;
+    }
+#else
+    {
+        Dl_info info;
+        if (!dladdr((const void*)&sibling_hxcod_main, &info) || !info.dli_fname) return 0;
+        snprintf(self_path, sizeof(self_path), "%s", info.dli_fname);
+    }
+#endif
+    /* Strip filename -> .../hxcod_sp */
+    slash = strrchr(self_path, '/');
+    {
+        char* bslash = strrchr(self_path, '\\');
+        if (bslash && (!slash || bslash > slash)) slash = bslash;
+    }
+    if (!slash) return 0;
+    *slash = '\0';
+    /* Strip hxcod_sp -> parent dir */
+    slash = strrchr(self_path, '/');
+    {
+        char* bslash = strrchr(self_path, '\\');
+        if (bslash && (!slash || bslash > slash)) slash = bslash;
+    }
+    if (!slash) return 0;
+    *slash = '\0';
+    return snprintf(out, cap, "%s/hxcod/Main", self_path) > 0;
+}
+#endif
+
 static int cod_pack_setup(const hxHostFacade* host) {
+#ifdef COD_SINGLEPLAYER
+    static const char type[] = "codsp.install";
+#else
     static const char type[] = "cod.install";
+#endif
     static const hxVfsOps ops = {
         HELIX_VFS_OPS_VERSION, sizeof(hxVfsOps), cod_vfs_open, cod_vfs_close,
         cod_vfs_read, cod_vfs_free, cod_vfs_enumerate, cod_vfs_verify
@@ -1318,6 +1500,24 @@ static int cod_pack_setup(const hxHostFacade* host) {
     if (host->struct_size >= offsetof(hxHostFacade, pack) + sizeof(host->pack)) {
         const hxPackService* pack = host->pack;
         if (pack && pack->struct_size >= offsetof(hxPackService, set_rules) + sizeof(pack->set_rules) && pack->set_rules) {
+#ifdef COD_SINGLEPLAYER
+            static const char kCodCommandAliases[] =
+                "commandalias=activate:use\n"
+                "commandalias=gostand:jump\n"
+                "commandalias=gocrouch:crouch\n"
+                "commandalias=goprone:prone\n"
+                "commandalias=toggleads_throw:ads\n"
+                "loadingkey=CGAME_LOADING\n"
+                "controls=pose,ads,aim:mouse2,weap3:4,pistol:3,weapalt:M,leanleft:Q,leanright:E\n"
+                "menu=ui/scoreboard.menu,ui/weapon_switch.menu\n"
+                "menus=ui/menus.txt\n"
+                "nation=cvar:g_allies,team:1:4,british:2,russian:3,default:1\n"
+                "viewhand=cod/viewhands\n"
+                "viewhandfit=1\n"
+                "reticle=Springfield:full,FG42:post\n"
+                "healthmodel=xmodel/health_medium\n"
+                "menu_roots=options,save_load,briefing\n";
+#else
             static const char kCodCommandAliases[] =
                 "commandalias=activate:use\n"
                 "commandalias=gostand:jump\n"
@@ -1348,6 +1548,7 @@ static int cod_pack_setup(const hxHostFacade* host) {
                 "modfeeder=codmods:stock:Call of Duty\n"
                 "spawnclass=dm:mp_deathmatch_spawn,tdm:mp_teamdeathmatch_spawn,1:axis,2:allied\n"
                 "intermission=any:mp_global_intermission,dm:deathmatch_intermission,tdm:teamdeathmatch_intermission\n";
+#endif
             /* Both roles call this with the same text, so the second call succeeds.
              * A rejected string must not block the CoD content mount. */
             (void)pack->set_rules(pack->context, kCodCommandAliases);
@@ -1357,6 +1558,10 @@ static int cod_pack_setup(const hxHostFacade* host) {
     if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
         vfs->struct_size < offsetof(hxVfsService, archives) + sizeof(vfs->archives) ||
         !vfs->mount || !vfs->register_provider) return 0;
+    if (vfs->struct_size >= offsetof(hxVfsService, cache_dir) + sizeof(vfs->cache_dir) &&
+        vfs->cache_dir && vfs->cache_dir[0]) {
+        snprintf(g_cod_host_cache_dir, sizeof(g_cod_host_cache_dir), "%s", vfs->cache_dir);
+    }
     const hxVfsArchiveService* archives = vfs->archives;
     if (!archives) return 0;
     const hxTypeProvider provider = {
@@ -1372,6 +1577,15 @@ static int cod_pack_setup(const hxHostFacade* host) {
 
     /* The host resolves relative mount paths beside the pack library. */
     if (mount_install(vfs, type, &provider, &ops, "Main")) return 1;
+#ifdef COD_SINGLEPLAYER
+    /* Share the retail PK3 install under sibling hxcod/Main without duplicating files. */
+    {
+        char sibling_main[4096];
+        if (sibling_hxcod_main(sibling_main, sizeof(sibling_main)) &&
+            mount_install(vfs, type, &provider, &ops, sibling_main))
+            return 1;
+    }
+#endif
 #ifdef _WIN32
     const char* steam_base = getenv("ProgramFiles(x86)");
     const char* steam_suffix = "/Steam/steamapps/common/Call of Duty/Main";

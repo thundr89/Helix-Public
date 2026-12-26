@@ -179,6 +179,7 @@ target_include_directories(hxfs_iwd_test PRIVATE
 target_link_libraries(hxfs_iwd_test PRIVATE ZLIB::ZLIB)
 
 set(HXFS_COD4_SOURCES
+    src/common/hxfs_cache.c
     src/cod4/cod4_settings.c
     src/cod4/cod4_console.c
     src/cod4/cod4_iwi_wavelet.c
@@ -343,6 +344,7 @@ set(HXFS_COD_SOURCES
     src/iw/shader.c
     src/cod/shader/read.c
     src/cod/shader/helix.c
+    src/common/hxfs_cache.c
     src/cod/cache.c
     src/cod/bot/cod_nav.c
     src/cod/plugin.c)
@@ -427,6 +429,64 @@ if(WIN32)
 endif()
 hx_deploy_module(cod_sgame hxcod GAME_ONLY)
 
+# Modular CoD1 Singleplayer plugin & server module (shared codebase, COD_SINGLEPLAYER=1).
+add_library(hxfs_cod_sp SHARED ${HXFS_COD_SOURCES})
+target_compile_definitions(hxfs_cod_sp PRIVATE COD_SINGLEPLAYER=1)
+target_include_directories(hxfs_cod_sp PRIVATE
+    "${HELIX_ENGINE_INCLUDE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/zip"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod")
+if(WIN32 AND ZLIB_STATIC_LIB)
+    target_link_libraries(hxfs_cod_sp PRIVATE "${ZLIB_STATIC_LIB}")
+    target_link_options(hxfs_cod_sp PRIVATE "-static-libgcc")
+else()
+    target_link_libraries(hxfs_cod_sp PRIVATE ZLIB::ZLIB)
+endif()
+set_target_properties(hxfs_cod_sp PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "hxfs_cod_sp"
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+if(WIN32)
+    target_compile_definitions(hxfs_cod_sp PRIVATE HXFS_COD_EXPORTS)
+endif()
+hx_deploy_module(hxfs_cod_sp hxcod_sp GAME_ONLY)
+set(HX_COD_SP_CONTENT "${HELIX_ENGINE_INCLUDE}/../hxcod_sp")
+if(EXISTS "${HX_COD_SP_CONTENT}/gameinfo.txt")
+    set_property(TARGET hxfs_cod_sp APPEND PROPERTY LINK_DEPENDS "${HX_COD_SP_CONTENT}/gameinfo.txt")
+    add_custom_command(TARGET hxfs_cod_sp POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${HX_COD_SP_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/hxcod_sp/gameinfo.txt"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${HX_COD_SP_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/hxcod_sp/ui"
+        VERBATIM)
+endif()
+
+add_library(cod_sgame_sp SHARED
+    src/cod/anim/playeranim.c
+    src/cod/footsteps.c
+    src/cod/anim/runtime.c
+    src/cod/anim/notes.c
+    src/cod/anim/controls.c
+    src/cod/gsc/vm.c
+    src/cod/gsc/compile.c
+    src/cod/gsc/frontend.c
+    src/cod/bot/cod_nav.c
+    src/cod/bot/zbot.c
+    src/cod/bot/hxbot_adapter.c
+    src/cod/sgame.c)
+target_compile_definitions(cod_sgame_sp PRIVATE COD_SINGLEPLAYER=1)
+target_include_directories(cod_sgame_sp PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
+    "${HELIX_ENGINE_INCLUDE}")
+set_target_properties(cod_sgame_sp PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "cod_sgame_sp"
+    C_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+hx_deploy_module(cod_sgame_sp hxcod_sp GAME_ONLY)
+
 # Modular True Combat (ET 2.60b) plugin: hxfs_tc.dll
 set(HXFS_TC_SOURCES
     ${HXFS_ZIP_CORE}
@@ -434,6 +494,7 @@ set(HXFS_TC_SOURCES
     src/tc/bsp/read.c
     src/tc/bsp/names.c
     src/tc/bsp/helix.c
+    src/common/hxfs_cache.c
     src/tc/cache.c
     src/tc/plugin.c)
 
@@ -506,8 +567,10 @@ endif()
 
 if(UNIX)
     target_link_libraries(hxfs_cod PRIVATE m)
+    target_link_libraries(hxfs_cod_sp PRIVATE m)
     target_link_libraries(hxfs_cod_test PRIVATE m)
     target_link_libraries(cod_sgame PRIVATE m)
+    target_link_libraries(cod_sgame_sp PRIVATE m)
     target_link_libraries(cod_sgame_test PRIVATE m)
     target_link_libraries(gsc_frontend_test PRIVATE m)
     target_link_libraries(hxfs_tc PRIVATE m)
@@ -640,6 +703,7 @@ endif()
 
 # -- Counter-Strike 1.6 (hxfs_cs16) -----------------------------------------
 set(HXFS_CS16_SOURCES
+    src/common/hxfs_cache.c
     src/cs16/plugin.c
     src/goldsrc/bsp.c
     src/goldsrc/mdl.c
@@ -778,7 +842,7 @@ if(UNIX)
     target_link_libraries(cs16_sgame_test PRIVATE m)
 endif()
 add_test(NAME cs16_sgame_test COMMAND cs16_sgame_test)
-foreach(bot_target IN ITEMS cod_sgame cod_sgame_test cs16_sgame cs16_sgame_test)
+foreach(bot_target IN ITEMS cod_sgame cod_sgame_sp cod_sgame_test cs16_sgame cs16_sgame_test)
     target_link_libraries(${bot_target} PRIVATE ${CMAKE_DL_LIBS})
 endforeach()
 
@@ -806,6 +870,7 @@ hx_deploy_module(cs16_pack cs16)
 
 # -- DOOM + DOOM II (hxfs_doom + doom_sgame) --------------------------------
 set(HXFS_DOOM_SOURCES
+    src/common/hxfs_cache.c
     src/doom/plugin.c
     src/doom/doom_wad.c
     src/wad/wad_file.c
@@ -845,6 +910,7 @@ hx_deploy_module(doom_sgame doom)
 
 # -- Half-Life 1 (hl1_pack + hl1_sgame) -------------------------------------
 add_library(hl1_pack SHARED
+    src/common/hxfs_cache.c
     src/hl1/pack.c
     src/goldsrc/bsp.c
     src/goldsrc/miptex.c
@@ -874,3 +940,11 @@ if(UNIX)
     target_link_libraries(hl1_sgame PRIVATE m)
 endif()
 hx_deploy_module(hl1_sgame hl1)
+
+# Shared tamper-resistant subgame cache unit test
+add_executable(hxfs_cache_test
+    tests/hxfs_cache_test.c
+    src/common/hxfs_cache.c)
+target_include_directories(hxfs_cache_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
+add_test(NAME hxfs_cache_test COMMAND hxfs_cache_test)

@@ -44,7 +44,8 @@ static void test_plugin_create(void) {
     hxAssetPlugin* p = helix_asset_plugin_create();
     expect(p != NULL, "helix_asset_plugin_create returned NULL");
     if (p) {
-        expect(p->api_version == HELIX_ASSET_PLUGIN_API_VERSION, "api_version mismatch");
+        expect(p->api_version == HELIX_ASSET_PLUGIN_API_CACHE, "api_version mismatch");
+        expect(p->set_cache_dir != NULL, "set_cache_dir is NULL");
         expect(strcmp(p->format_name, "tc") == 0, "format_name is not tc");
         expect(p->open != NULL, "open is NULL");
         expect(p->open_dir != NULL, "open_dir is NULL");

@@ -36,6 +36,13 @@ int bsp_candidate_paths(const char* hxmap_name,
         map_name[cplen] = '\0';
     }
 
+#ifdef COD_SINGLEPLAYER
+    /* Singleplayer maps live under maps/<name>.bsp (never maps/mp/). */
+    snprintf(out[0], 256, "maps/%.*s.bsp", (int)(strlen(base) - 6), base);
+    snprintf(out[1], 256, "%s", out[0]);
+    snprintf(out[2], 256, "%s", out[0]);
+    return 3;
+#else
     /* Only maps/mp/<name>.bsp is a multiplayer map. SP maps/<name>.bsp is not a candidate. */
     snprintf(out[0], 256, "maps/mp/%.*s.bsp", (int)(strlen(base) - 6), base);
     if (strncmp(hxmap_name, "maps/mp/", 8) == 0)
@@ -43,6 +50,7 @@ int bsp_candidate_paths(const char* hxmap_name,
     snprintf(out[1], 256, "%s", out[0]);
     snprintf(out[2], 256, "%s", out[0]);
     return 3;
+#endif
 }
 
 int bsp_hxmap_alias(const char* bsp_vpath, char* out, size_t cap) {
@@ -53,8 +61,15 @@ int bsp_hxmap_alias(const char* bsp_vpath, char* out, size_t cap) {
     if (strstr(bsp_vpath, "prefabs/") || strstr(bsp_vpath, "prefabs\\")) return 0;
     len = strlen(bsp_vpath);
     if (len < 5 || cod_strcasecmp(bsp_vpath + len - 4, ".bsp") != 0) return 0;
-    /* Single-player maps/<name>.bsp is not a startable map. Shared assets stay in the pak. */
+#ifdef COD_SINGLEPLAYER
+    /* Singleplayer lists maps/<name>.bsp and excludes maps/mp/. */
+    if (strncmp(bsp_vpath, "maps/", 5) != 0) return 0;
+    if (strncmp(bsp_vpath, "maps/mp/", 8) == 0) return 0;
+    if (strchr(bsp_vpath + 5, '/') != NULL) return 0;
+#else
+    /* Single-player maps/<name>.bsp is not a startable map in MP. Shared assets stay in the pak. */
     if (strncmp(bsp_vpath, "maps/mp/", 8) != 0) return 0;
+#endif
     if (len - 4 + 7 >= cap) return 0;
     memcpy(out, bsp_vpath, len - 4);
     memcpy(out + (len - 4), ".hxmap", 7);

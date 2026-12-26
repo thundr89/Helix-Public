@@ -350,6 +350,19 @@ int cod_model_tags(const CodArchive* ar,const char* model,unsigned char** out,un
 }
 
 /* Native weapon definitions are translated here, not in the host engine. */
+#ifdef COD_SINGLEPLAYER
+static const char* arsenal_names[] = {
+    "m1garand", "m1carbine", "thompson", "bar", "springfield", "colt",
+    "kar98k", "mp40", "mp44", "kar98k_sniper", "luger",
+    "enfield", "sten", "bren", "mosin_nagant", "ppsh", "mosin_nagant_sniper",
+    "fraggrenade", "stielhandgranate", "mk1britishfrag", "rgd-33russianfrag",
+    "panzerfaust", "fg42", "thompson_semi", "bar_slow", "mp44_semi", "ppsh_semi", "fg42_auto",
+    "m1carbine_medic", "sten_engineer", "kar98k_pavlovsniper", "ptrs41_antitank_rifle", "30cal"
+};
+static void weapon_source_path(const char* name, char* out, size_t cap) {
+    snprintf(out, cap, "weapons/sp/%s", name);
+}
+#else
 static const char* arsenal_names[] = {
     "m1garand_mp", "m1carbine_mp", "thompson_mp", "bar_mp", "springfield_mp", "colt_mp",
     "kar98k_mp", "mp40_mp", "mp44_mp", "kar98k_sniper_mp", "luger_mp",
@@ -357,9 +370,15 @@ static const char* arsenal_names[] = {
     "fraggrenade_mp", "stielhandgranate_mp", "mk1britishfrag_mp", "rgd-33russianfrag_mp",
     "panzerfaust_mp", "fg42_mp", "thompson_semi_mp", "bar_slow_mp", "mp44_semi_mp", "ppsh_semi_mp", "fg42_semi_mp"
 };
+static void weapon_source_path(const char* name, char* out, size_t cap) {
+    snprintf(out, cap, "weapons/mp/%s", name);
+}
+#endif
 static int arsenal_index(const char* name) {
-    unsigned i;for(i=0;i<sizeof(arsenal_names)/sizeof(arsenal_names[0]);i++)
-        if(!strcmp(name,arsenal_names[i]))return (int)i;
+    unsigned i;
+    if (!name || !name[0]) return -1;
+    for(i=0;i<sizeof(arsenal_names)/sizeof(arsenal_names[0]);i++)
+        if(!cod_strcasecmp(name,arsenal_names[i]))return (int)i;
     return -1;
 }
 static void weapon_value(const unsigned char* raw,unsigned size,const char* key,char* value,size_t cap) {
@@ -400,7 +419,7 @@ int cod_weapon_catalog(const CodArchive* ar,unsigned char** output,unsigned* siz
     CodEmit out;unsigned i;if(!cod_emit_init(&out))return 0;
     for(i=0;i<sizeof(arsenal_names)/sizeof(arsenal_names[0]);i++) {
         unsigned char* raw=NULL;unsigned n=0;char path[128],display[160],type[32],class_name[32],sound[160],scope[192],world[192],up[192];
-        snprintf(path,sizeof(path),"weapons/mp/%s",arsenal_names[i]);
+        weapon_source_path(arsenal_names[i],path,sizeof(path));
         if(!cod_archive_read(ar,path,&raw,&n))continue;
         weapon_value(raw,n,"displayName",display,sizeof(display));weapon_value(raw,n,"weaponType",type,sizeof(type));weapon_value(raw,n,"weaponClass",class_name,sizeof(class_name));
         weapon_value(raw,n,"fireSound",sound,sizeof(sound));weapon_value(raw,n,"adsOverlayShader",scope,sizeof(scope));if(!strcmp(scope,"none"))scope[0]=0;if(!strcmp(sound,"none"))sound[0]=0;
@@ -436,7 +455,11 @@ int cod_weapon_catalog(const CodArchive* ar,unsigned char** output,unsigned* siz
              -ads_pmax,-ads_pmin,ads_ymin,ads_ymax,ads_rec);}
         {char reticle[64];weapon_value(raw,n,"adsOverlayReticle",reticle,sizeof(reticle));cod_emit_fmt(&out,"reticle \"%s\"\n",reticle);}
         {char alternate[64];const char* pose=arsenal_names[i];weapon_value(raw,n,"altWeapon",alternate,sizeof(alternate));
+#ifdef COD_SINGLEPLAYER
+         if(i>=23 && i<28){static const char* base[]={"thompson","bar","mp44","ppsh","fg42"};pose=base[i-23];}
+#else
          if(i>=23){static const char* base[]={"thompson_mp","bar_mp","mp44_mp","ppsh_mp","fg42_mp"};pose=base[i-23];}
+#endif
          cod_emit_fmt(&out,"alternate \"%s\" pose \"%s\"\n",alternate,pose);}
         {char projectile[192],sound[192];weapon_asset(raw,n,"projectileModel","xmodel/",projectile,sizeof(projectile));weapon_value(raw,n,"explosionSound",sound,sizeof(sound));if(!projectile[0] && !strcmp(type,"grenade"))snprintf(projectile,sizeof(projectile),"%s",world);cod_emit_fmt(&out,"projectile \"%s\" explosionSound \"%s\"\n",projectile,sound);}
         {char sound[192];weapon_value(raw,n,"reloadSound",sound,sizeof(sound));cod_emit_fmt(&out,"reloadSound \"%s\"\n",sound);weapon_value(raw,n,"reloadEmptySound",sound,sizeof(sound));cod_emit_fmt(&out,"reloadEmptySound \"%s\"\n",sound);}
@@ -454,7 +477,7 @@ int cod_weapon_catalog(const CodArchive* ar,unsigned char** output,unsigned* siz
          cod_emit_fmt(&out,"pickupSound \"%s\"\nammoPickupSound \"%s\"\nraiseSound \"%s\"\nputawaySound \"%s\"\naltSwitchSound \"%s\"\n",
              pickup,ammo,raise,putaway,altswitch);
          if(!strcmp(type,"grenade"))cod_emit_fmt(&out,"bounceSound \"grenade_bounce_default\"\n");}
-        cod_emit_fmt(&out,"disposable %d\n",!strcmp(arsenal_names[i],"panzerfaust_mp"));
+        cod_emit_fmt(&out,"disposable %d\n",!cod_strcasecmp(arsenal_names[i],"panzerfaust_mp") || !cod_strcasecmp(arsenal_names[i],"panzerfaust"));
         weapon_particles(ar,&out,raw,n,type);
         cod_emit_add(&out,"}\n");free(raw);
     }
@@ -522,7 +545,7 @@ static int viewhand_path(const char* path,char* weapon,int* nation,char* asset) 
 int cod_weapon_view_exists(const CodArchive* ar,const char* path) {
     char weapon[64],asset[32],source[128];int nation;
     if(!viewhand_path(path,weapon,&nation,asset))return 0;
-    snprintf(source,sizeof(source),"weapons/mp/%s",weapon);return cod_archive_contains(ar,source);
+    weapon_source_path(weapon,source,sizeof(source));return cod_archive_contains(ar,source);
 }
 int cod_weapon_view_file(const CodArchive* ar,const char* path,unsigned char** output,unsigned* size) {
     static const char* hands[]={"","xmodel/viewmodel_hands_us","xmodel/viewmodel_hands_british","xmodel/viewmodel_hands_russian","xmodel/viewmodel_hands_whermact","xmodel/viewmodel_hands_uswinter","xmodel/viewmodel_hands_waffen","xmodel/viewmodel_hands_whermact_winter","xmodel/viewmodel_hands_waffen_winter","xmodel/viewmodel_hands_russian_vetrn","xmodel/viewmodel_hands_british_air","xmodel/viewmodel_hands_fallschirmjager","xmodel/viewmodel_hands_fallschirmjager_grey","xmodel/viewmodel_hands_kriegsmarine"};
@@ -530,7 +553,7 @@ int cod_weapon_view_file(const CodArchive* ar,const char* path,unsigned char** o
     unsigned char *raw=NULL,*xm=NULL,*parts=NULL;unsigned n=0,xn=0,pn=0;CodXmodelLod lod[4];
     int count,i,ok=0;float tag[12];
     if(!viewhand_path(path,weapon,&nation,asset))return 0;
-    snprintf(source,sizeof(source),"weapons/mp/%s",weapon);if(!cod_archive_read(ar,source,&raw,&n))return 0;
+    weapon_source_path(weapon,source,sizeof(source));if(!cod_archive_read(ar,source,&raw,&n))return 0;
     weapon_asset(raw,n,"idleAnim","xanim/",idle,sizeof(idle));weapon_asset(raw,n,"adsUpAnim","xanim/",up,sizeof(up));weapon_asset(raw,n,"adsDownAnim","xanim/",down,sizeof(down));weapon_asset(raw,n,"gunModel","xmodel/",gun,sizeof(gun));
     if(!strcmp(asset,"motion.bin")){ok=weapon_motion(ar,raw,n,hands[nation],gun,idle,up,output,size);free(raw);return ok;}
     if(strcmp(asset,"profile.txt")) {
@@ -558,7 +581,7 @@ int cod_weapon_view_checksum(const CodArchive* ar,const char* path,unsigned* che
     static const char* hands[]={"","xmodel/viewmodel_hands_us","xmodel/viewmodel_hands_british","xmodel/viewmodel_hands_russian","xmodel/viewmodel_hands_whermact","xmodel/viewmodel_hands_uswinter","xmodel/viewmodel_hands_waffen","xmodel/viewmodel_hands_whermact_winter","xmodel/viewmodel_hands_waffen_winter","xmodel/viewmodel_hands_russian_vetrn","xmodel/viewmodel_hands_british_air","xmodel/viewmodel_hands_fallschirmjager","xmodel/viewmodel_hands_fallschirmjager_grey","xmodel/viewmodel_hands_kriegsmarine"};
     char name[64],asset[32],source[128],paths[17][256];int nation,i;unsigned crc,hash=2166136261u^0x434D5034u,n=0;unsigned char* raw=NULL;
     if(!viewhand_path(path,name,&nation,asset))return 0;
-    snprintf(source,sizeof(source),"weapons/mp/%s",name);
+    weapon_source_path(name,source,sizeof(source));
     if(!cod_archive_checksum(ar,source,&crc)||!cod_archive_read(ar,source,&raw,&n))return 0;
     hash=(hash^crc)*16777619u;
     snprintf(paths[0],sizeof(paths[0]),"%s",hands[nation]);weapon_asset(raw,n,"gunModel","xmodel/",paths[1],sizeof(paths[1]));

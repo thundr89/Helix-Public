@@ -69,6 +69,8 @@ int gsc_runtime_start_gametype(GscRuntime* runtime);
 /* Dispatch the current level function reference. Does not load files or recurse
  * into the scheduler. Arguments are copied before returning. */
 int gsc_runtime_call_level(GscRuntime*,const char* field,int self,const GscArgument*,int argc);
+/* Borrowed name of an animation stored in an entity script field. */
+const char* gsc_runtime_get_entity_animation(GscRuntime*, int entity, const char* field);
 int gsc_runtime_get_entity_value(GscRuntime*,int entity,const char* field,const char* key,GscArgument*);
 /* Copied entity ids for plugin-side AI; dynamic script fields participate. */
 int gsc_runtime_find_entities(GscRuntime*,const char* key,const char* value,int* ids,int capacity);
@@ -85,6 +87,7 @@ int gsc_runtime_tick(GscRuntime* runtime, int time_ms, int instruction_budget);
  * key=NULL writes a field; otherwise updates a string key in an array field. */
 int gsc_runtime_set_entity_value(GscRuntime*,int entity,const char* field,const char* key,const GscArgument* value);
 int gsc_runtime_notify(GscRuntime* runtime, int entity, const char* event, const GscArgument* args, int argc);
+int gsc_runtime_notify_anim_done(GscRuntime* runtime, int entity, const char* event);
 int gsc_runtime_threads(const GscRuntime* runtime);
 int gsc_runtime_errors(const GscRuntime* runtime);
 const char* gsc_runtime_level_function(const GscRuntime* runtime, const char* field);

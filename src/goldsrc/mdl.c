@@ -952,6 +952,16 @@ int goldsrc_mdl_seq_to_hxac(const unsigned char* mdl_data, size_t mdl_size,
             }
         }
     }
+    if (!seq && strncmp(seq_label, "die", 3) == 0) {
+        static const char* const death_hints[] = { "die_simple", "death1", "die", "death" };
+        for (size_t h = 0; h < sizeof(death_hints) / sizeof(death_hints[0]) && !seq; ++h)
+            for (int s = 0; s < hdr->numseq; ++s)
+                if (strstr(all_seqs[s].label, death_hints[h]) != NULL) {
+                    seq = &all_seqs[s];
+                    break;
+                }
+        if (!seq) return 0; /* never substitute an unrelated clip for a death */
+    }
     if (!seq && hdr->numseq > 1) seq = &all_seqs[1];
     if (!seq) return 0;
     if ((size_t)seq->animindex + (size_t)numbones * sizeof(gs_mstudioanim_t) > mdl_size) return 0;

@@ -161,6 +161,10 @@ static int starts_ci(const char* s, const char* prefix) {
 
 /* SP campaign starts (spmap, map credits) are not multiplayer launches. */
 static int exec_blocked(const char* arg) {
+#ifdef COD_SINGLEPLAYER
+    (void)arg;
+    return 0;
+#else
     const char* s = arg ? arg : "";
     const char* name;
     while (*s == ' ' || *s == '\t') s++;
@@ -170,6 +174,7 @@ static int exec_blocked(const char* arg) {
     while (*name && *name != ' ' && *name != '\t') name++;
     while (*name == ' ' || *name == '\t') name++;
     return starts_ci(name, "credits") && (name[7] == '\0' || name[7] == ' ' || name[7] == ';' || name[7] == '\t');
+#endif
 }
 
 typedef struct LocEntry {
@@ -327,6 +332,24 @@ static int line_quoted(const char* s, const char* end, char* out, size_t cap) {
     return n > 0 || (s < end && *s == '"');
 }
 
+static char g_loc_lang_tag[48] = "LANG_ENGLISH";
+
+void ui_loc_set_language(const char* lang) {
+    char tmp[36];
+    size_t i = 0;
+    if (!lang || !lang[0]) {
+        snprintf(g_loc_lang_tag, sizeof(g_loc_lang_tag), "LANG_ENGLISH");
+        return;
+    }
+    while (lang[i] && i + 1 < sizeof(tmp) && (isalnum((unsigned char)lang[i]) || lang[i] == '_')) {
+        tmp[i] = (char)toupper((unsigned char)lang[i]);
+        ++i;
+    }
+    tmp[i] = '\0';
+    if (!tmp[0]) snprintf(g_loc_lang_tag, sizeof(g_loc_lang_tag), "LANG_ENGLISH");
+    else snprintf(g_loc_lang_tag, sizeof(g_loc_lang_tag), "LANG_%s", tmp);
+}
+
 int ui_loc_add_str(const char* package, const void* data, size_t size) {
     const char* p;
     const char* end;
@@ -346,12 +369,15 @@ int ui_loc_add_str(const char* package, const void* data, size_t size) {
         rest = line_word(line, p, word, sizeof(word));
         if (cod_strcasecmp(word, "REFERENCE") == 0) {
             line_word(rest, p, ref, sizeof(ref));
-        } else if (cod_strcasecmp(word, "LANG_ENGLISH") == 0 && ref[0]) {
+        } else if (ref[0] && (cod_strcasecmp(word, g_loc_lang_tag) == 0 ||
+                              cod_strcasecmp(word, "LANG_ENGLISH") == 0)) {
             char value[512];
             char key[192];
+            int is_preferred = (cod_strcasecmp(word, g_loc_lang_tag) == 0);
             if (line_quoted(rest, p, value, sizeof(value)) && strcmp(value, "#same") != 0) {
                 snprintf(key, sizeof(key), "%s_%s", pkg, ref);
-                loc_store(key, value);
+                if (is_preferred || !ui_loc_find(key))
+                    loc_store(key, value);
             }
         }
         if (p < end && *p == '\n') p++;
@@ -471,6 +497,32 @@ static int emit_actions(CodEmit* e, const char* key, const CodUiAction* actions,
             if (!cod_emit_add(e, " stopmusic ;")) return 0;
         } else {
             if (strcmp(cmd, "exec") == 0 && exec_blocked(actions[i].arg1)) continue;
+#ifdef COD_SINGLEPLAYER
+            if (strcmp(cmd, "exec") == 0 && actions[i].arg1) {
+                const char* a = actions[i].arg1;
+                while (*a == ' ' || *a == '\t') a++;
+                if (starts_ci(a, "spmap ")) {
+                    if (!cod_emit_fmt(e, " exec \"map %s\" ;", a + 6)) return 0;
+                    continue;
+                }
+                if (cod_strcasecmp(a, "difficultyeasy") == 0) {
+                    if (!cod_emit_add(e, " set \"g_gameskill\" \"0\" ;")) return 0;
+                    continue;
+                }
+                if (cod_strcasecmp(a, "difficultymedium") == 0) {
+                    if (!cod_emit_add(e, " set \"g_gameskill\" \"1\" ;")) return 0;
+                    continue;
+                }
+                if (cod_strcasecmp(a, "difficultyhard") == 0) {
+                    if (!cod_emit_add(e, " set \"g_gameskill\" \"2\" ;")) return 0;
+                    continue;
+                }
+                if (cod_strcasecmp(a, "difficultyfu") == 0) {
+                    if (!cod_emit_add(e, " set \"g_gameskill\" \"3\" ;")) return 0;
+                    continue;
+                }
+            }
+#endif
             if (!cod_emit_fmt(e, " %s \"%s\" ;", cmd, actions[i].arg1)) return 0;
         }
     }
@@ -843,7 +895,18 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
 
             {
                 int od = atoi(it->ownerdraw);
-                if (od == 89) { kind = "bar"; cvar_name = "ui_health"; }
+#ifdef COD_SINGLEPLAYER
+                /* Hide tank HUD overlays when not driving a tank (prevents green tank icon on compass and stray turret icon). */
+                if (cod_strcasecmp(m->name, "tankstatus") == 0 ||
+                    cod_strcasecmp(it->name, "compasstanks") == 0 ||
+                    cod_strcasecmp(it->name, "tankbody") == 0 ||
+                    cod_strcasecmp(it->name, "tankbarrel") == 0 ||
+                    starts_ci(it->ownerdraw, "CG_TANK_") ||
+                    cod_strcasecmp(it->ownerdraw, "CG_PLAYER_COMPASS_TANKS") == 0)
+                    continue;
+#endif
+                if (od == 89 || cod_strcasecmp(it->name, "healthbar") == 0) { kind = "bar"; cvar_name = "ui_health"; }
+                else if (cod_strcasecmp(it->name, "healthbarback") == 0 || cod_strcasecmp(it->name, "healthbarcross") == 0) { kind = "image"; }
                 else if (od == 5 || od == 70) { kind = "label"; cvar_name = "ui_ammo_text"; }
                 else if (od == 81 || od == 82) continue; /* Stock MP HUD shows ammunition rather than a persistent weapon name. */
                 else if (od == 20) { kind = "image"; cvar_name = "ui_stance"; }

@@ -313,6 +313,34 @@ static const char* str_at(const GscProg* prog, int idx) {
     if (idx < 0 || idx >= prog->nstr) return "";
     return prog->strs + prog->stroff[idx];
 }
+static int prog_intern(GscProg *p, const char *s);
+
+/* Stock scripts index strings as one-character values (`msg[i]` in
+ * common_scripts/utility::issuffix). Out of range stays undefined. */
+static GscVal string_char_at(GscProg* prog, GscVal base, GscVal idx) {
+    GscVal out = make_undef();
+    const char* s;
+    char buf[2];
+    int n;
+    if (!prog || (base.kind != V_STR && base.kind != V_ISTR) || idx.kind != V_INT || idx.i < 0)
+        return out;
+    s = str_at(prog, base.s);
+    n = (int)strlen(s);
+    if (idx.i >= n) return out;
+    buf[0] = s[idx.i];
+    buf[1] = 0;
+    n = prog_intern(prog, buf);
+    if (n >= 0) {
+        out.kind = V_STR;
+        out.s = n;
+    }
+    return out;
+}
+
+static int string_size(const GscProg* prog, GscVal base) {
+    if (base.kind != V_STR && base.kind != V_ISTR) return -1;
+    return (int)strlen(str_at(prog, base.s));
+}
 
 /* Appends s to prog's string table, or returns the existing index.
  * The compiler's intern lives on Comp; a far call needs the same thing
@@ -421,7 +449,8 @@ static int val_eq(const GscVal* a, const GscVal* b) {
         double db = b->kind == V_INT ? (double)b->i : b->f;
         return da == db;
     }
-    if ((a->kind == V_STR || a->kind == V_ISTR) && a->kind == b->kind) return a->s == b->s;
+    if ((a->kind == V_STR || a->kind == V_ISTR) && (b->kind == V_STR || b->kind == V_ISTR))
+        return a->s == b->s;
     if (a->kind == V_UNDEF && b->kind == V_UNDEF) return 1;
     return 0;
 }
@@ -1026,6 +1055,8 @@ static int exec_prog(GscProg* prog, const GscFunc* entry_func,
             GscVal out = make_undef();
             if (base.kind == V_VECTOR && idx.kind == V_INT && idx.i >= 0 && idx.i < 3) {
                 out = make_float(base.vector[idx.i]);
+            } else if (base.kind == V_STR || base.kind == V_ISTR) {
+                out = string_char_at(prog, base, idx);
             } else if (base.kind == V_ARRAY && base.p && idx.kind == V_INT) {
                 GscArr* a = (GscArr*)base.p;
                 if (idx.i >= 0 && idx.i < a->size) out = a->items[idx.i];
@@ -1058,6 +1089,8 @@ static int exec_prog(GscProg* prog, const GscFunc* entry_func,
             if (base.kind == V_ARRAY && key && strcmp(key, "size") == 0) {
                 GscArr* a = (GscArr*)base.p;
                 out = make_int(a ? a->count + a->nstrings : 0);
+            } else if (key && strcmp(key, "size") == 0 && string_size(prog, base) >= 0) {
+                out = make_int(string_size(prog, base));
             } else if (base.kind == V_OBJECT && base.p) {
                 int fi = obj_find((GscObj*)base.p, key);
                 if (fi >= 0) out = ((GscObj*)base.p)->fields[fi].val;
@@ -1376,7 +1409,7 @@ int gsc_vm_scan_weapons(const char* source, size_t size, char names[][64], int m
     return n;
 }
 /* Persistent map-owned coroutine runtime. No file reads occur in tick(). */
-#define RT_THREADS 256
+#define RT_THREADS 2048
 #define RT_FILES 1024
 #define RT_EVENTS 16
 typedef struct RtFile { char path[256]; int first, count, code_first, code_count, valid; int* imports; int nimports; } RtFile;
@@ -1410,7 +1443,19 @@ struct GscRuntime {
 };
 static void rt_error(GscRuntime* r, const char* message) {
     if(r->errors<INT_MAX)r->errors++;
-    if(r->errors<=16 && r->host.error)r->host.error(r->host.user,message);
+    if(r->host.error && message) {
+        static char seen[32][128];
+        static int seen_n = 0;
+        static GscRuntime* seen_rt = NULL;
+        int i;
+        if (seen_rt != r) { seen_rt = r; seen_n = 0; }
+        for (i = 0; i < seen_n; ++i)
+            if (strncmp(seen[i], message, sizeof(seen[i]) - 1) == 0) return;
+        if (seen_n < 32) {
+            snprintf(seen[seen_n++], sizeof(seen[0]), "%s", message);
+            r->host.error(r->host.user, message);
+        }
+    }
 }
 static GscVal rt_string(GscRuntime* r, const char* text) {
     GscVal v=make_undef(); int n=prog_intern(&r->prog,text?text:"");
@@ -1734,7 +1779,8 @@ static void rt_link(GscRuntime *r) {
     r->linked_code = r->prog.ncode;
 }
 static const char* const rt_intrinsics[]={"int","float","randomInt","randomFloat","getTime",
-    "distance","length","vectorNormalize","vectorToAngles","anglesToForward","abs","sqrt","min","max"};
+    "distance","length","vectorNormalize","vectorToAngles","anglesToForward","anglesToUp","vectorDot","abs","sqrt","min","max",
+    "isString","toLower","isSubStr","strTok","getArrayKeys"};
 static const char* const rt_event_methods[]={"notify","waittill","waittillmatch","endon"};
 static int rt_name_index(const char* name,const char* const* names,int count){
     int i;for(i=0;i<count;++i)if(name_equal(name,names[i]))return i;return -1;
@@ -2028,6 +2074,7 @@ static int rt_native(GscRuntime *r, const char *name, int receiver, int entity,
         else if(args[0].kind==V_FLOAT)value=args[0].f;
         else if(args[0].kind==V_STR) {
             const char* text=str_at(&r->prog,args[0].s);
+            if(!text[0] && name_equal(name,"int")){*out=make_int(0);return 1;}
             value=strtod(text,&end);if(end==text)return -1;
             while(isspace((unsigned char)*end))++end;if(*end)return -1;
         }else return -1;
@@ -2059,12 +2106,23 @@ static int rt_native(GscRuntime *r, const char *name, int receiver, int entity,
     }
     if (!receiver && (name_equal(name,"distance") || name_equal(name,"length") ||
         name_equal(name,"vectorNormalize") || name_equal(name,"vectorToAngles") ||
-        name_equal(name,"anglesToForward"))) {
-        double v[3], length;
+        name_equal(name,"anglesToForward") || name_equal(name,"anglesToUp"))) {
+        double v[3], other[3], length;
         int distance = name_equal(name,"distance");
-        if (argc != (distance ? 2 : 1) || args[0].kind != V_VECTOR ||
-            (distance && args[1].kind != V_VECTOR)) return -1;
-        for(i=0;i<3;i++) v[i]=args[0].vector[i]-(distance?args[1].vector[i]:0);
+        if (argc != (distance ? 2 : 1)) return -1;
+        if (args[0].kind == V_VECTOR) {
+            for(i=0;i<3;i++) v[i]=args[0].vector[i];
+        } else if (args[0].kind == V_STR || args[0].kind == V_ISTR) {
+            if (sscanf(str_at(&r->prog, args[0].s), "%lf %lf %lf", &v[0], &v[1], &v[2]) != 3) return -1;
+        } else return -1;
+        if (distance) {
+            if (args[1].kind == V_VECTOR) {
+                for(i=0;i<3;i++) other[i]=args[1].vector[i];
+            } else if (args[1].kind == V_STR || args[1].kind == V_ISTR) {
+                if (sscanf(str_at(&r->prog, args[1].s), "%lf %lf %lf", &other[0], &other[1], &other[2]) != 3) return -1;
+            } else return -1;
+        }
+        for(i=0;i<3;i++) v[i]=v[i]-(distance?other[i]:0);
         length = sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
         if (distance || name_equal(name,"length")) *out=make_float(length);
         else {
@@ -2075,6 +2133,10 @@ static int rt_native(GscRuntime *r, const char *name, int receiver, int entity,
                 double pitch=v[0]*0.017453292519943295, yaw=v[1]*0.017453292519943295;
                 out->vector[0]=cos(pitch)*cos(yaw);out->vector[1]=cos(pitch)*sin(yaw);
                 out->vector[2]=-sin(pitch);
+            } else if(name_equal(name,"anglesToUp")) {
+                double pitch=v[0]*0.017453292519943295, yaw=v[1]*0.017453292519943295;
+                out->vector[0]=sin(pitch)*cos(yaw);out->vector[1]=sin(pitch)*sin(yaw);
+                out->vector[2]=cos(pitch);
             } else {
                 double yaw=atan2(v[1],v[0])*57.29577951308232;
                 double pitch=-atan2(v[2],sqrt(v[0]*v[0]+v[1]*v[1]))*57.29577951308232;
@@ -2082,6 +2144,22 @@ static int rt_native(GscRuntime *r, const char *name, int receiver, int entity,
                 out->vector[1]=yaw<0?yaw+360:yaw;
             }
         }
+        return 1;
+    }
+    if (!receiver && name_equal(name, "vectorDot")) {
+        double a[3], b[3];
+        if (argc != 2) return -1;
+        if (args[0].kind == V_VECTOR) {
+            for (i = 0; i < 3; i++) a[i] = args[0].vector[i];
+        } else if (args[0].kind == V_STR || args[0].kind == V_ISTR) {
+            if (sscanf(str_at(&r->prog, args[0].s), "%lf %lf %lf", &a[0], &a[1], &a[2]) != 3) return -1;
+        } else return -1;
+        if (args[1].kind == V_VECTOR) {
+            for (i = 0; i < 3; i++) b[i] = args[1].vector[i];
+        } else if (args[1].kind == V_STR || args[1].kind == V_ISTR) {
+            if (sscanf(str_at(&r->prog, args[1].s), "%lf %lf %lf", &b[0], &b[1], &b[2]) != 3) return -1;
+        } else return -1;
+        *out = make_float(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
         return 1;
     }
     if (!receiver && (name_equal(name,"abs") || name_equal(name,"sqrt") ||
@@ -2095,6 +2173,80 @@ static int rt_native(GscRuntime *r, const char *name, int receiver, int entity,
         *out=make_float(name_equal(name,"abs")?fabs(a):name_equal(name,"sqrt")?sqrt(a):
                         name_equal(name,"min")?(a<b?a:b):(a>b?a:b));
         return 1;
+    }
+    if (!receiver && name_equal(name,"isString")) {
+        if(argc!=1)return -1;
+        *out=make_int(args[0].kind==V_STR||args[0].kind==V_ISTR);return 1;
+    }
+    if (!receiver && name_equal(name,"toLower")) {
+        char buf[1024];int n=0;const char* text;
+        if(argc!=1||(args[0].kind!=V_STR&&args[0].kind!=V_ISTR))return -1;
+        text=str_at(&r->prog,args[0].s);
+        while(text[n]&&n<(int)sizeof(buf)-1){buf[n]=(char)tolower((unsigned char)text[n]);n++;}
+        buf[n]=0;*out=rt_string(r,buf);return 1;
+    }
+    if (!receiver && (name_equal(name,"cos")||name_equal(name,"sin")||
+                      name_equal(name,"floor")||name_equal(name,"ceil"))) {
+        if(argc!=1||(args[0].kind!=V_INT&&args[0].kind!=V_FLOAT))return -1;
+        a=args[0].kind==V_INT?args[0].i:args[0].f;
+        if(!isfinite(a))return -1;
+        if(name_equal(name,"cos")||name_equal(name,"sin"))a*=0.017453292519943295;
+        *out=make_float(name_equal(name,"cos")?cos(a):name_equal(name,"sin")?sin(a):
+                        name_equal(name,"floor")?floor(a):ceil(a));
+        return 1;
+    }
+    if (!receiver && name_equal(name,"isSubStr")) {
+        const char *hay,*needle;
+        if(argc!=2||(args[0].kind!=V_STR&&args[0].kind!=V_ISTR)||
+           (args[1].kind!=V_STR&&args[1].kind!=V_ISTR))return -1;
+        hay=str_at(&r->prog,args[0].s);needle=str_at(&r->prog,args[1].s);
+        *out=make_int(strstr(hay,needle)!=NULL);return 1;
+    }
+    if (!receiver && name_equal(name,"strTok")) {
+        const char *text,*delim;GscArr* dst;int n=0;char token[1024];unsigned tn=0;
+        if(argc!=2||(args[0].kind!=V_STR&&args[0].kind!=V_ISTR)||
+           (args[1].kind!=V_STR&&args[1].kind!=V_ISTR))return -1;
+        text=str_at(&r->prog,args[0].s);delim=str_at(&r->prog,args[1].s);
+        dst=arena_new_arr(&r->arena);if(!dst)return -1;
+        for(;;text++) {
+            int split=!*text || (*delim && strchr(delim,*text));
+            if(!split) {
+                if(tn+1<sizeof(token))token[tn++]=*text;
+                continue;
+            }
+            if(tn) {
+                token[tn]=0;
+                arr_set(dst,n++,rt_string(r,token));
+                tn=0;
+            }
+            if(!*text)break;
+        }
+        out->kind=V_ARRAY;out->p=dst;return 1;
+    }
+    if (!receiver && (name_equal(name,"randomIntRange")||name_equal(name,"randomFloatRange"))) {
+        uint32_t value;int lo,hi;double span;
+        if(argc!=2)return -1;
+        for(i=0;i<2;i++)if(args[i].kind!=V_INT&&args[i].kind!=V_FLOAT)return -1;
+        a=args[0].kind==V_INT?args[0].i:args[0].f;b=args[1].kind==V_INT?args[1].i:args[1].f;
+        if(!isfinite(a)||!isfinite(b)||b<=a)return -1;
+        value=r->random_state;value^=value<<13;value^=value>>17;value^=value<<5;r->random_state=value;
+        if(name_equal(name,"randomIntRange")){
+            lo=(int)a;hi=(int)b;if(hi<=lo)return -1;
+            *out=make_int(lo+(int)(value%(uint32_t)(hi-lo)));
+        }else{
+            span=b-a;*out=make_float(a+span*((double)value*(1.0/4294967296.0)));
+        }
+        return 1;
+    }
+    if (!receiver && name_equal(name,"getArrayKeys")) {
+        GscArr *src,*dst;int n=0;
+        if(argc!=1||args[0].kind!=V_ARRAY||!args[0].p)return -1;
+        src=(GscArr*)args[0].p;dst=arena_new_arr(&r->arena);if(!dst)return -1;
+        for(i=src->nstrings-1;i>=0;i--){
+            GscVal key=make_undef();key.kind=V_STR;key.s=src->strings[i].key;arr_set(dst,n++,key);
+        }
+        for(i=src->size-1;i>=0;i--)if(src->items[i].kind!=V_UNDEF)arr_set(dst,n++,make_int(i));
+        out->kind=V_ARRAY;out->p=dst;return 1;
     }
     return rt_invoke_native(r,name,NULL,receiver,entity,args,argc,out);
 }
@@ -2616,25 +2768,31 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                 GscVal out = make_undef();
                 if (base.kind == V_VECTOR && idx.kind == V_INT && idx.i >= 0 && idx.i < 3) {
                     out = make_float(base.vector[idx.i]);
+                } else if (base.kind == V_STR || base.kind == V_ISTR) {
+                    out = string_char_at(prog, base, idx);
                 } else if (base.kind == V_ARRAY && base.p && idx.kind == V_INT) {
                     GscArr *a = (GscArr *)base.p;
                     if (idx.i >= 0 && idx.i < a->size)
                         out = a->items[idx.i];
-                } else if (base.kind == V_ARRAY && base.p && idx.kind == V_STR) {
+                } else if (base.kind == V_ARRAY && base.p && (idx.kind == V_STR || idx.kind == V_ISTR)) {
                     out = arr_get_string((GscArr *)base.p, idx.s);
-                } else if (base.kind == V_OBJECT && base.p && idx.kind == V_STR) {
+                } else if (base.kind == V_OBJECT && base.p && (idx.kind == V_STR || idx.kind == V_ISTR)) {
                     out = rt_get(r, (GscObj *)base.p, str_at(prog, idx.s));
                 }
-                if (ins->b && out.kind == V_UNDEF && base.kind == V_ARRAY && base.p) {
+                if (ins->b && out.kind == V_UNDEF &&
+                    ((base.kind == V_ARRAY && base.p) || (base.kind == V_OBJECT && base.p))) {
                     out = arena_array_value(&r->arena);
                     if (out.kind == V_UNDEF) {
                         rt_error(r, "GSC array allocation limit");
                         t->state = 3;
                         break;
                     }
-                    if (idx.kind == V_INT)
+                    if (base.kind == V_OBJECT)
+                        rt_set(r, (GscObj *)base.p, str_at(prog, idx.s), out);
+                    else if (idx.kind == V_INT)
                         arr_set((GscArr *)base.p, idx.i, out);
-                    else if (idx.kind == V_STR && !arr_set_string((GscArr *)base.p, idx.s, out)) {
+                    else if ((idx.kind == V_STR || idx.kind == V_ISTR) &&
+                             !arr_set_string((GscArr *)base.p, idx.s, out)) {
                         rt_error(r, "GSC associative array allocation limit");
                         t->state = 3;
                         break;
@@ -2650,12 +2808,12 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                 GscVal base = (sp > 0) ? stack[--sp] : make_undef();
                 if (base.kind == V_ARRAY && base.p && idx.kind == V_INT) {
                     arr_set((GscArr *)base.p, idx.i, val);
-                } else if (base.kind == V_ARRAY && base.p && idx.kind == V_STR) {
+                } else if (base.kind == V_ARRAY && base.p && (idx.kind == V_STR || idx.kind == V_ISTR)) {
                     if (!arr_set_string((GscArr *)base.p, idx.s, val)) {
                         rt_error(r, "GSC associative array allocation limit");
                         t->state = 3;
                     }
-                } else if (base.kind == V_OBJECT && base.p && idx.kind == V_STR) {
+                } else if (base.kind == V_OBJECT && base.p && (idx.kind == V_STR || idx.kind == V_ISTR)) {
                     rt_set(r, (GscObj *)base.p, str_at(prog, idx.s), val);
                 }
                 break;
@@ -2667,6 +2825,8 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                 if (base.kind == V_ARRAY && key && strcmp(key, "size") == 0) {
                     GscArr *a = (GscArr *)base.p;
                     out = make_int(a ? a->count + a->nstrings : 0);
+                } else if (key && strcmp(key, "size") == 0 && string_size(prog, base) >= 0) {
+                    out = make_int(string_size(prog, base));
                 } else if (base.kind == V_OBJECT && base.p) {
                     out = rt_get(r, (GscObj *)base.p, key);
                     if (ins->b && out.kind == V_UNDEF) {
@@ -2733,7 +2893,17 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                 if (entity)
                     receiver = stack[--sp];
                 if (ref.kind != V_FUNCTION) {
-                    rt_error(r, "GSC indirect call requires function reference");
+                    char message[192];
+                    const char* fn = "?";
+                    int fi, best = -1;
+                    for (fi = 0; fi < prog->nfunc; fi++)
+                        if (prog->funcs[fi].entry <= t->ip &&
+                            (best < 0 || prog->funcs[fi].entry >= prog->funcs[best].entry))
+                            best = fi;
+                    if (best >= 0) fn = prog->funcs[best].name;
+                    snprintf(message, sizeof(message),
+                             "GSC indirect call requires function reference in %s", fn);
+                    rt_error(r, message);
                     t->state = 3;
                     break;
                 }
@@ -2867,10 +3037,20 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                     }
                 } else if (id == GSC_BU_DEFINED)
                     out = make_int(argc && args[0].kind != V_UNDEF && !(args[0].kind==V_OBJECT && args[0].p && ((GscObj*)args[0].p)->deleted));
-                else if (id == GSC_BU_GETENT || id == GSC_BU_GETENTARRAY) {
-                    int ids[4096], count = 0;
+                else if (id == GSC_BU_GETENT || id == GSC_BU_GETENTARRAY ||
+                         id == GSC_BU_GETNODE || id == GSC_BU_GETNODEARRAY ||
+                         id == GSC_BU_GETAIARRAY || id == GSC_BU_GETSPAWNERARRAY ||
+                         id == GSC_BU_GETVEHICLENODE || id == GSC_BU_GETVEHICLENODEARRAY) {
+                    int ids[4096], count = 0, out_idx = 0;
+                    int is_array = (id == GSC_BU_GETENTARRAY || id == GSC_BU_GETNODEARRAY ||
+                                    id == GSC_BU_GETAIARRAY || id == GSC_BU_GETSPAWNERARRAY ||
+                                    id == GSC_BU_GETVEHICLENODEARRAY);
+                    int want_node = (id == GSC_BU_GETNODE || id == GSC_BU_GETNODEARRAY);
+                    int want_vehicle = (id == GSC_BU_GETVEHICLENODE || id == GSC_BU_GETVEHICLENODEARRAY);
+                    int want_ai = (id == GSC_BU_GETAIARRAY || id == GSC_BU_GETSPAWNERARRAY);
+                    const char *team_filter = (want_ai && argc && args[0].kind == V_STR) ? str_at(prog, args[0].s) : NULL;
                     GscArr *a = NULL;
-                    if (id == GSC_BU_GETENTARRAY) {
+                    if (is_array) {
                         out.kind = V_ARRAY;
                         out.p = a = arena_new_arr(&r->arena);
                         if (!a) {
@@ -2879,23 +3059,44 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                             break;
                         }
                     }
-                    if (argc && args[0].kind == V_STR && r->host.entity_find)
+                    if (want_ai && r->host.entity_find) {
+                        count = rt_find_entities(r, "", "", ids, 4096);
+                    } else if (argc && args[0].kind == V_STR && str_at(prog, args[0].s)[0] && r->host.entity_find) {
                         count = rt_find_entities(
                             r,
                             argc > 1 && args[1].kind == V_STR ? str_at(prog, args[1].s)
                                                               : "targetname",
-                            str_at(prog, args[0].s), ids, id == GSC_BU_GETENT ? 1 : 4096);
-                    else if (!argc && id == GSC_BU_GETENTARRAY && r->host.entity_find)
+                            str_at(prog, args[0].s), ids,
+                            (!is_array && !want_node && !want_vehicle) ? 1 : 4096);
+                    } else if (!argc && is_array && r->host.entity_find) {
                         count = rt_find_entities(r, "", "", ids, 4096);
+                    }
                     if (count > 4096)
                         count = 4096;
                     for (i = 0; i < count; i++) {
-                        GscVal e = rt_entity(r, ids[i]);
-                        if (a)
-                            arr_set(a, i, e);
-                        else {
-                            out = e;
-                            break;
+                        if (want_vehicle && r->host.entity_key) {
+                            const char *cls = r->host.entity_key(r->host.user, ids[i], "classname");
+                            if (!cls || (!name_equal(cls, "info_vehicle_node") &&
+                                         !name_equal(cls, "info_vehicle_node_rotate"))) continue;
+                        } else if (want_node && r->host.entity_key) {
+                            const char *cls = r->host.entity_key(r->host.user, ids[i], "classname");
+                            if (!cls || strncmp(cls, "node_", 5) != 0) continue;
+                        } else if (want_ai && r->host.entity_key) {
+                            const char *cls = r->host.entity_key(r->host.user, ids[i], "classname");
+                            if (!cls || strncmp(cls, "actor_", 6) != 0) continue;
+                            if (team_filter && team_filter[0]) {
+                                if (name_equal(team_filter, "allies") && strncmp(cls, "actor_ally_", 11) != 0) continue;
+                                if (name_equal(team_filter, "axis") && strncmp(cls, "actor_axis_", 11) != 0) continue;
+                            }
+                        }
+                        {
+                            GscVal e = rt_entity(r, ids[i]);
+                            if (a)
+                                arr_set(a, out_idx++, e);
+                            else {
+                                out = e;
+                                break;
+                            }
                         }
                     }
                 } else if (id == GSC_BU_GETCVAR || id == GSC_BU_GETCVARINT ||
@@ -3063,6 +3264,14 @@ int gsc_runtime_get_entity_index(GscRuntime* r,int entity,const char* field,int 
     if(index>=((GscArr*)array.p)->size)return 0;
     return rt_copy_argument(r,((GscArr*)array.p)->items[index],out);
 }
+const char* gsc_runtime_get_entity_animation(GscRuntime* r, int entity, const char* field) {
+    GscVal object, value;
+    if (!r || !field) return NULL;
+    object = rt_entity(r, entity);
+    if (object.kind != V_OBJECT) return NULL;
+    value = rt_get(r, (GscObj*)object.p, field);
+    return value.kind == V_ANIMATION ? str_at(&r->prog, value.s) : NULL;
+}
 int gsc_runtime_get_entity_value(GscRuntime* r,int entity,const char* field,const char* key,GscArgument* out) {
     GscVal object,v;if(!r || !field || !out)return 0;memset(out,0,sizeof(*out));
     object=rt_entity(r,entity);if(object.kind!=V_OBJECT)return 0;
@@ -3184,6 +3393,27 @@ int gsc_runtime_notify(GscRuntime* r,int entity,const char* event,const GscArgum
     name=prog_intern(&r->prog,event);if(name<0)return 0;
     for(i=0;i<argc;i++)values[i]=rt_host_argument(r,&args[i]);
     return rt_notify_values(r,rt_entity(r,entity),name,values,argc,NULL);
+}
+int gsc_runtime_notify_anim_done(GscRuntime* r,int entity,const char* event) {
+    GscVal receiver; int i, j, name, woken = 0;
+    if(!r || !event)return 0;
+    name=prog_intern(&r->prog,event);if(name<0)return 0;
+    receiver=rt_entity(r,entity);
+    if(receiver.kind!=V_OBJECT || !receiver.p)return 0;
+    for (i = 0; i < RT_THREADS; i++) {
+        RtThread *t = r->threads[i];
+        if (!t || t->state != 2) continue;
+        if (t->event_receiver.p == receiver.p && t->event_name == name) {
+            t->state = 0;
+            t->epoch = r->epoch;
+            t->payload_count = t->match_count;
+            for (j = 0; j < t->match_count; j++)
+                t->payload[j] = t->match[j];
+            t->match_count = 0;
+            woken++;
+        }
+    }
+    return woken;
 }
 int gsc_runtime_threads(const GscRuntime* r) {
     int i,n=0;if(!r)return 0;for(i=0;i<RT_THREADS;i++)if(r->threads[i] && r->threads[i]->state!=3)n++;return n;

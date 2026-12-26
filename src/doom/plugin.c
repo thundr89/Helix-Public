@@ -1,5 +1,6 @@
 #include "helix/fs/iasset_plugin.h"
 #include "helix/game/ihost_facade.h"
+#include "../common/hxfs_cache.h"
 #include "doom_wad.h"
 #include "doom_map.h"
 #include "doom_tex.h"
@@ -19,7 +20,23 @@ typedef struct {
     hxAssetPlugin base;
     DoomWad* doom1;
     DoomWad* doom2;
+    unsigned int doom1_fp;
+    unsigned int doom2_fp;
 } DoomPlugin;
+
+static char g_doom_cache_dir[512] = "";
+
+static void dm_set_cache_dir(hxAssetPlugin* self, const char* dir) {
+    (void)self;
+    if (dir && dir[0]) snprintf(g_doom_cache_dir, sizeof(g_doom_cache_dir), "%s", dir);
+    else g_doom_cache_dir[0] = '\0';
+}
+
+static const char* dm_cache_dir(void) {
+    if (g_doom_cache_dir[0]) return g_doom_cache_dir;
+    const char* env = getenv("HXFS_CACHE_DIR");
+    return (env && env[0]) ? env : NULL;
+}
 
 static int dm_strcasecmp(const char* a, const char* b) {
     while (*a && *b) {
@@ -75,22 +92,29 @@ static int dm_open_dir(hxAssetPlugin* self, const char* dir_path) {
     if (!dir_path || !dir_path[0]) return 0;
 
     char path[1024];
+    p->doom1_fp = 0;
+    p->doom2_fp = 0;
     snprintf(path, sizeof(path), "%s/doom.wad", dir_path);
     p->doom1 = doom_wad_open(path);
+    if (p->doom1) hxfs_cache_file_fingerprint(path, &p->doom1_fp);
     snprintf(path, sizeof(path), "%s/doom2.wad", dir_path);
     p->doom2 = doom_wad_open(path);
+    if (p->doom2) hxfs_cache_file_fingerprint(path, &p->doom2_fp);
 
     if (!p->doom1) {
         snprintf(path, sizeof(path), "%s/DOOM.WAD", dir_path);
         p->doom1 = doom_wad_open(path);
+        if (p->doom1) hxfs_cache_file_fingerprint(path, &p->doom1_fp);
     }
     if (!p->doom2) {
         snprintf(path, sizeof(path), "%s/DOOM2.WAD", dir_path);
         p->doom2 = doom_wad_open(path);
+        if (p->doom2) hxfs_cache_file_fingerprint(path, &p->doom2_fp);
     }
     if (!p->doom2) {
         snprintf(path, sizeof(path), "%s/doom2/DOOM2.WAD", dir_path);
         p->doom2 = doom_wad_open(path);
+        if (p->doom2) hxfs_cache_file_fingerprint(path, &p->doom2_fp);
     }
     return (p->doom1 || p->doom2) ? 1 : 0;
 }
@@ -147,17 +171,34 @@ static int dm_read(hxAssetPlugin* self, const char* name,
     DoomPlugin* p = (DoomPlugin*)self;
     if (!name || !out_buf || !out_size) return 0;
 
+    const char* cdir = dm_cache_dir();
     char lump[16];
     int is_d2 = 0;
     if (parse_map_vpath(name, lump, sizeof(lump), &is_d2)) {
         DoomWad* w = is_d2 ? p->doom2 : p->doom1;
+        unsigned int fp = is_d2 ? p->doom2_fp : p->doom1_fp;
         if (!w) return 0;
-        return doom_map_to_hxmap(w, lump, out_buf, out_size);
+        if (cdir && fp && hxfs_cache_load(cdir, name, 0xD00A0001u, fp, out_buf, out_size)) {
+            return 1;
+        }
+        int ok = doom_map_to_hxmap(w, lump, out_buf, out_size);
+        if (ok && cdir && fp) {
+            hxfs_cache_store(cdir, name, 0xD00A0001u, fp, *out_buf, *out_size);
+        }
+        return ok;
     }
 
     char tex_name[64];
     if (tex_name_for_tga(name, tex_name, sizeof(tex_name))) {
-        return doom_tex_extract(p->doom1, p->doom2, tex_name, out_buf, out_size);
+        unsigned int fp = p->doom1_fp ^ (p->doom2_fp * 2654435761u);
+        if (cdir && fp && hxfs_cache_load(cdir, name, 0xD00A0001u, fp, out_buf, out_size)) {
+            return 1;
+        }
+        int ok = doom_tex_extract(p->doom1, p->doom2, tex_name, out_buf, out_size);
+        if (ok && cdir && fp) {
+            hxfs_cache_store(cdir, name, 0xD00A0001u, fp, *out_buf, *out_size);
+        }
+        return ok;
     }
     return 0;
 }
@@ -215,7 +256,7 @@ static void dm_destroy(hxAssetPlugin* self) {
 DOOM_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     DoomPlugin* p = (DoomPlugin*)calloc(1, sizeof(DoomPlugin));
     if (!p) return NULL;
-    p->base.api_version = HELIX_ASSET_PLUGIN_API_VERSION;
+    p->base.api_version = HELIX_ASSET_PLUGIN_API_CACHE;
     p->base.format_name = "doom";
     p->base.open = dm_open;
     p->base.contains = dm_contains;
@@ -227,6 +268,7 @@ DOOM_EXPORT hxAssetPlugin* helix_asset_plugin_create(void) {
     p->base.destroy = dm_destroy;
     p->base.open_many = dm_open_many;
     p->base.open_dir = dm_open_dir;
+    p->base.set_cache_dir = dm_set_cache_dir;
     return &p->base;
 }
 
@@ -294,6 +336,10 @@ static int dm_pack_setup(const hxHostFacade* host) {
     if (!vfs || vfs->version != HELIX_VFS_SERVICE_VERSION ||
         vfs->struct_size < offsetof(hxVfsService, mount) + sizeof(vfs->mount) ||
         !vfs->mount || !vfs->register_provider) return 0;
+    if (vfs->struct_size >= offsetof(hxVfsService, cache_dir) + sizeof(vfs->cache_dir) &&
+        vfs->cache_dir && vfs->cache_dir[0]) {
+        snprintf(g_doom_cache_dir, sizeof(g_doom_cache_dir), "%s", vfs->cache_dir);
+    }
     const char* root = getenv("HELIX_DOOM_ROOT");
     if (!root || !*root) root = ".";
     /* A listen server enters both roles and shares a single WAD mount. */
