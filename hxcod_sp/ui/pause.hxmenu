@@ -1,0 +1,92 @@
+// hxcod_sp/ui/pause.hxmenu
+// Singleplayer pause menu
+
+menuDef {
+    name        "pause"
+    rect        0 0 640 480
+    fullscreen  1
+    visible     0
+    style       filled
+    backcolor   0.02 0.03 0.05 0.72
+    onESC       { close pause }
+
+    itemDef {
+        name        "title"
+        type        label
+        rect        200 70 240 36
+        text        "PAUSED"
+        textscale   0.9
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+
+    itemDef {
+        name        "btn_continue"
+        type        button
+        rect        220 150 200 32
+        text        "RESUME MISSION"
+        textscale   0.5
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close pause }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_restart"
+        type        button
+        rect        220 194 200 32
+        text        "RESTART MISSION"
+        textscale   0.5
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close pause ; exec "map_restart" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_settings"
+        type        button
+        rect        220 238 200 32
+        text        "SETTINGS"
+        textscale   0.5
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close pause ; open settings_video }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_leave"
+        type        button
+        rect        220 282 200 32
+        text        "MAIN MENU"
+        textscale   0.5
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "disconnect" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_quit"
+        type        button
+        rect        220 326 200 32
+        text        "QUIT"
+        textscale   0.5
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "quit" }
+        onFocus     { play "ui/focus" }
+    }
+}

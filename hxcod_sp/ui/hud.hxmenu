@@ -1,0 +1,93 @@
+// hxcod_sp/ui/hud.hxmenu
+// Singleplayer HUD overlay — no input focus, always drawn during gameplay
+
+menuDef {
+    name        "hud"
+    rect        0 0 640 480
+    fullscreen  0
+    visible     1
+    hud         1
+
+    itemDef {
+        name        "flash"
+        type        label
+        rect        100 100 440 32
+        text        ""
+        textscale   0.6
+        textalign   center
+        cvar        "ui_flash_text"
+        forecolor   1.0 0.88 0.45 1.0
+    }
+
+    itemDef {
+        name        "trigger_hint"
+        type        label
+        rect        140 300 360 22
+        text        ""
+        textscale   0.45
+        textalign   center
+        cvar        "ui_trigger_use_text"
+        cvarTest    "ui_trigger_use_available"
+        showCvar    "1"
+        forecolor   1.0 1.0 1.0 0.95
+    }
+
+    itemDef {
+        name        "turret_hint"
+        type        label
+        rect        140 324 360 22
+        text        ""
+        textscale   0.45
+        textalign   center
+        cvar        "ui_turret_use_text"
+        cvarTest    "ui_turret_use_available"
+        showCvar    "1"
+        forecolor   1.0 0.92 0.55 0.95
+    }
+
+    itemDef {
+        name        "sp_subtitle"
+        type        label
+        rect        70 388 500 54
+        text        ""
+        textHeight  13
+        textWrap    1
+        textalign   center
+        cvar        "ui_sp_subtitle"
+        forecolor   1.0 0.96 0.78 1.0
+    }
+
+    itemDef {
+        name        "sp_health_cross"
+        type        image
+        rect        488 460 12 12
+        background  "gfx/hud/hud@health_cross.tga"
+        forecolor   1.0 1.0 1.0 1.0
+        cvarTest    "ui_health"
+        hideCvar    "0"
+    }
+
+    itemDef {
+        name        "sp_health_back"
+        type        image
+        rect        501 460 130 12
+        background  "gfx/hud/hud@health_back.tga"
+        forecolor   1.0 1.0 1.0 1.0
+        cvarTest    "ui_health"
+        hideCvar    "0"
+    }
+
+    itemDef {
+        name        "sp_health_bar"
+        type        bar
+        rect        502 461 128 10
+        background  "gfx/hud/hud@health_bar.tga"
+        cvar        "ui_health"
+        min         0
+        max         100
+        forecolor   0.25 0.85 0.25 1.0
+        backcolor   0.18 0.05 0.05 0.55
+        cvarTest    "ui_health"
+        hideCvar    "0"
+    }
+}

@@ -1,0 +1,21 @@
+// hxcod_sp/ui/scoreboard.menu
+// Singleplayer Mission Objectives panel (shown while holding TAB / +scores)
+
+menuDef {
+    name "scoreboard"
+    hud 1
+    visible 0
+    spectatorMode 1
+    rect 96 56 448 320
+    backcolor 0.035 0.04 0.035 0.85
+
+    itemDef { type label rect 16 12 416 24 text "MISSION OBJECTIVES" textHeight 18 textalign center forecolor 1.0 0.86 0.38 1.0 }
+    itemDef { type label rect 20 50 408 24 cvar "ui_sp_obj_0" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 82 408 24 cvar "ui_sp_obj_1" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 114 408 24 cvar "ui_sp_obj_2" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 146 408 24 cvar "ui_sp_obj_3" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 178 408 24 cvar "ui_sp_obj_4" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 210 408 24 cvar "ui_sp_obj_5" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 242 408 24 cvar "ui_sp_obj_6" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+    itemDef { type label rect 20 274 408 24 cvar "ui_sp_obj_7" textHeight 13 textWrap 1 forecolor 0.95 0.95 0.90 1.0 }
+}

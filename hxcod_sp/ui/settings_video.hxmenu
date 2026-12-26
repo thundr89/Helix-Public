@@ -1,0 +1,306 @@
+// basehelix/ui/settings_video.hxmenu
+
+menuDef {
+    name        "settings_video"
+    rect        0 0 640 480
+    fullscreen  1
+    visible     0
+    style       filled
+    backcolor   0.04 0.05 0.07 0.95
+    onESC       { exec "menu_back" }
+
+    itemDef {
+        name        "title"
+        type        label
+        rect        120 22 400 35
+        text        "SETTINGS - VIDEO"
+        textscale   1.0
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+
+    // TABS
+    itemDef {
+        name        "tab_video"
+        type        button
+        rect        140 60 100 24
+        text        "VIDEO"
+        textscale   0.4
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+        backcolor   0.2 0.22 0.28 0.9
+    }
+    itemDef {
+        name        "tab_sound"
+        type        button
+        rect        260 60 100 24
+        text        "SOUND"
+        textscale   0.4
+        textalign   center
+        forecolor   0.6 0.65 0.7 1.0
+        backcolor   0.1 0.12 0.15 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close settings_video ; open settings_sound }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "tab_input"
+        type        button
+        rect        380 60 100 24
+        text        "INPUT"
+        textscale   0.4
+        textalign   center
+        forecolor   0.6 0.65 0.7 1.0
+        backcolor   0.1 0.12 0.15 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close settings_video ; exec "open settings_input" }
+        onFocus     { play "ui/focus" }
+    }
+
+    // VIDEO SETTINGS
+    itemDef {
+        name        "lbl_res"
+        type        label
+        rect        140 120 110 24
+        text        "Resolution"
+        textscale   0.4
+        forecolor   0.85 0.88 0.92 1.0
+    }
+    itemDef {
+        name        "btn_res_prev"
+        type        button
+        rect        260 120 36 24
+        text        "<"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_mode_prev" }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "lbl_vidmode"
+        type        label
+        rect        304 120 150 24
+        cvar        "ui_vidmode"
+        textscale   0.4
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+    itemDef {
+        name        "btn_res_next"
+        type        button
+        rect        462 120 36 24
+        text        ">"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_mode_next" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "lbl_ren"
+        type        label
+        rect        140 156 110 24
+        text        "Renderer"
+        textscale   0.4
+        forecolor   0.85 0.88 0.92 1.0
+    }
+    itemDef {
+        name        "btn_ren_prev"
+        type        button
+        rect        260 156 36 24
+        text        "<"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_renderer_prev" }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "lbl_renderer"
+        type        label
+        rect        304 156 150 24
+        cvar        "ui_renderer"
+        textscale   0.4
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+    itemDef {
+        name        "btn_ren_next"
+        type        button
+        rect        462 156 36 24
+        text        ">"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_renderer_next" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "lbl_gpu"
+        type        label
+        rect        140 192 110 24
+        text        "GPU"
+        textscale   0.4
+        forecolor   0.85 0.88 0.92 1.0
+    }
+    itemDef {
+        name        "btn_gpu_prev"
+        type        button
+        rect        260 192 36 24
+        text        "<"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_gpu_prev" }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "lbl_gpu_val"
+        type        label
+        rect        304 192 150 24
+        cvar        "ui_gpu"
+        textscale   0.36
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+    itemDef {
+        name        "btn_gpu_next"
+        type        button
+        rect        462 192 36 24
+        text        ">"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_gpu_next" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "lbl_vsync"
+        type        label
+        rect        140 228 110 24
+        text        "VSync"
+        textscale   0.4
+        forecolor   0.85 0.88 0.92 1.0
+    }
+    itemDef {
+        name        "btn_vsync_prev"
+        type        button
+        rect        260 228 36 24
+        text        "<"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_vsync_prev" }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "lbl_vsync_val"
+        type        label
+        rect        304 228 150 24
+        cvar        "ui_vsync"
+        textscale   0.4
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+    itemDef {
+        name        "btn_vsync_next"
+        type        button
+        rect        462 228 36 24
+        text        ">"
+        textscale   0.5
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "vid_vsync_next" }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "chk_fs"
+        type        checkbox
+        rect        140 258 180 24
+        text        "Fullscreen"
+        textscale   0.4
+        cvar        "r_fullscreen"
+        forecolor   0.85 0.88 0.92 1.0
+        focuscolor  1.0 0.75 0.2 1.0
+    }
+    itemDef {
+        name        "chk_bl"
+        type        checkbox
+        rect        340 258 200 24
+        text        "Borderless Window"
+        textscale   0.4
+        cvar        "r_borderless"
+        forecolor   0.85 0.88 0.92 1.0
+        focuscolor  1.0 0.75 0.2 1.0
+    }
+
+    itemDef {
+        name        "chk_tonemap"
+        type        checkbox
+        rect        140 288 300 24
+        text        "ACES Tonemapping"
+        textscale   0.4
+        cvar        "r_aces"
+        forecolor   0.85 0.88 0.92 1.0
+        focuscolor  1.0 0.75 0.2 1.0
+    }
+
+    itemDef {
+        name        "chk_falloff"
+        type        checkbox
+        rect        140 318 300 24
+        text        "Physical Light Falloff"
+        textscale   0.4
+        cvar        "r_physical_falloff"
+        forecolor   0.85 0.88 0.92 1.0
+        focuscolor  1.0 0.75 0.2 1.0
+    }
+
+    itemDef {
+        name        "btn_ibl"
+        type        button
+        rect        140 358 200 32
+        text        "Regenerate IBL"
+        textscale   0.4
+        textalign   center
+        forecolor   0.9 0.9 0.9 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "r_regenerate_ibl" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_back"
+        type        button
+        rect        240 415 160 36
+        text        "BACK"
+        textscale   0.6
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "menu_back" }
+        onFocus     { play "ui/focus" }
+    }
+}

@@ -47,6 +47,20 @@ The SDK header is the engine's `include/helix/fs/iasset_plugin.h`. This tree liv
 
 Needs zlib (`find_package(ZLIB)`). Produces `hxfs_wad.dll` / `hxfs_pak.dll` / `hxfs_pk3.dll` / `hxfs_pk4.dll` / `hxfs_iwd.dll` / `hxfs_ff.dll` (Windows) or `.so` (Unix). Copy next to `helix` (or into the game dir). The host searches `{exe_dir}`, `{exe_dir}/{game}`, `{game}`, `.`.
 
+### Call of Duty single-player
+
+Build the single-player asset adapter and server module together:
+
+```sh
+cmake --build build --config Release --target hxfs_cod_sp cod_sgame_sp
+```
+
+The targets deploy the modules, manifest, and Helix menus to
+`${HELIX_ENGINE_BUILD}/hxcod_sp`. Launch the compatible Helix Runtime with
+`helix --game hxcod_sp`. The pack uses a local Call of Duty (2003) installation.
+Set `HELIX_COD_ROOT` to its retail `Main` directory if automatic discovery
+fails. The retail archives are supplied by the player's installation.
+
 WAD lumps are lowercase virtual paths (`maps/e1m1/things`, `textures/conchars`). PAK/PK3/PK4/IWD keep archive paths (`maps/e1m1.bsp`, `images/loadscreen.iwi`), lowercased, `\\` → `/`. PK3, PK4 and IWD share a ZIP reader (store + deflate). FastFiles (`hxfs_ff`) pick a profile from magic + version (LE or BE): extra header size, zlib vs 64KiB raw-deflate blocks, IW3 12-byte vs IW4 16-byte rawfiles. Signed `IWffs100` wrappers are skipped (hashes/RSA not verified). Virtual files: `zone.bin`, `ff.profile`, plus scanned rawfiles (`.gsc`, `.cfg`, …). IW4 inner-zlib rawfiles are inflated on read. Later encrypted CoD FFs (IW5+) are not supported. `read()` returns raw (inflated) bytes.
 
 ---

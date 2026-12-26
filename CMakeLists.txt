@@ -452,16 +452,16 @@ if(WIN32)
     target_compile_definitions(hxfs_cod_sp PRIVATE HXFS_COD_EXPORTS)
 endif()
 hx_deploy_module(hxfs_cod_sp hxcod_sp GAME_ONLY)
-set(HX_COD_SP_CONTENT "${HELIX_ENGINE_INCLUDE}/../hxcod_sp")
-if(EXISTS "${HX_COD_SP_CONTENT}/gameinfo.txt")
-    set_property(TARGET hxfs_cod_sp APPEND PROPERTY LINK_DEPENDS "${HX_COD_SP_CONTENT}/gameinfo.txt")
-    add_custom_command(TARGET hxfs_cod_sp POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${HX_COD_SP_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/hxcod_sp/gameinfo.txt"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${HX_COD_SP_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/hxcod_sp/ui"
-        VERBATIM)
-endif()
+set(HX_COD_SP_CONTENT "${CMAKE_CURRENT_SOURCE_DIR}/hxcod_sp")
+file(GLOB HX_COD_SP_MENUS CONFIGURE_DEPENDS "${HX_COD_SP_CONTENT}/ui/*")
+set_property(TARGET hxfs_cod_sp APPEND PROPERTY LINK_DEPENDS
+    "${HX_COD_SP_CONTENT}/gameinfo.txt" ${HX_COD_SP_MENUS})
+add_custom_command(TARGET hxfs_cod_sp POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${HX_COD_SP_CONTENT}/gameinfo.txt" "${HELIX_ENGINE_BUILD}/hxcod_sp/gameinfo.txt"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${HX_COD_SP_CONTENT}/ui" "${HELIX_ENGINE_BUILD}/hxcod_sp/ui"
+    VERBATIM)
 
 add_library(cod_sgame_sp SHARED
     src/cod/anim/playeranim.c
