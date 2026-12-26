@@ -10,7 +10,9 @@ A Helix Runtime és az eredeti játékfájlok külön szükségesek. A modulok f
 
 ### A kiadás állapota
 
-Windows x64-en az `mp_harbor` indítási próba lefutott. Linux Mint 22.3-on a modulok lefordultak, de két CoD/GSC teszt elbukott. Linuxos játékmenet-próba és online multiplayer playtest még nem készült.
+Jelenleg csak offline, botokkal játszható. Az online többjátékos mód nem támogatott.
+
+Windows x64-en az `mp_harbor` indítási próba lefutott. Linux Mint 22.3-on a modulok lefordultak, de két CoD/GSC teszt elbukott. Linuxos játékmenet-próba még nem készült.
 
 A modulok ingyenes előzetes kiadások, támogatási vagy frissítési vállalás nélkül.
 
@@ -24,6 +26,8 @@ The Helix Runtime and the original game files are required separately. Module so
 
 ### Release status
 
-On Windows x64, the `mp_harbor` startup smoke test completed. On Linux Mint 22.3, the modules built, but two CoD/GSC tests failed. Linux gameplay and online multiplayer have not been playtested.
+Currently playable only offline with bots. Online multiplayer is unsupported.
+
+On Windows x64, the `mp_harbor` startup smoke test completed. On Linux Mint 22.3, the modules built, but two CoD/GSC tests failed. Linux gameplay has not been playtested.
 
 These modules are free previews. Support and updates are not guaranteed.

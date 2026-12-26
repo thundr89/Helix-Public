@@ -10,7 +10,9 @@ A Helix Runtime és az eredeti játékfájlok külön szükségesek. A modulok f
 
 ### A kiadás állapota
 
-Windows x64-en a `de_dust2` indítási próba lefutott. Linux Mint 22.3-on a modulok lefordultak és két célzott CS 1.6 teszt átment. Linuxos játékmenet-próba és online multiplayer playtest még nem készült.
+Jelenleg csak offline, botokkal játszható. Az online többjátékos mód nem támogatott.
+
+Windows x64-en a `de_dust2` indítási próba lefutott. Linux Mint 22.3-on a modulok lefordultak és két célzott CS 1.6 teszt átment. Linuxos játékmenet-próba még nem készült.
 
 A modulok ingyenes előzetes kiadások, támogatási vagy frissítési vállalás nélkül.
 
@@ -24,6 +26,8 @@ The Helix Runtime and the original game files are required separately. Module so
 
 ### Release status
 
-On Windows x64, the `de_dust2` startup smoke test completed. On Linux Mint 22.3, the modules built and two focused CS 1.6 tests passed. Linux gameplay and online multiplayer have not been playtested.
+Currently playable only offline with bots. Online multiplayer is unsupported.
+
+On Windows x64, the `de_dust2` startup smoke test completed. On Linux Mint 22.3, the modules built and two focused CS 1.6 tests passed. Linux gameplay has not been playtested.
 
 These modules are free previews. Support and updates are not guaranteed.
