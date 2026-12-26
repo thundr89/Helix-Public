@@ -8,6 +8,12 @@
 
 A Helix Runtime és az eredeti játékfájlok külön szükségesek. A modulok forrása a [Helix-Public](https://github.com/thundr89/Helix-Public) kiadási tagjén, a licenc a csomag `LICENSE` fájljában érhető el.
 
+### A kiadás állapota
+
+Windows x64-en az `mp_harbor` indítási próba lefutott. Linux Mint 22.3-on a modulok lefordultak, de két CoD/GSC teszt elbukott. Linuxos játékmenet-próba és online multiplayer playtest még nem készült.
+
+A modulok ingyenes előzetes kiadások, támogatási vagy frissítési vállalás nélkül.
+
 ## English
 
 1. Extract the ZIP into the compatible Helix Runtime directory so that `hxcod/gameinfo.txt` is in the `hxcod` folder alongside the executable. Check the release notes for the matching runtime build.
@@ -15,3 +21,9 @@ A Helix Runtime és az eredeti játékfájlok külön szükségesek. A modulok f
 3. Run `helix --game hxcod` from the runtime directory. The default map is `mp_harbor`.
 
 The Helix Runtime and the original game files are required separately. Module source is available at the [Helix-Public](https://github.com/thundr89/Helix-Public) release tag. See the included `LICENSE` file.
+
+### Release status
+
+On Windows x64, the `mp_harbor` startup smoke test completed. On Linux Mint 22.3, the modules built, but two CoD/GSC tests failed. Linux gameplay and online multiplayer have not been playtested.
+
+These modules are free previews. Support and updates are not guaranteed.
