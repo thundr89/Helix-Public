@@ -1,0 +1,30 @@
+menuDef {
+    name "scoreboard"
+    hud 1
+    visible 0
+    spectatorMode 1
+    rect 128 38 384 400
+    backcolor 0.035 0.032 0.029 .83
+    itemDef { type label rect 8 2 240 24 text "@DM_DEATHMATCH" textHeight 17 cvarTest "ui_gametype" showCvar "dm" }
+    itemDef { type label rect 8 27 368 26 text "@DM_KILL_OTHER_PLAYERS" textHeight 11 textWrap 1 cvarTest "ui_gametype" showCvar "dm" }
+    itemDef { type label rect 8 2 240 24 text "@TDM_TEAM_DEATHMATCH" textHeight 17 cvarTest "ui_gametype" showCvar "tdm" }
+    itemDef { type label rect 8 27 368 26 text "@TDM_KILL_AXIS_PLAYERS" textHeight 11 textWrap 1 cvarTest "ui_gametype" showCvar "tdm" }
+    itemDef { type label rect 8 2 240 24 text "@SD_SEARCH_AND_DESTROY" textHeight 17 cvarTest "ui_gametype" showCvar "sd" }
+    itemDef { type label rect 8 27 368 26 text "@SD_OBJ_ATTACKERS" textHeight 11 textWrap 1 cvarTest "ui_gametype" showCvar "sd" }
+    itemDef { type label rect 8 2 240 24 text "@RE_RETRIEVAL" textHeight 17 cvarTest "ui_gametype" showCvar "re" }
+    itemDef { type label rect 8 27 368 26 text "@RE_ATTACKERS_OBJ_TEXT_GENERIC" textHeight 11 textWrap 1 cvarTest "ui_gametype" showCvar "re" }
+    itemDef { type label rect 8 2 240 24 text "@BEL_BEHIND_ENEMY_LINES" textHeight 17 cvarTest "ui_gametype" showCvar "bel" }
+    itemDef { type label rect 8 27 368 26 text "@BEL_SPECTATOR_OBJS" textHeight 11 textWrap 1 cvarTest "ui_gametype" showCvar "bel" }
+    itemDef { type label rect 8 2 240 24 text "@HQ_HEADQUARTERS" textHeight 17 cvarTest "ui_gametype" showCvar "hq" }
+    itemDef { type label rect 8 27 368 26 text "@HQ_OBJ_TEXT" textHeight 11 textWrap 1 cvarTest "ui_gametype" showCvar "hq" }
+    itemDef { type label rect 246 2 130 24 cvar "ui_map_title" textHeight 17 textalign right }
+    itemDef { type label rect 8 25 368 1 backcolor 1 1 1 .25 }
+    itemDef { type label rect 8 55 368 1 backcolor 1 1 1 .25 }
+    itemDef { type label rect 183 57 57 16 text "@CGAME_SB_SCORE" textHeight 12 textalign right }
+    itemDef { type label rect 240 57 74 16 text "@CGAME_SB_DEATHS" textHeight 12 textalign right }
+    itemDef { type label rect 314 57 62 16 text "@CGAME_SB_PING" textHeight 12 textalign right }
+    itemDef { name "scores" type listbox rect 8 74 368 302 feeder "scores" tableColumns 4 175 57 74 62 rowHeight 14 headingHeight 24 decoration 1 textHeight 12 backcolor 0 0 0 0 focuscolor .6 .6 .45 .22 }
+    itemDef { type label rect 8 378 368 1 backcolor 1 1 1 .25 }
+    itemDef { type label rect 8 382 217 14 cvar "ui_hostname" textHeight 10 }
+    itemDef { type label rect 226 382 150 14 cvar "ui_server_address" textHeight 10 textalign right }
+}

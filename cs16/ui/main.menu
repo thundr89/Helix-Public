@@ -1,0 +1,2542 @@
+/* Helix CS16 menus and HUD */
+
+/* ========================================================================= */
+/* 1. IN-GAME HUD WITH NATIVE RADAR                                          */
+/* ========================================================================= */
+menuDef {
+    name "cs16_hud"
+    rect 0 0 640 480
+    visible 1
+    hud 1
+
+    execKey "b" { exec "buymenu" ; }
+    execKey "B" { exec "buymenu" ; }
+    execKey "m" { open "teamselect" ; }
+    execKey "M" { open "teamselect" ; }
+    execKey "z" { open "radio1" ; }
+    execKey "Z" { open "radio1" ; }
+    execKey "x" { open "radio2" ; }
+    execKey "X" { open "radio2" ; }
+    execKey "c" { open "radio3" ; }
+    execKey "C" { open "radio3" ; }
+
+    chatTop 256
+    killIconPrefix "sprites/hud/d_"
+    itemDef {
+        name "hud_radar"
+        type radar
+        roundRadar 1
+        rect 14 14 104 104
+        backcolor 0.04 0.16 0.06 0.55
+        forecolor 0.30 1.00 0.35 0.95
+        decoration 1
+    }
+    /* Fegyvervalto inventory - csak fegyvervaltaskor latszik */
+    itemDef { name "hud_pick1" type label rect 126 41 78 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "1" } decoration 1 }
+    itemDef { name "hud_pick2" type label rect 208 41 68 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "2" } decoration 1 }
+    itemDef { name "hud_pick3" type label rect 280 41 64 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "3" } decoration 1 }
+    itemDef { name "hud_pick4" type label rect 348 41 48 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "4" } decoration 1 }
+    itemDef { name "hud_pick5" type label rect 348 69 48 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "5" } decoration 1 }
+    itemDef { name "hud_pick6" type label rect 348 97 48 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "6" } decoration 1 }
+    itemDef { name "hud_pick7" type label rect 400 41 26 2 style filled backcolor 1 0.81 0.14 1 cvarTest "ui_cs16_pick" showCvar { "7" } decoration 1 }
+    itemDef { name "hud_slot1" type image rect 126 14 78 26 imageContain 1 cvar "ui_cs16_slot1" cvarTest "ui_cs16_inv_show" showCvar { "1" } forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_slot2" type image rect 208 14 68 26 imageContain 1 cvar "ui_cs16_slot2" cvarTest "ui_cs16_inv_show" showCvar { "1" } forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_slot3" type image rect 280 14 64 26 imageContain 1 cvar "ui_cs16_slot3" cvarTest "ui_cs16_inv_show" showCvar { "1" } forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_slot4" type image rect 348 14 48 26 imageContain 1 cvar "ui_cs16_slot4" cvarTest "ui_cs16_inv_show" showCvar { "1" } forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_flash" type image rect 348 42 48 26 imageContain 1 cvar "ui_cs16_flash" cvarTest "ui_cs16_inv_show" showCvar { "1" } forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_smoke" type image rect 348 70 48 26 imageContain 1 cvar "ui_cs16_smoke" cvarTest "ui_cs16_inv_show" showCvar { "1" } forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_slot_c4" type image image "sprites/hud/inv_c4.dds" rect 400 14 26 26 imageContain 1 cvarTest "ui_cs16_inv_show" showCvar { "1" } cvarTest2 "ui_cs16_carrier" showCvar2 { "1" } forecolor 1 1 1 1 decoration 1 }
+
+    /* Bal oldal kozeptajon: Buyzone, C4 / Defuser sprite-ok */
+    itemDef {
+        name "hud_buyzone"
+        type image
+        image "sprites/hud/buyzone.dds"
+        rect 14 176 28 28
+        imageContain 1
+        cvarTest "ui_cs16_buyzone"
+        showCvar { "1" }
+        forecolor 1 1 1 1
+        decoration 1
+    }
+    itemDef {
+        name "hud_carrier"
+        type image
+        image "sprites/hud/c4.dds"
+        rect 14 212 28 28
+        imageContain 1
+        cvarTest "ui_cs16_carrier"
+        showCvar { "1" }
+        forecolor 1 1 1 1
+        decoration 1
+    }
+    itemDef {
+        name "hud_kit"
+        type image
+        image "sprites/hud/defuser.dds"
+        rect 14 212 28 28
+        imageContain 1
+        cvarTest "ui_cs16_kit"
+        showCvar { "1" }
+        forecolor 1 1 1 1
+        decoration 1
+    }
+
+    itemDef {
+        name "hud_status_val"
+        type label
+        rect 14 124 180 18
+        cvar "ui_status"
+        textscale 0.32
+        forecolor 0.35 0.95 0.35 1.0
+        decoration 1
+    }
+
+    itemDef { name "hud_nvg" type label rect 14 146 120 16 text "NVG ACTIVE" textHeight 11 forecolor 0.50 1 0.50 1 cvarTest "ui_cs16_nvg" showCvar { "1" } decoration 1 }
+
+    /* Jobb fent: Flashlight sprite */
+    itemDef {
+        name "hud_flashlight_icon"
+        type image
+        image "sprites/hud/flash_full.dds"
+        rect 590 14 24 24
+        imageContain 1
+        forecolor 1.00 0.78 0.18 0.85
+        decoration 1
+    }
+    itemDef {
+        name "hud_flashlight_beam"
+        type image
+        image "sprites/hud/flash_beam.dds"
+        rect 614 14 12 24
+        imageContain 1
+        cvarTest "ui_cs16_flashlight"
+        showCvar { "1" }
+        forecolor 1.00 0.85 0.30 0.95
+        decoration 1
+    }
+
+    /* Kozepen: Planting / Defusing Progress & Round Winner Banner */
+    itemDef {
+        name "hud_progress_val"
+        type label
+        rect 160 155 320 26
+        cvar "ui_progress"
+        textalign center
+        textscale 0.44
+        forecolor 1.00 0.85 0.20 1.0
+        decoration 1
+    }
+    itemDef {
+        name "hud_progress_bar"
+        type bar
+        rect 220 185 200 10
+        cvar "ui_progress_pct"
+        min 0
+        max 100
+        forecolor 0.95 0.85 0.20 0.90
+        backcolor 0.15 0.15 0.15 0.60
+        style filled
+        decoration 1
+    }
+
+    /* Bal lent: Health es Armor sprite + szam */
+    itemDef {
+        name "hud_health_icon"
+        type image
+        image "sprites/hud/cross.dds"
+        rect 16 446 22 22
+        imageContain 1
+        forecolor 1.00 0.78 0.18 0.90
+        decoration 1
+    }
+    itemDef {
+        name "hud_health_val"
+        type label
+        rect 42 446 56 22
+        cvar "ui_health"
+        textscale 0.46
+        forecolor 0.95 0.72 0.15 1.0
+        decoration 1
+    }
+
+    itemDef {
+        name "hud_armor_icon"
+        type image
+        cvar "ui_cs16_armor_icon"
+        rect 106 446 22 22
+        imageContain 1
+        forecolor 0 0 0 0
+        decoration 1
+    }
+    itemDef {
+        name "hud_armor_val"
+        type label
+        rect 132 446 64 22
+        cvar "ui_cs16_armor"
+        textscale 0.46
+        forecolor 0.95 0.72 0.15 1.0
+        decoration 1
+    }
+
+    /* Kozepen lent: Round Timer sprite + ido */
+    itemDef {
+        name "hud_timer_icon"
+        type image
+        image "sprites/hud/stopwatch.dds"
+        rect 274 446 20 20
+        imageContain 1
+        forecolor 1.00 0.78 0.18 0.90
+        decoration 1
+    }
+    itemDef {
+        name "hud_timer_val"
+        type label
+        rect 298 446 80 22
+        cvar "ui_timer"
+        textscale 0.44
+        forecolor 0.95 0.72 0.15 1.0
+        decoration 1
+    }
+
+    /* Jobb oldal: vasarolt targyak stackje a penz felett */
+    itemDef { name "hud_buy1" type image rect 554 384 68 24 imageContain 1 cvar "ui_cs16_buy1" forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_buy2" type image rect 554 356 68 24 imageContain 1 cvar "ui_cs16_buy2" forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_buy3" type image rect 554 328 68 24 imageContain 1 cvar "ui_cs16_buy3" forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_buy4" type image rect 554 300 68 24 imageContain 1 cvar "ui_cs16_buy4" forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "hud_buy5" type image rect 554 272 68 24 imageContain 1 cvar "ui_cs16_buy5" forecolor 0 0 0 0 decoration 1 }
+
+    /* Jobb lent: Penz ($) es Ammo */
+    itemDef {
+        name "hud_money_val"
+        type label
+        rect 520 418 104 22
+        cvar "ui_money"
+        textscale 0.46
+        forecolor 0.25 0.92 0.25 1.0
+        decoration 1
+    }
+
+    itemDef {
+        name "hud_ammo_val"
+        type label
+        rect 500 446 124 22
+        cvar "ui_ammo"
+        textscale 0.44
+        forecolor 0.95 0.72 0.15 1.0
+        decoration 1
+    }
+
+    itemDef {
+        name "hud_crosshair"
+        type crosshair
+        rect 320 240 0 0
+        cvar "ui_crosshair_spread"
+        forecolor 0.25 1.00 0.25 0.90
+        decoration 1
+    }
+}
+
+menuDef {
+    name "cs16_spectator"
+    rect 0 0 640 480
+    visible 1
+    hud 1
+    spectatorMode 2
+
+    execKey "m" { open "teamselect" ; }
+    execKey "M" { open "teamselect" ; }
+    execKey "c" { exec "spec_menu" ; }
+    execKey "C" { exec "spec_menu" ; }
+
+    itemDef { type label rect 124 400 392 60 backcolor 0.035 0.04 0.035 0.83 cornerRadius 5 borderWidth 1 borderColor 0.60 0.47 0.22 0.80 cvarTest "ui_spectator_hud" showCvar { "1" } decoration 1 }
+    itemDef { type label rect 138 405 364 19 text "Free camera" textalign center textHeight 15 forecolor 1 0.81 0.30 1 cvarTest "ui_spectator_hud" showCvar { "1" } cvarTest2 "ui_spectator_following" showCvar2 { "0" } decoration 1 }
+    itemDef { type label rect 138 405 364 19 cvar "ui_cs16_spectator_target" textalign center textHeight 15 forecolor 1 0.81 0.30 1 cvarTest "ui_spectator_hud" showCvar { "1" } cvarTest2 "ui_spectator_following" showCvar2 { "1" } decoration 1 }
+    itemDef { type label rect 138 428 364 13 text "Fire / secondary fire to cycle players" textalign center textHeight 10 forecolor 0.90 0.85 0.71 1 cvarTest "ui_spectator_hud" showCvar { "1" } cvarTest2 "ui_spectator_follow_allowed" showCvar2 { "1" } decoration 1 }
+    itemDef { type label rect 138 442 364 13 text "Use to return to free camera" textalign center textHeight 10 forecolor 0.90 0.85 0.71 1 cvarTest "ui_spectator_hud" showCvar { "1" } cvarTest2 "ui_spectator_free_allowed" showCvar2 { "1" } decoration 1 }
+}
+
+menuDef {
+    name "cs16_spectator_modes"
+    rect 218 119 204 228
+    visible 0
+    onESC { close "cs16_spectator_modes" ; }
+    itemDef { type label rect 0 0 204 228 backcolor 0.045 0.035 0.02 0.96 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.8 decoration 1 }
+    itemDef { type label rect 16 15 172 23 text "Spectator camera" textHeight 17 forecolor 1 0.81 0.30 1 decoration 1 }
+    itemDef { type button rect 16 47 172 27 text "Chase" textHeight 14 forecolor 1 0.81 0.30 1 focuscolor 1 1 0.8 1 action { exec "spec_mode 1" ; close "cs16_spectator_modes" ; } }
+    itemDef { type button rect 16 80 172 27 text "First person" textHeight 14 forecolor 1 0.81 0.30 1 focuscolor 1 1 0.8 1 action { exec "spec_mode 4" ; close "cs16_spectator_modes" ; } }
+    itemDef { type button rect 16 113 172 27 text "Free camera" textHeight 14 forecolor 1 0.81 0.30 1 focuscolor 1 1 0.8 1 action { exec "spec_mode 3" ; close "cs16_spectator_modes" ; } }
+    itemDef { type button rect 16 146 172 27 text "Map overview" textHeight 14 forecolor 1 0.81 0.30 1 focuscolor 1 1 0.8 1 action { exec "spec_mode 5" ; close "cs16_spectator_modes" ; } }
+    itemDef { type button rect 16 179 172 27 text "Follow from above" textHeight 14 forecolor 1 0.81 0.30 1 focuscolor 1 1 0.8 1 action { exec "spec_mode 6" ; close "cs16_spectator_modes" ; } }
+}
+
+/* ========================================================================= */
+/* 2. SCOREBOARD (TAB KEY)                                                   */
+/* ========================================================================= */
+menuDef {
+    name "scoreboard"
+    rect 50 44 540 380
+    visible 0
+    hud 1
+    spectatorMode 1
+    style filled
+    backcolor 0.05 0.06 0.05 0.88
+
+    itemDef {
+        name "sb_title"
+        type label
+        rect 16 10 260 22
+        text "Counter-Strike 1.6 - Scoreboard"
+        textscale 0.36
+        forecolor 0.98 0.82 0.22 1.0
+        decoration 1
+    }
+    itemDef {
+        name "sb_score_summary"
+        type label
+        rect 300 10 224 22
+        cvar "ui_score"
+        textalign right
+        textscale 0.34
+        forecolor 0.95 0.85 0.30 1.0
+        decoration 1
+    }
+
+    itemDef {
+        name "sb_hdr_name"
+        type label
+        rect 20 36 240 18
+        text "PLAYER"
+        textscale 0.28
+        forecolor 0.85 0.78 0.45 1.0
+        decoration 1
+    }
+    itemDef {
+        name "sb_hdr_score"
+        type label
+        rect 290 36 74 18
+        text "SCORE"
+        textscale 0.28
+        forecolor 0.85 0.78 0.45 1.0
+        decoration 1
+    }
+    itemDef {
+        name "sb_hdr_deaths"
+        type label
+        rect 366 36 74 18
+        text "DEATHS"
+        textscale 0.28
+        forecolor 0.85 0.78 0.45 1.0
+        decoration 1
+    }
+    itemDef {
+        name "sb_hdr_ping"
+        type label
+        rect 442 36 74 18
+        text "PING"
+        textscale 0.28
+        forecolor 0.85 0.78 0.45 1.0
+        decoration 1
+    }
+
+    itemDef {
+        name "sb_list"
+        type listbox
+        rect 14 58 512 308
+        feeder "scores"
+        tableColumns 4 274 76 76 76
+        textscale 0.28
+        forecolor 0.95 0.92 0.82 1.0
+        backcolor 0.08 0.10 0.08 0.65
+        focuscolor 0.28 0.36 0.22 0.85
+        style filled
+        decoration 1
+    }
+}
+
+/* ========================================================================= */
+/* 3. MAIN MENU                                                            */
+/* ========================================================================= */
+menuDef {
+    name "main"
+    rect 0 0 640 480
+    visible 1
+    style filled
+    backcolor 0.045 0.036 0.022 1
+
+    itemDef {
+        name "main_backdrop"
+        type image
+        rect 0 0 640 480
+        image "textures/ui/main_backdrop.jpg"
+        alternateImage "textures/ui/cs16_original_backdrop.tga"
+        cvar "ui_cs16_original_backdrop"
+        forecolor 0.045 0.036 0.022 1
+        decoration 1
+    }
+
+    itemDef {
+        name "main_wordmark"
+        type image
+        rect 37 249 224 35
+        image "resource/game_menu.tga"
+        imageContain 1
+        text "Counter-Strike 1.6"
+        textscale 0.87
+        forecolor 1.0 0.82 0.24 1
+        decoration 1
+    }
+
+    itemDef { name "main_rule" type label rect 37 292 94 1 backcolor 1.0 0.77 0.22 0.64 decoration 1 }
+
+    itemDef {
+        name "btn_newgame"
+        type button
+        rect 37 303 186 26
+        text "New Game"
+        textscale 0.67
+        forecolor 1.0 0.80 0.27 1
+        focuscolor 1.0 0.98 0.83 1
+        focusBorder 0
+        backcolor 0.0 0.0 0.0 0.0
+        action { open "createserver" ; }
+    }
+
+    itemDef {
+        name "btn_findservers"
+        type button
+        rect 37 334 186 26
+        text "Find Servers"
+        textscale 0.67
+        forecolor 1.0 0.80 0.27 1
+        focuscolor 1.0 0.98 0.83 1
+        focusBorder 0
+        backcolor 0.0 0.0 0.0 0.0
+        action { open "serverbrowser" ; }
+    }
+
+    itemDef {
+        name "btn_options"
+        type button
+        rect 37 365 186 26
+        text "Options"
+        textscale 0.67
+        forecolor 1.0 0.80 0.27 1
+        focuscolor 1.0 0.98 0.83 1
+        focusBorder 0
+        backcolor 0.0 0.0 0.0 0.0
+        action { open "cs16_options" ; }
+    }
+
+    itemDef {
+        name "btn_quit"
+        type button
+        rect 37 396 186 26
+        text "Quit"
+        textscale 0.67
+        forecolor 1.0 0.80 0.27 1
+        focuscolor 1.0 0.98 0.83 1
+        focusBorder 0
+        backcolor 0.0 0.0 0.0 0.0
+        action { open "cs16_confirm_quit" ; }
+    }
+}
+
+menuDef {
+    name "cs16_confirm_quit"
+    rect 184 167 272 145
+    fullscreen 1
+    visible 0
+    onESC { close "cs16_confirm_quit" ; }
+
+    itemDef { name "quit_frame" type label rect 0 0 272 145 backcolor 0.055 0.05 0.037 0.91 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+    itemDef { name "quit_title" type label rect 18 15 236 28 text "Quit the game?" textscale 0.61 forecolor 1 0.81 0.30 1 decoration 1 }
+    itemDef { name "quit_cancel" type button rect 18 91 110 30 text "  Cancel" textscale 0.53 forecolor 1 0.81 0.30 1 focuscolor 1 0.97 0.78 1 backcolor 0.20 0.16 0.08 0.52 action { close "cs16_confirm_quit" ; } }
+    itemDef { name "quit_confirm" type button rect 144 91 110 30 text "  Quit" textscale 0.53 forecolor 1 0.81 0.30 1 focuscolor 1 0.97 0.78 1 backcolor 0.20 0.16 0.08 0.52 action { exec "quit" ; } }
+}
+
+/* ========================================================================= */
+/* 4. IN-GAME ESC PAUSE MENU (ui_menu_session = "ingame")                    */
+/* ========================================================================= */
+menuDef {
+    name "ingame"
+    rect 28 105 244 296
+    visible 0
+    ingame 1
+    onESC { close "ingame" ; }
+
+    itemDef { name "panel_frame" type label rect 0 0 244 296 backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+
+    itemDef {
+        name "ig_title"
+        type label
+        rect 12 12 220 28
+        text "Game menu"
+        textscale 0.70
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+    }
+
+    itemDef {
+        name "ig_resume"
+        type button
+        rect 12 43 220 26
+        text "Resume Game (ESC)"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "ingame" ; }
+    }
+
+    itemDef {
+        name "ig_chooseteam"
+        type button
+        rect 12 77 220 26
+        text "Choose Team (M)"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "ingame" ; open "teamselect" ; }
+    }
+
+    itemDef {
+        name "ig_spectate"
+        type button
+        rect 12 111 220 26
+        text "Spectate Match"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "jointeam 6" ; close "ingame" ; }
+    }
+
+    itemDef {
+        name "ig_buy"
+        type button
+        rect 12 145 220 26
+        text "Buy Weapons & Equipment (B)"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "ingame" ; open "buymenu" ; }
+    }
+
+    itemDef {
+        name "ig_changemap"
+        type button
+        rect 12 179 220 26
+        text "New Game / Change Map"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "ingame" ; open "createserver" ; }
+    }
+
+    itemDef {
+        name "ig_options"
+        type button
+        rect 12 213 220 26
+        text "Options"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { open "cs16_options" ; }
+    }
+
+    itemDef {
+        name "ig_disconnect"
+        type button
+        rect 12 247 220 26
+        text "Disconnect to Main Menu"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "ingame" ; exec "disconnect" ; open "main" ; }
+    }
+
+    itemDef {
+        name "ig_quit"
+        type button
+        rect 12 281 220 26
+        text "Quit to Desktop"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "quit" ; }
+    }
+}
+
+/* ========================================================================= */
+/* 5. CREATE SERVER DIALOG (VGUI2 Tabbed Window with Direct Map Listbox)     */
+/* ========================================================================= */
+menuDef {
+    name "createserver"
+    rect 73 56 494 368
+    fullscreen 1
+    visible 0
+    onESC { close "createserver" ; }
+    onOpen { set ui_cs16_create_tab "server" ; }
+
+    itemDef { name "cs_frame" type label rect 0 0 494 368 backcolor 0.079 0.065 0.039 0.94 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+    itemDef { name "cs_title_bar" type label rect 18 12 415 28 text "Create Server" textHeight 18 forecolor 1.00 0.81 0.30 1 decoration 1 }
+
+    itemDef { name "tab_server" type button rect 18 47 102 27 text "Server" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_create_tab "server" ; } }
+    itemDef { name "selected_server" type label rect 19 72 100 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "tab_game" type button rect 123 47 102 27 text "Game" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_create_tab "game" ; } }
+    itemDef { name "selected_game" type label rect 124 72 100 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+
+    itemDef { name "cs_tab_body" type label rect 18 76 458 238 backcolor 0.072 0.058 0.031 0.80 cornerRadius 4 borderWidth 1 borderColor 0.76 0.57 0.20 0.68 decoration 1 }
+    itemDef { name "map_list_label" type label rect 29 88 231 23 text "Map" textHeight 15 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "map_listbox" type listbox rect 29 115 208 182 feeder "maps" cvar "ui_map" textHeight 13 forecolor 1.00 0.81 0.30 1 backcolor 0.16 0.125 0.064 0.85 focuscolor 0.43 0.30 0.09 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "bots_heading" type label rect 258 88 196 23 text "CPU players" textHeight 15 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "bots_enable" type checkbox rect 258 122 195 23 text "Include bots" cvar "bot_enable" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "bot_count_label" type label rect 258 157 108 24 text "Number of bots" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "bot_count" type numericfield rect 375 157 75 24 cvar "bot_quota" maxchars 2 numericRange 1 min 0 max 63 textscale 0.53 forecolor 1.00 0.81 0.30 1 backcolor 0.16 0.125 0.064 0.85 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "bot_difficulty_label" type label rect 258 192 108 24 text "Difficulty" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "bot_difficulty" type multi rect 375 192 75 24 cvar "bot_skill" choices { "low" "Easy" "mid" "Normal" "pro" "Expert" "random" "Random" } textscale 0.53 forecolor 1.00 0.81 0.30 1 backcolor 0.16 0.125 0.064 0.85 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+    itemDef { name "selected_map" type label rect 258 265 195 24 cvar "ui_map" prefix "Selected: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "server" } }
+
+    itemDef { name "server_name_label" type label rect 29 92 185 24 text "Server name" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "server_name" type editfield rect 218 92 236 24 cvar "sv_hostname" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 maxchars 63 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "start_money_label" type label rect 29 128 185 24 text "Starting money" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "start_money" type multi rect 218 128 236 24 cvar "mp_startmoney" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "800" "$800" "2500" "$2500" "5000" "$5000" "16000" "$16000" } cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "freeze_time_label" type label rect 29 164 185 24 text "Freeze time" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "freeze_time" type multi rect 218 164 236 24 cvar "mp_freezetime" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "0 seconds" "3" "3 seconds" "6" "6 seconds" } cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "round_time_label" type label rect 29 200 185 24 text "Round time" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "round_time" type multi rect 218 200 236 24 cvar "mp_roundtime" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "1.75" "1:45" "2" "2 minutes" "3" "3 minutes" "5" "5 minutes" } cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "friendly_fire" type checkbox rect 29 248 180 23 text "Friendly fire" cvar "mp_friendlyfire" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+    itemDef { name "allow_team_change" type checkbox rect 220 248 217 23 text "Allow team switching" cvar "mp_allow_teamchange" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_create_tab" showCvar { "game" } }
+
+    itemDef { name "btn_start" type button rect 275 328 95 26 text "Start" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "map" ; } }
+    itemDef { name "btn_cancel" type button rect 380 328 95 26 text "Cancel" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { close "createserver" ; } }
+}
+
+/* ========================================================================= */
+/* 5.5 MOTD (MESSAGE OF THE DAY) MENU                                        */
+/* ========================================================================= */
+menuDef {
+    name "motd"
+    rect 99 76 442 328
+    visible 0
+    onOpen { close "teamselect" ; }
+    onESC { close "motd" ; open "teamselect" ; }
+
+    execKey "1" { close "motd" ; open "teamselect" ; }
+    execKey " " { close "motd" ; open "teamselect" ; }
+    execKey "\r" { close "motd" ; open "teamselect" ; }
+
+    itemDef { name "panel_frame" type label rect 0 0 442 328 backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+
+    itemDef {
+        name "motd_title"
+        type label
+        rect 18 12 403 34
+        text "  Message of the Day"
+        textscale 0.73
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+    }
+
+    itemDef { name "motd_body" type label rect 18 58 406 198 backcolor 0.02 0.016 0.008 0.68 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.66 decoration 1 }
+    itemDef { name "motd_text" type label rect 38 81 366 150 cvar "ui_cs16_motd" textwrap 1 textHeight 14 forecolor 0.98 0.91 0.73 1 decoration 1 }
+
+    itemDef {
+        name "motd_btn_ok"
+        type button
+        rect 301 277 122 30
+        text "Continue"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "motd" ; open "teamselect" ; }
+    }
+}
+
+/* ========================================================================= */
+/* 6. TEAM SELECT MENU (M KEY)                                               */
+/* ========================================================================= */
+menuDef {
+    name "teamselect"
+    rect 87 80 466 320
+    visible 0
+    onOpen { close "motd" ; }
+    onESC { close "teamselect" ; }
+
+    execKey "1" { close "teamselect" ; open "classselect_t" ; exec "jointeam 1" ; }
+    execKey "2" { close "teamselect" ; open "classselect_ct" ; exec "jointeam 2" ; }
+    execKey "5" { exec "jointeam 5" ; close "teamselect" ; }
+    execKey "6" { exec "jointeam 6" ; close "teamselect" ; }
+    execKey "0" { close "teamselect" ; }
+
+    itemDef { name "panel_frame" type label rect 0 0 466 320 backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+
+    itemDef { name "briefing_well" type label rect 226 54 222 209 backcolor 0.08 0.068 0.039 0.68 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 }
+    itemDef { name "briefing_title" type label rect 239 67 194 24 text "Mission briefing" textscale 0.61 forecolor 1.00 0.81 0.30 1.0 decoration 1 }
+    itemDef { name "briefing_bomb" type label rect 239 106 194 133 text "Terrorists plant the C4 at either bombsite. Counter-Terrorists defend the sites and defuse any planted bomb." textwrap 1 textscale 0.51 forecolor 1.00 0.81 0.30 1.0 cvarTest "ui_cs16_mode" hideCvar { "CS" "AS" "ES" } decoration 1 }
+    itemDef { name "briefing_hostages" type label rect 239 106 194 133 text "Counter-Terrorists escort the hostages to the rescue zone. Terrorists prevent their rescue." textwrap 1 textscale 0.51 forecolor 1.00 0.81 0.30 1.0 cvarTest "ui_cs16_mode" showCvar { "CS" } decoration 1 }
+    itemDef { name "briefing_vip" type label rect 239 106 194 133 text "Counter-Terrorists escort the VIP to the extraction zone. Terrorists stop the VIP from escaping." textwrap 1 textscale 0.51 forecolor 1.00 0.81 0.30 1.0 cvarTest "ui_cs16_mode" showCvar { "AS" } decoration 1 }
+    itemDef { name "briefing_escape" type label rect 239 106 194 133 text "Terrorists must reach the escape zone. Counter-Terrorists must stop them." textwrap 1 textscale 0.51 forecolor 1.00 0.81 0.30 1.0 cvarTest "ui_cs16_mode" showCvar { "ES" } decoration 1 }
+
+    itemDef {
+        name "ts_title"
+        type label
+        rect 18 12 420 30
+        text "Choose a team"
+        textscale 0.76
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+    }
+
+    itemDef {
+        name "ts_btn_t"
+        type button
+        rect 18 58 188 30
+        text "  1. Terrorists"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "teamselect" ; open "classselect_t" ; exec "jointeam 1" ; }
+    }
+
+    itemDef {
+        name "ts_btn_ct"
+        type button
+        rect 18 100 188 30
+        text "  2. Counter-Terrorists"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "teamselect" ; open "classselect_ct" ; exec "jointeam 2" ; }
+    }
+
+    itemDef {
+        name "ts_btn_auto"
+        type button
+        rect 18 159 188 29
+        text "  5. Auto-assign"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "jointeam 5" ; close "teamselect" ; }
+    }
+
+    itemDef {
+        name "ts_btn_spec"
+        type button
+        rect 18 197 188 29
+        text "  6. Spectate"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "jointeam 6" ; close "teamselect" ; }
+    }
+
+    itemDef {
+        name "ts_btn_cancel"
+        type button
+        rect 18 277 105 25
+        text "  0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        style filled
+        action { close "teamselect" ; }
+    }
+}
+
+/* ========================================================================= */
+/* 7. TERRORIST SKIN SELECTION (classselect_t)                               */
+/* ========================================================================= */
+menuDef {
+    name "classselect_t"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "classselect_t" ; }
+
+    execKey "1" { exec "joinclass 1" ; close "classselect_t" ; }
+    execKey "2" { exec "joinclass 2" ; close "classselect_t" ; }
+    execKey "3" { exec "joinclass 3" ; close "classselect_t" ; }
+    execKey "4" { exec "joinclass 4" ; close "classselect_t" ; }
+    execKey "5" { exec "joinclass 5" ; close "classselect_t" ; }
+
+    itemDef { name "panel_frame" type label rect 0 0 466 330 backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 }
+
+    itemDef {
+        name "cst_title"
+        type label
+        rect 18 12 300 30
+        text "Choose appearance"
+        textscale 0.73
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+    }
+
+    itemDef {
+        name "cst_1"
+        type button
+        rect 18 56 188 29
+        text "  1. Phoenix Connexion"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/terror.tga" ; set ui_cs16_preview_title "Phoenix Connexion" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 1" ; close "classselect_t" ; }
+    }
+
+    itemDef {
+        name "cst_2"
+        type button
+        rect 18 93 188 29
+        text "  2. Elite Crew"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/leet.tga" ; set ui_cs16_preview_title "Elite Crew" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 2" ; close "classselect_t" ; }
+    }
+
+    itemDef {
+        name "cst_3"
+        type button
+        rect 18 130 188 29
+        text "  3. Arctic Avengers"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/arctic.tga" ; set ui_cs16_preview_title "Arctic Avengers" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 3" ; close "classselect_t" ; }
+    }
+
+    itemDef {
+        name "cst_4"
+        type button
+        rect 18 167 188 29
+        text "  4. Guerilla Warfare"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/guerilla.tga" ; set ui_cs16_preview_title "Guerilla Warfare" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 4" ; close "classselect_t" ; }
+    }
+
+    itemDef {
+        name "cst_5"
+        type button
+        rect 18 204 188 29
+        text "  5. Auto-select"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/t_random.tga" ; set ui_cs16_preview_title "Auto-select" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 5" ; close "classselect_t" ; }
+    }
+
+    itemDef {
+        name "cst_cancel"
+        type button
+        rect 18 289 105 26
+        text "0. Cancel"
+        textscale 0.52
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "classselect_t" ; }
+    }
+}
+
+/* ========================================================================= */
+/* 8. COUNTER-TERRORIST SKIN SELECTION (classselect_ct)                      */
+/* ========================================================================= */
+menuDef {
+    name "classselect_ct"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "classselect_ct" ; }
+
+    execKey "1" { exec "joinclass 1" ; close "classselect_ct" ; }
+    execKey "2" { exec "joinclass 2" ; close "classselect_ct" ; }
+    execKey "3" { exec "joinclass 3" ; close "classselect_ct" ; }
+    execKey "4" { exec "joinclass 4" ; close "classselect_ct" ; }
+    execKey "5" { exec "joinclass 5" ; close "classselect_ct" ; }
+
+    itemDef { name "panel_frame" type label rect 0 0 466 330 backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 }
+
+    itemDef {
+        name "csct_title"
+        type label
+        rect 18 12 300 30
+        text "Choose appearance"
+        textscale 0.73
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+    }
+
+    itemDef {
+        name "csct_1"
+        type button
+        rect 18 56 188 29
+        text "  1. SEAL Team 6"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/urban.tga" ; set ui_cs16_preview_title "SEAL Team 6" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 1" ; close "classselect_ct" ; }
+    }
+
+    itemDef {
+        name "csct_2"
+        type button
+        rect 18 93 188 29
+        text "  2. GSG-9"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/gsg9.tga" ; set ui_cs16_preview_title "GSG-9" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 2" ; close "classselect_ct" ; }
+    }
+
+    itemDef {
+        name "csct_3"
+        type button
+        rect 18 130 188 29
+        text "  3. SAS"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/sas.tga" ; set ui_cs16_preview_title "SAS" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 3" ; close "classselect_ct" ; }
+    }
+
+    itemDef {
+        name "csct_4"
+        type button
+        rect 18 167 188 29
+        text "  4. GIGN"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/gign.tga" ; set ui_cs16_preview_title "GIGN" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 4" ; close "classselect_ct" ; }
+    }
+
+    itemDef {
+        name "csct_5"
+        type button
+        rect 18 204 188 29
+        text "  5. Auto-select"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/ct_random.tga" ; set ui_cs16_preview_title "Auto-select" ; set ui_cs16_preview_detail "" ; }
+        action { exec "joinclass 5" ; close "classselect_ct" ; }
+    }
+
+    itemDef {
+        name "csct_cancel"
+        type button
+        rect 18 289 105 26
+        text "0. Cancel"
+        textscale 0.52
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "classselect_ct" ; }
+    }
+}
+
+/* ========================================================================= */
+/* 9. BUY MENU (B KEY Ă˘â‚¬â€ť "buymenu")                                           */
+/* ========================================================================= */
+menuDef {
+    name "buymenu"
+    rect 101 54 438 368
+    visible 0
+    onESC { close "buymenu" ; }
+    execKey "1" { exec "cs16_menu buymenu 1" ; }
+    execKey "2" { exec "cs16_menu buymenu 2" ; }
+    execKey "3" { exec "cs16_menu buymenu 3" ; }
+    execKey "4" { exec "cs16_menu buymenu 4" ; }
+    execKey "5" { exec "cs16_menu buymenu 5" ; }
+    execKey "6" { exec "cs16_menu buymenu 6" ; }
+    execKey "7" { exec "cs16_menu buymenu 7" ; }
+    execKey "8" { exec "cs16_menu buymenu 8" ; }
+    execKey "," { exec "cs16_menu buymenu ," ; }
+    execKey "." { exec "cs16_menu buymenu ." ; }
+    execKey "a" { exec "cs16_menu buymenu a" ; }
+    execKey "A" { exec "cs16_menu buymenu A" ; }
+    execKey "r" { exec "cs16_menu buymenu r" ; }
+    execKey "R" { exec "cs16_menu buymenu R" ; }
+    execKey "0" { exec "cs16_menu buymenu 0" ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 438 368 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef {
+        name "bm_title"
+        type label
+        rect 18 12 220 30
+        text "  Buy Item"
+        textscale 0.75
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef { name "quick_buy_well" type label rect 222 50 204 224 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "bm_funds_lbl"
+        type label
+        rect 239 62 72 25
+        text "Funds:"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_funds_val"
+        type label
+        rect 313 62 102 25
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+
+    itemDef {
+        name "bm_cat_1"
+        type button
+        rect 18 55 185 28
+        text "  1  Pistols"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; open "buy_pistols" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_2"
+        type button
+        rect 18 89 185 28
+        text "  2  Shotguns"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; open "buy_shotguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_3"
+        type button
+        rect 18 123 185 28
+        text "  3  SMGs"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; open "buy_smgs" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_4"
+        type button
+        rect 18 157 185 28
+        text "  4  Rifles"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; open "buy_rifles" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_5"
+        type button
+        rect 18 191 185 28
+        text "  5  Machine Guns"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; open "buy_machineguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_6"
+        type button
+        rect 18 225 185 28
+        text "  6  Primary Ammo"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "buy primammo" ; close "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_7"
+        type button
+        rect 18 259 185 28
+        text "  7  Secondary Ammo"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "buy secammo" ; close "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bm_cat_8"
+        type button
+        rect 18 293 185 28
+        text "  8  Equipment"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; open "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef {
+        name "buy_autobuy_btn"
+        type button
+        rect 232 120 184 29
+        text "  A  Auto-Buy"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "buy autobuy" ; close "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "buy_rebuy_btn"
+        type button
+        rect 232 160 184 29
+        text "  R  Rebuy"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { exec "buy rebuy" ; close "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "buy_close_btn"
+        type button
+        rect 301 316 115 28
+        text "  0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        action { close "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -77 48 370 22 text "Buy Item" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_1" type label rect -77 74 350 17 text "1. Handguns" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_2" type label rect -77 92 350 17 text "2. Shotguns" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_3" type label rect -77 111 350 17 text "3. Sub-Machine Guns" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_4" type label rect -77 129 350 17 text "4. Rifles" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_5" type label rect -77 147 350 17 text "5. Machine Guns" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_6" type label rect -77 170 350 17 text "6. Primary Weapon Ammo (,)  $60" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_7" type label rect -77 189 350 17 text "7. Secondary Weapon Ammo (.)  $50" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bm_cat_8" type label rect -77 212 350 17 text "8. Equipment" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_buy_autobuy_btn" type label rect -77 240 350 17 text "A. Auto-Buy" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_buy_rebuy_btn" type label rect 65 240 350 17 text "R. Re-Buy Previous" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_buy_close_btn" type label rect -77 266 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* --- 1. HANDGUNS SUBMENU (B -> 1) --- */
+menuDef {
+    name "buy_pistols"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "buy_pistols" ; }
+    execKey "1" { exec "cs16_menu buy_pistols 1" ; }
+    execKey "2" { exec "cs16_menu buy_pistols 2" ; }
+    execKey "3" { exec "cs16_menu buy_pistols 3" ; }
+    execKey "4" { exec "cs16_menu buy_pistols 4" ; }
+    execKey "5" { exec "cs16_menu buy_pistols 5" ; }
+    execKey "9" { exec "cs16_menu buy_pistols 9" ; }
+    execKey "0" { exec "cs16_menu buy_pistols 0" ; }
+    execKey "," { exec "cs16_menu buy_pistols ," ; }
+    execKey "." { exec "cs16_menu buy_pistols ." ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 466 330 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "bp_title"
+        type label
+        rect 18 12 260 32
+        text "  Buy Handgun (Secondary)"
+        textscale 0.6
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_funds"
+        type label
+        rect 355 17 94 24
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_1"
+        type button
+        rect 18 56 188 29
+        text "  1. Glock 18"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/glock18.tga" ; set ui_cs16_preview_title "Glock 18" ; set ui_cs16_preview_detail "$400" ; }
+        action { exec "buy glock" ; close "buy_pistols" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_2"
+        type button
+        rect 18 91 188 29
+        text "  2. USP .45"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/usp45.tga" ; set ui_cs16_preview_title "USP .45" ; set ui_cs16_preview_detail "$500" ; }
+        action { exec "buy usp" ; close "buy_pistols" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_3"
+        type button
+        rect 18 126 188 29
+        text "  3. P228"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/p228.tga" ; set ui_cs16_preview_title "P228" ; set ui_cs16_preview_detail "$600" ; }
+        action { exec "buy p228" ; close "buy_pistols" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_4"
+        type button
+        rect 18 161 188 29
+        text "  4. Desert Eagle"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/deserteagle.tga" ; set ui_cs16_preview_title "Desert Eagle" ; set ui_cs16_preview_detail "$650" ; }
+        action { exec "buy deagle" ; close "buy_pistols" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_5_t"
+        type button
+        rect 18 196 188 29
+        text "  5. Dual Elites"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/elites.tga" ; set ui_cs16_preview_title "Dual Elites" ; set ui_cs16_preview_detail "$800" ; }
+        action { exec "buy elites" ; close "buy_pistols" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "bp_5_ct"
+        type button
+        rect 18 196 188 29
+        text "  5. Five-SeveN"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/fiveseven.tga" ; set ui_cs16_preview_title "Five-SeveN" ; set ui_cs16_preview_detail "$750" ; }
+        action { exec "buy fiveseven" ; close "buy_pistols" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "bp_back"
+        type button
+        rect 18 289 105 25
+        text "9. Back"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_pistols" ; open "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bp_close"
+        type button
+        rect 343 289 105 25
+        text "0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_pistols" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -63 27 370 22 text "Buy Handgun (Secondary)" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bp_1" type label rect -63 53 350 17 text "1. 9x19mm Sidearm (Glock-18)  $400" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bp_2" type label rect -63 74 350 17 text "2. K&M .45 Tactical (USP)  $500" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bp_3" type label rect -63 94 350 17 text "3. 228 Compact (P228)  $600" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bp_4" type label rect -63 115 350 17 text "4. Night Hawk .50C (Deagle)  $650" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bp_5_t" type label rect -63 136 350 17 text "5. .40 Dual Elites  $800" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_bp_5_ct" type label rect -63 136 350 17 text "5. ES Five-SeveN  $750" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_bp_back" type label rect -63 169 350 17 text "9. Back" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bp_close" type label rect 37 169 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* --- 2. SHOTGUNS SUBMENU (B -> 2) --- */
+menuDef {
+    name "buy_shotguns"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "buy_shotguns" ; }
+    execKey "1" { exec "cs16_menu buy_shotguns 1" ; }
+    execKey "2" { exec "cs16_menu buy_shotguns 2" ; }
+    execKey "9" { exec "cs16_menu buy_shotguns 9" ; }
+    execKey "0" { exec "cs16_menu buy_shotguns 0" ; }
+    execKey "," { exec "cs16_menu buy_shotguns ," ; }
+    execKey "." { exec "cs16_menu buy_shotguns ." ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 466 330 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "bsg_title"
+        type label
+        rect 18 12 260 32
+        text "  Buy Shotgun (Primary)"
+        textscale 0.6
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsg_funds"
+        type label
+        rect 355 17 94 24
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsg_1"
+        type button
+        rect 18 56 188 29
+        text "  1. M3 Super 90"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/m3.tga" ; set ui_cs16_preview_title "M3 Super 90" ; set ui_cs16_preview_detail "$1700" ; }
+        action { exec "buy m3" ; close "buy_shotguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsg_2"
+        type button
+        rect 18 91 188 29
+        text "  2. XM1014"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/xm1014.tga" ; set ui_cs16_preview_title "XM1014" ; set ui_cs16_preview_detail "$3000" ; }
+        action { exec "buy xm1014" ; close "buy_shotguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsg_back"
+        type button
+        rect 18 289 105 25
+        text "9. Back"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_shotguns" ; open "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsg_close"
+        type button
+        rect 343 289 105 25
+        text "0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_shotguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -63 27 370 22 text "Buy Shotgun (Primary)" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsg_1" type label rect -63 53 350 17 text "1. Leone 12 Gauge Super (M3)  $1700" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsg_2" type label rect -63 74 350 17 text "2. Leone YG1265 Auto (XM1014)  $3000" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsg_back" type label rect -63 112 350 17 text "9. Back" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsg_close" type label rect 37 112 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* --- 3. SUB-MACHINE GUNS SUBMENU (B -> 3) --- */
+menuDef {
+    name "buy_smgs"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "buy_smgs" ; }
+    execKey "1" { exec "cs16_menu buy_smgs 1" ; }
+    execKey "2" { exec "cs16_menu buy_smgs 2" ; }
+    execKey "3" { exec "cs16_menu buy_smgs 3" ; }
+    execKey "4" { exec "cs16_menu buy_smgs 4" ; }
+    execKey "9" { exec "cs16_menu buy_smgs 9" ; }
+    execKey "0" { exec "cs16_menu buy_smgs 0" ; }
+    execKey "," { exec "cs16_menu buy_smgs ," ; }
+    execKey "." { exec "cs16_menu buy_smgs ." ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 466 330 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "bsmg_title"
+        type label
+        rect 18 12 260 32
+        text "  Buy Sub-Machine Gun (Primary)"
+        textscale 0.6
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsmg_funds"
+        type label
+        rect 355 17 94 24
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsmg_1_t"
+        type button
+        rect 18 56 188 29
+        text "  1. MAC-10"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/mac10.tga" ; set ui_cs16_preview_title "MAC-10" ; set ui_cs16_preview_detail "$1400" ; }
+        action { exec "buy mac10" ; close "buy_smgs" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "bsmg_1_ct"
+        type button
+        rect 18 56 188 29
+        text "  1. TMP"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/tmp.tga" ; set ui_cs16_preview_title "TMP" ; set ui_cs16_preview_detail "$1250" ; }
+        action { exec "buy tmp" ; close "buy_smgs" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "bsmg_2"
+        type button
+        rect 18 91 188 29
+        text "  2. MP5"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/mp5.tga" ; set ui_cs16_preview_title "MP5" ; set ui_cs16_preview_detail "$1500" ; }
+        action { exec "buy mp5" ; close "buy_smgs" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsmg_3"
+        type button
+        rect 18 126 188 29
+        text "  3. UMP45"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/ump45.tga" ; set ui_cs16_preview_title "UMP45" ; set ui_cs16_preview_detail "$1700" ; }
+        action { exec "buy ump45" ; close "buy_smgs" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsmg_4"
+        type button
+        rect 18 161 188 29
+        text "  4. P90"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/p90.tga" ; set ui_cs16_preview_title "P90" ; set ui_cs16_preview_detail "$2350" ; }
+        action { exec "buy p90" ; close "buy_smgs" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsmg_back"
+        type button
+        rect 18 289 105 25
+        text "9. Back"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_smgs" ; open "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bsmg_close"
+        type button
+        rect 343 289 105 25
+        text "0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_smgs" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -63 27 370 22 text "Buy Sub-Machine Gun (Primary)" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_1_t" type label rect -63 53 350 17 text "1. Ingram MAC-10  $1400" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_1_ct" type label rect -63 53 350 17 text "1. Schmidt Machine Pistol (TMP)  $1250" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_2" type label rect -63 74 350 17 text "2. K&M Sub-Machine Gun (MP5)  $1500" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_3" type label rect -63 94 350 17 text "3. K&M UMP45  $1700" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_4" type label rect -63 115 350 17 text "4. ES C90 (P90)  $2350" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_back" type label rect -63 151 350 17 text "9. Back" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bsmg_close" type label rect 37 151 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* --- 4. RIFLES & SNIPERS SUBMENU (B -> 4) --- */
+menuDef {
+    name "buy_rifles"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "buy_rifles" ; }
+    execKey "1" { exec "cs16_menu buy_rifles 1" ; }
+    execKey "2" { exec "cs16_menu buy_rifles 2" ; }
+    execKey "3" { exec "cs16_menu buy_rifles 3" ; }
+    execKey "4" { exec "cs16_menu buy_rifles 4" ; }
+    execKey "5" { exec "cs16_menu buy_rifles 5" ; }
+    execKey "6" { exec "cs16_menu buy_rifles 6" ; }
+    execKey "9" { exec "cs16_menu buy_rifles 9" ; }
+    execKey "0" { exec "cs16_menu buy_rifles 0" ; }
+    execKey "," { exec "cs16_menu buy_rifles ," ; }
+    execKey "." { exec "cs16_menu buy_rifles ." ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 466 330 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "br_title"
+        type label
+        rect 18 12 260 32
+        text "  Buy Rifle / Sniper (Primary)"
+        textscale 0.6
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "br_funds"
+        type label
+        rect 355 17 94 24
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    /* Terrorist Rifles (1..6) */
+    itemDef {
+        name "br_t_1"
+        type button
+        rect 18 56 188 29
+        text "  1. Galil"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/galil.tga" ; set ui_cs16_preview_title "Galil" ; set ui_cs16_preview_detail "$2000" ; }
+        action { exec "buy galil" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_t_2"
+        type button
+        rect 18 91 188 29
+        text "  2. AK-47"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/ak47.tga" ; set ui_cs16_preview_title "AK-47" ; set ui_cs16_preview_detail "$2500" ; }
+        action { exec "buy ak47" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_t_3"
+        type button
+        rect 18 126 188 29
+        text "  3. Scout"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/scout.tga" ; set ui_cs16_preview_title "Scout" ; set ui_cs16_preview_detail "$2750" ; }
+        action { exec "buy scout" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_t_4"
+        type button
+        rect 18 161 188 29
+        text "  4. SG 552"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/sg552.tga" ; set ui_cs16_preview_title "SG 552" ; set ui_cs16_preview_detail "$3500" ; }
+        action { exec "buy sg552" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_t_5"
+        type button
+        rect 18 196 188 29
+        text "  5. AWP"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/awp.tga" ; set ui_cs16_preview_title "AWP" ; set ui_cs16_preview_detail "$4750" ; }
+        action { exec "buy awp" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_t_6"
+        type button
+        rect 18 231 188 29
+        text "  6. G3SG1"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        showCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/g3sg1.tga" ; set ui_cs16_preview_title "G3SG1" ; set ui_cs16_preview_detail "$5000" ; }
+        action { exec "buy g3sg1" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+
+    /* Counter-Terrorist Rifles (1..6) */
+    itemDef {
+        name "br_ct_1"
+        type button
+        rect 18 56 188 29
+        text "  1. FAMAS"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/famas.tga" ; set ui_cs16_preview_title "FAMAS" ; set ui_cs16_preview_detail "$2250" ; }
+        action { exec "buy famas" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_ct_2"
+        type button
+        rect 18 91 188 29
+        text "  2. Scout"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/scout.tga" ; set ui_cs16_preview_title "Scout" ; set ui_cs16_preview_detail "$2750" ; }
+        action { exec "buy scout" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_ct_3"
+        type button
+        rect 18 126 188 29
+        text "  3. M4A1"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/m4a1.tga" ; set ui_cs16_preview_title "M4A1" ; set ui_cs16_preview_detail "$3100" ; }
+        action { exec "buy m4a1" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_ct_4"
+        type button
+        rect 18 161 188 29
+        text "  4. AUG"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/aug.tga" ; set ui_cs16_preview_title "AUG" ; set ui_cs16_preview_detail "$3500" ; }
+        action { exec "buy aug" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_ct_5"
+        type button
+        rect 18 196 188 29
+        text "  5. SG 550"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/sg550.tga" ; set ui_cs16_preview_title "SG 550" ; set ui_cs16_preview_detail "$4200" ; }
+        action { exec "buy sg550" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef {
+        name "br_ct_6"
+        type button
+        rect 18 231 188 29
+        text "  6. AWP"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/awp.tga" ; set ui_cs16_preview_title "AWP" ; set ui_cs16_preview_detail "$4750" ; }
+        action { exec "buy awp" ; close "buy_rifles" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+
+    itemDef {
+        name "br_back"
+        type button
+        rect 18 289 105 25
+        text "9. Back"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_rifles" ; open "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "br_close"
+        type button
+        rect 343 289 105 25
+        text "0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_rifles" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -63 27 370 22 text "Buy Rifle / Sniper (Primary)" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_br_t_1" type label rect -63 53 350 17 text "1. IDF Defender (Galil)  $2000" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_t_2" type label rect -63 74 350 17 text "2. CV-47 Kalashnikov (AK-47)  $2500" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_t_3" type label rect -63 94 350 17 text "3. Schmidt Scout Sniper  $2750" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_t_4" type label rect -63 115 350 17 text "4. Krieg 552 Commando (SG-552)  $3500" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_t_5" type label rect -63 136 350 17 text "5. Magnum Sniper Rifle (AWP)  $4750" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_t_6" type label rect -63 157 350 17 text "6. D3/AU-1 Auto-Sniper (G3SG1)  $5000" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" showCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_ct_1" type label rect -63 53 350 17 text "1. Clarion 5.56 (FAMAS)  $2250" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_ct_2" type label rect -63 74 350 17 text "2. Schmidt Scout Sniper  $2750" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_ct_3" type label rect -63 94 350 17 text "3. Maverick M4A1 Carbine  $3100" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_ct_4" type label rect -63 115 350 17 text "4. Bullpup (AUG)  $3500" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_ct_5" type label rect -63 136 350 17 text "5. Krieg 550 Commando (SG-550)  $4200" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_ct_6" type label rect -63 157 350 17 text "6. Magnum Sniper Rifle (AWP)  $4750" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_br_back" type label rect -63 192 350 17 text "9. Back" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_br_close" type label rect 37 192 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* --- 5. MACHINE GUNS SUBMENU (B -> 5) --- */
+menuDef {
+    name "buy_machineguns"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "buy_machineguns" ; }
+    execKey "1" { exec "cs16_menu buy_machineguns 1" ; }
+    execKey "9" { exec "cs16_menu buy_machineguns 9" ; }
+    execKey "0" { exec "cs16_menu buy_machineguns 0" ; }
+    execKey "," { exec "cs16_menu buy_machineguns ," ; }
+    execKey "." { exec "cs16_menu buy_machineguns ." ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 466 330 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "bmg_title"
+        type label
+        rect 18 12 260 32
+        text "  Buy Machine Gun (Primary)"
+        textscale 0.6
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bmg_funds"
+        type label
+        rect 355 17 94 24
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bmg_1"
+        type button
+        rect 18 56 188 29
+        text "  1. M249"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/m249.tga" ; set ui_cs16_preview_title "M249" ; set ui_cs16_preview_detail "$5750" ; }
+        action { exec "buy m249" ; close "buy_machineguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bmg_back"
+        type button
+        rect 18 289 105 25
+        text "9. Back"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_machineguns" ; open "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "bmg_close"
+        type button
+        rect 343 289 105 25
+        text "0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_machineguns" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -63 27 370 22 text "Buy Machine Gun (Primary)" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bmg_1" type label rect -63 53 350 17 text "1. ES M249 Para  $5750" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bmg_back" type label rect -63 93 350 17 text "9. Back" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_bmg_close" type label rect 37 93 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* --- 8. EQUIPMENT SUBMENU (B -> 8) --- */
+menuDef {
+    name "buy_equip"
+    rect 87 75 466 330
+    visible 0
+    initialFocusAction 1
+    onESC { close "buy_equip" ; }
+    execKey "1" { exec "cs16_menu buy_equip 1" ; }
+    execKey "2" { exec "cs16_menu buy_equip 2" ; }
+    execKey "3" { exec "cs16_menu buy_equip 3" ; }
+    execKey "4" { exec "cs16_menu buy_equip 4" ; }
+    execKey "5" { exec "cs16_menu buy_equip 5" ; }
+    execKey "6" { exec "cs16_menu buy_equip 6" ; }
+    execKey "8" { exec "cs16_menu buy_equip 8" ; }
+    execKey "9" { exec "cs16_menu buy_equip 9" ; }
+    execKey "0" { exec "cs16_menu buy_equip 0" ; }
+    execKey "," { exec "cs16_menu buy_equip ," ; }
+    execKey "." { exec "cs16_menu buy_equip ." ; }
+
+    itemDef { name "buy_panel" type label rect 0 0 466 330 style filled backcolor 0.055 0.05 0.037 0.63 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_well" type label rect 226 56 224 213 backcolor 0.08 0.068 0.039 0.62 cornerRadius 5 borderWidth 1 borderColor 0.76 0.56 0.18 0.72 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_image" type image rect 238 62 200 157 cvar "ui_cs16_preview_image" imageContain 1 forecolor 0 0 0 0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_title" type label rect 235 223 206 23 cvar "ui_cs16_preview_title" textalign center textscale 0.55 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+    itemDef { name "preview_detail" type label rect 235 245 206 22 cvar "ui_cs16_preview_detail" textalign center textscale 0.47 forecolor 1.00 0.81 0.30 1.0 decoration 1 cvarTest "ui_cs16_buy_style" hideCvar { "1" } }
+
+    itemDef {
+        name "beq_title"
+        type label
+        rect 18 12 260 32
+        text "  Buy Equipment"
+        textscale 0.6
+        forecolor 1.00 0.81 0.30 1.0
+        style filled
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_funds"
+        type label
+        rect 355 17 94 24
+        cvar "ui_money"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        decoration 1
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_1"
+        type button
+        rect 18 56 188 29
+        text "  1. Kevlar"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/kevlar.tga" ; set ui_cs16_preview_title "Kevlar" ; set ui_cs16_preview_detail "$650" ; }
+        action { exec "buy vest" ; close "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_2"
+        type button
+        rect 18 91 188 29
+        text "  2. Kevlar + Helmet"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/kevlar_helmet.tga" ; set ui_cs16_preview_title "Kevlar + Helmet" ; set ui_cs16_preview_detail "$1000" ; }
+        action { exec "buy vesthelm" ; close "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_3"
+        type button
+        rect 18 126 188 29
+        text "  3. Flashbang"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/flashbang.tga" ; set ui_cs16_preview_title "Flashbang" ; set ui_cs16_preview_detail "$200" ; }
+        action { exec "buy flash" ; close "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_4"
+        type button
+        rect 18 161 188 29
+        text "  4. HE Grenade"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/hegrenade.tga" ; set ui_cs16_preview_title "HE Grenade" ; set ui_cs16_preview_detail "$300" ; }
+        action { exec "buy hegren" ; close "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_5"
+        type button
+        rect 18 196 188 29
+        text "  5. Smoke Grenade"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        onFocus { set ui_cs16_preview_image "gfx/vgui/smokegrenade.tga" ; set ui_cs16_preview_title "Smoke Grenade" ; set ui_cs16_preview_detail "$300" ; }
+        action { exec "buy sgren" ; close "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_6_ct"
+        type button
+        rect 18 231 188 29
+        text "  6. Defusal Kit"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.12 0.105 0.055 0.32
+        focuscolor 1.00 0.94 0.69 1.0
+        style filled
+        cvartest "ui_team"
+        hideCvar { "1" }
+        onFocus { set ui_cs16_preview_image "gfx/vgui/defuser.tga" ; set ui_cs16_preview_title "Defusal Kit" ; set ui_cs16_preview_detail "$200" ; }
+        action { exec "buy defuser" ; close "buy_equip" ; }
+        cvarTest2 "ui_cs16_buy_style"
+        hideCvar2 { "1" }
+    }
+    itemDef { type button rect 18 263 188 23 text "8. Tactical Shield  $2200" textHeight 13 forecolor 1 0.81 0.30 1 focuscolor 1 1 0.8 1 cvarTest "ui_team" showCvar { "2" } onFocus { set ui_cs16_preview_image "gfx/vgui/shield.tga" ; set ui_cs16_preview_title "Tactical Shield" ; set ui_cs16_preview_detail "$2200" ; } action { exec "buy shield" ; close "buy_equip" ; } }
+    itemDef {
+        name "beq_back"
+        type button
+        rect 18 289 105 25
+        text "9. Back"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_equip" ; open "buymenu" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+    itemDef {
+        name "beq_close"
+        type button
+        rect 343 289 105 25
+        text "0. Cancel"
+        textscale 0.55
+        forecolor 1.00 0.81 0.30 1.0
+        backcolor 0.20 0.16 0.08 0.46
+        style filled
+        action { close "buy_equip" ; }
+        cvarTest "ui_cs16_buy_style"
+        hideCvar { "1" }
+    }
+
+    itemDef { name "classic_title" type label rect -63 27 370 22 text "Buy Equipment" textscale 0.52 forecolor 1.00 0.73 0.32 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_1" type label rect -63 53 350 17 text "1. Kevlar Vest  $650" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_2" type label rect -63 74 350 17 text "2. Kevlar + Helmet  $1000" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_3" type label rect -63 94 350 17 text "3. Flashbang  $200" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_4" type label rect -63 115 350 17 text "4. HE Grenade  $300" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_5" type label rect -63 136 350 17 text "5. Smoke Grenade  $300" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_6_ct" type label rect -63 157 350 17 text "6. Defusal Kit (CT Only)  $200" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvartest "ui_team" hideCvar { "1" } cvarTest2 "ui_cs16_buy_style" showCvar2 { "1" } decoration 1 }
+    itemDef { name "classic_beq_back" type label rect -63 192 350 17 text "9. Back" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+    itemDef { name "classic_beq_close" type label rect 37 192 350 17 text "0. Cancel" textscale 0.43 forecolor 1.00 0.78 0.39 1 cvarTest "ui_cs16_buy_style" showCvar { "1" } decoration 1 }
+}
+
+/* ========================================================================= */
+/* 10. OPTIONS DIALOG & SERVER BROWSER                                       */
+/* ========================================================================= */
+menuDef {
+    name "cs16_options"
+    rect 73 45 494 390
+    fullscreen 1
+    visible 0
+    onESC { close "cs16_options" ; }
+    onOpen { set ui_cs16_options_tab "multi" ; }
+
+    itemDef { name "options_frame" type label rect 0 0 494 390 backcolor 0.079 0.065 0.039 0.94 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+    itemDef { name "opt_title" type label rect 18 12 450 28 text "Options" textHeight 18 forecolor 1.00 0.81 0.30 1 decoration 1 }
+
+    itemDef { name "tab_controls" type button rect 18 48 89 27 text "Controls" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_options_tab "controls" ; } }
+    itemDef { name "selected_controls" type label rect 19 73 87 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "tab_audio" type button rect 110 48 89 27 text "Audio" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_options_tab "audio" ; } }
+    itemDef { name "selected_audio" type label rect 111 73 87 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "tab_video" type button rect 202 48 89 27 text "Video" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_options_tab "video" ; } }
+    itemDef { name "selected_video" type label rect 203 73 87 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "tab_multi" type button rect 294 48 89 27 text "Multiplayer" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_options_tab "multi" ; } }
+    itemDef { name "selected_multi" type label rect 295 73 87 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "tab_performance" type button rect 386 48 89 27 text "Performance" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { set ui_cs16_options_tab "performance" ; } }
+    itemDef { name "selected_performance" type label rect 387 73 87 2 backcolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+
+    itemDef { name "options_body" type label rect 18 77 458 257 backcolor 0.072 0.058 0.031 0.80 cornerRadius 4 borderWidth 1 borderColor 0.76 0.57 0.20 0.68 decoration 1 }
+
+    itemDef { name "mouse_sensitivity_label" type label rect 29 90 185 24 text "Mouse sensitivity" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "mouse_sensitivity" type slider rect 218 90 236 24 cvar "sensitivity" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 min 0.1 max 10 step 0.1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "invert_mouse" type checkbox rect 29 122 186 23 text "Invert mouse" cvar "m_invert" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "keyboard_heading" type label rect 29 156 244 22 text "Keyboard and mouse bindings" textHeight 15 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_forward_label" type label rect 29 184 109 23 text "Move forward" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_forward" type button rect 141 184 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action forward" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_forward_value" type label rect 141 184 90 23 cvar "ui_bind_forward" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_back_label" type label rect 29 211 109 23 text "Move backward" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_back" type button rect 141 211 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action back" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_back_value" type label rect 141 211 90 23 cvar "ui_bind_back" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_left_label" type label rect 29 238 109 23 text "Strafe left" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_left" type button rect 141 238 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action left" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_left_value" type label rect 141 238 90 23 cvar "ui_bind_left" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_right_label" type label rect 29 265 109 23 text "Strafe right" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_right" type button rect 141 265 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action right" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_right_value" type label rect 141 265 90 23 cvar "ui_bind_right" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_jump_label" type label rect 29 292 109 23 text "Jump" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_jump" type button rect 141 292 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action jump" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_jump_value" type label rect 141 292 90 23 cvar "ui_bind_jump" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_crouch_label" type label rect 253 184 109 23 text "Duck" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_crouch" type button rect 365 184 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action crouch" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_crouch_value" type label rect 365 184 90 23 cvar "ui_bind_crouch" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_attack_label" type label rect 253 211 109 23 text "Fire" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_attack" type button rect 365 211 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action attack" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_attack_value" type label rect 365 211 90 23 cvar "ui_bind_attack" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_ads_label" type label rect 253 238 109 23 text "Secondary fire" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_ads" type button rect 365 238 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action ads" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_ads_value" type label rect 365 238 90 23 cvar "ui_bind_ads" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_reload_label" type label rect 253 265 109 23 text "Reload" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_reload" type button rect 365 265 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action reload" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_reload_value" type label rect 365 265 90 23 cvar "ui_bind_reload" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_use_label" type label rect 253 292 109 23 text "Use" textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_use" type button rect 365 292 90 23 text " " textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "bind_action use" ; } cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+    itemDef { name "key_use_value" type label rect 365 292 90 23 cvar "ui_bind_use" textalign center textHeight 12 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "controls" } }
+
+    itemDef { name "master_volume_label" type label rect 29 95 185 24 text "Game volume" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "master_volume" type slider rect 218 95 236 24 cvar "s_volume" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 min 0 max 1 step 0.05 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "music_volume_label" type label rect 29 132 185 24 text "Music volume" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "music_volume" type slider rect 218 132 236 24 cvar "s_musicvolume" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 min 0 max 1 step 0.05 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "sound_quality_label" type label rect 29 169 185 24 text "Sound quality" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "sound_quality" type multi rect 218 169 236 24 cvar "s_khz" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "11" "11 kHz" "22" "22 kHz" "44" "44 kHz" } cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+    itemDef { name "loop_music" type checkbox rect 29 215 230 23 text "Loop menu music" cvar "s_musicloop" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_options_tab" showCvar { "audio" } }
+
+    itemDef { name "resolution_label" type label rect 29 87 185 24 text "Resolution" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "resolution_prev" type button rect 218 87 25 24 text "<" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "vid_mode_prev" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "resolution_value" type label rect 249 87 174 24 cvar "ui_vidmode" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "resolution_next" type button rect 429 87 25 24 text ">" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "vid_mode_next" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "renderer_label" type label rect 29 115 185 24 text "Renderer" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "renderer_prev" type button rect 218 115 25 24 text "<" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "vid_renderer_prev" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "renderer_value" type label rect 249 115 174 24 cvar "ui_renderer" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "renderer_next" type button rect 429 115 25 24 text ">" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "vid_renderer_next" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "fullscreen" type checkbox rect 29 145 130 23 text "Fullscreen" cvar "r_fullscreen" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "borderless" type checkbox rect 181 145 132 23 text "Borderless" cvar "r_borderless" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "vsync" type checkbox rect 329 145 131 23 text "Vertical sync" cvar "r_vsync" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "texture_quality_label" type label rect 29 176 185 24 text "Texture quality" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "texture_quality" type multi rect 218 176 236 24 cvar "ui_textureQuality" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "3" "Low" "2" "Normal" "1" "High" "0" "Extra" } customLabel "Custom" cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "msaa_label" type label rect 29 205 185 24 text "Edge anti-aliasing" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "msaa" type multi rect 218 205 236 24 cvar "r_msaa" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "2" "2x" "4" "4x" "8" "8x" } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "anisotropy_label" type label rect 29 234 185 24 text "Anisotropic filtering" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "anisotropy" type multi rect 218 234 236 24 cvar "r_anisotropy" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "2" "2x" "4" "4x" "8" "8x" "16" "16x" } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "adapter_label" type label rect 29 263 185 24 text "Graphics adapter" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "adapter_prev" type button rect 218 263 25 24 text "<" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "vid_gpu_prev" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "adapter_value" type label rect 249 263 174 24 cvar "ui_gpu" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "adapter_next" type button rect 429 263 25 24 text ">" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "vid_gpu_next" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+    itemDef { name "hd_models" type checkbox rect 29 296 270 23 text "Enable HD models (restart)" cvar "gs_hd_models" textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 cvarTest "ui_cs16_options_tab" showCvar { "video" } cvarTest2 "ui_gs_hd_available" showCvar2 { "1" } }
+    itemDef { name "graphics_status" type button rect 319 296 135 25 text "Graphics Status..." textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { open "cs16_graphics_status" ; } cvarTest "ui_cs16_options_tab" showCvar { "video" } }
+
+    itemDef { name "player_name_label" type label rect 29 95 185 24 text "Player name" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "player_name" type editfield rect 218 95 236 24 cvar "name" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 maxchars 32 cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "weapon_hand_label" type label rect 29 132 185 24 text "Weapon hand" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "weapon_hand" type multi rect 218 132 236 24 cvar "cl_righthand" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "1" "Right" "0" "Left" } cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "buy_style_label" type label rect 29 169 185 24 text "Buy menu style" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "buy_style" type multi rect 218 169 236 24 cvar "ui_cs16_buy_style" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Graphical (VGUI2 style)" "1" "Classic text" } cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "backdrop_style_label" type label rect 29 206 185 24 text "Main menu background" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+    itemDef { name "backdrop_style" type multi rect 218 206 236 24 cvar "ui_cs16_original_backdrop" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "1" "Original CS 1.6" "0" "Helix illustration" } cvarTest "ui_cs16_options_tab" showCvar { "multi" } }
+
+    itemDef { name "pbr_label" type label rect 29 92 185 24 text "Dynamic PBR lighting" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "pbr" type multi rect 218 92 236 24 cvar "r_pbr" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "1" "On" } cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "aces_label" type label rect 29 127 185 24 text "ACES tonemapping" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "aces" type multi rect 218 127 236 24 cvar "r_aces" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "1" "On" } cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "falloff_label" type label rect 29 162 185 24 text "Physical light falloff" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "falloff" type multi rect 218 162 236 24 cvar "r_physical_falloff" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "1" "On" } cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "shadow_atlas_label" type label rect 29 197 185 24 text "Shadow atlas" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "shadow_atlas" type multi rect 218 197 236 24 cvar "r_shadowAtlas" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "1" "On" } cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "surface_detail_label" type label rect 29 232 185 24 text "Surface relief" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "surface_detail" type multi rect 218 232 236 24 cvar "r_surfaceDetail" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "1" "On" } cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "normal_mapping_label" type label rect 29 267 185 24 text "Normal mapping" textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+    itemDef { name "normal_mapping" type multi rect 218 267 236 24 cvar "r_bumpScale" textscale 0.53 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 choices { "0" "Off" "1" "On" } cvarTest "ui_cs16_options_tab" showCvar { "performance" } }
+
+    itemDef { name "opt_apply" type button rect 269 349 94 26 text "Apply" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { exec "apply_system_settings" ; } }
+    itemDef { name "opt_close" type button rect 374 349 102 26 text "Close" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { close "cs16_options" ; } }
+}
+
+menuDef {
+    name "cs16_graphics_status"
+    rect 105 94 430 292
+    fullscreen 1
+    visible 0
+    onESC { close "cs16_graphics_status" ; }
+
+    itemDef { name "graphics_status_frame" type label rect 0 0 430 292 backcolor 0.079 0.065 0.039 0.94 cornerRadius 7 borderWidth 1.5 borderColor 1 0.79 0.25 0.94 decoration 1 }
+    itemDef { name "graphics_status_title" type label rect 17 13 396 28 text "Graphics Status" textHeight 17 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "graphics_status_body" type label rect 17 48 396 188 backcolor 0.072 0.058 0.031 0.80 cornerRadius 4 borderWidth 1 borderColor 0.76 0.57 0.20 0.68 decoration 1 }
+    itemDef { name "renderer_requested" type label rect 28 57 372 22 cvar "ui_renderer_requested" prefix "Requested renderer: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "renderer_effective" type label rect 28 85 372 22 cvar "ui_renderer_effective" prefix "Active renderer: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "effective_msaa" type label rect 28 113 372 22 cvar "ui_gfx_msaa_effective" prefix "MSAA: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "effective_lighting" type label rect 28 141 372 22 cvar "ui_gfx_pbr_effective" prefix "PBR lighting: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "effective_shadows" type label rect 28 169 372 22 cvar "ui_gfx_shadows_effective" prefix "Shadows: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "effective_hdr" type label rect 28 197 372 22 cvar "ui_gfx_hdr_effective" prefix "HDR: " textHeight 13 forecolor 1.00 0.81 0.30 1 decoration 1 }
+    itemDef { name "graphics_status_close" type button rect 317 247 96 26 text "Back" textalign center textHeight 13 forecolor 1.00 0.81 0.30 1 focuscolor 1.00 0.96 0.73 1 backcolor 0.16 0.125 0.064 0.85 action { close "cs16_graphics_status" ; } }
+}
+
+menuDef {
+    name "serverbrowser"
+    rect 90 60 460 340
+    visible 0
+    style filled
+    backcolor 0.28 0.33 0.26 1.0
+    onESC { close "serverbrowser" ; }
+
+    itemDef {
+        name "sbw_title"
+        type label
+        rect 0 0 460 24
+        text "  Servers"
+        textscale 0.34
+        forecolor 0.95 0.95 0.90 1.0
+        backcolor 0.20 0.24 0.18 1.0
+        style filled
+        decoration 1
+    }
+
+    itemDef {
+        name "sbw_lbl_ip"
+        type label
+        rect 24 46 120 20
+        text "Server Address:"
+        textscale 0.28
+        forecolor 0.90 0.92 0.88 1.0
+        decoration 1
+    }
+    itemDef {
+        name "sbw_ed_ip"
+        type editfield
+        rect 145 44 190 22
+        text " "
+        textscale 0.28
+        forecolor 0.95 0.95 0.90 1.0
+        backcolor 0.16 0.20 0.14 1.0
+        style filled
+        cvar "ui_connect_ip"
+    }
+    itemDef {
+        name "sbw_btn_conn"
+        type button
+        rect 345 44 92 22
+        text "Connect"
+        textscale 0.28
+        forecolor 0.95 0.85 0.20 1.0
+        backcolor 0.22 0.28 0.20 1.0
+        style filled
+        action { close "serverbrowser" ; close "main" ; exec "connect $ui_connect_ip" ; }
+    }
+
+    itemDef {
+        name "sbw_close"
+        type button
+        rect 345 298 92 26
+        text "Close"
+        textscale 0.30
+        forecolor 0.95 0.95 0.90 1.0
+        backcolor 0.22 0.26 0.20 1.0
+        style filled
+        action { close "serverbrowser" ; }
+    }
+}
+
+
+
+menuDef {
+    name "radio1"
+    passGameInput 1
+    rect 20 137 325 190
+    visible 0
+    onESC { close "radio1" ; }
+    execKey "0" { close "radio1" ; }
+    itemDef { type label rect 0 0 325 190 backcolor 0.04 0.05 0.038 0.92 cornerRadius 5 borderWidth 1 borderColor 0.67 0.51 0.25 0.90 decoration 1 }
+    itemDef { type label rect 14 10 297 24 text "Radio Commands" textHeight 16 forecolor 1 0.81 0.30 1 decoration 1 }
+    execKey "1" { close "radio1" ; exec "menuresponse radio1 1" ; }
+    itemDef { type button rect 14 36 297 20 text "1. Cover me!" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; exec "menuresponse radio1 1" ; } }
+    execKey "2" { close "radio1" ; exec "menuresponse radio1 2" ; }
+    itemDef { type button rect 14 57 297 20 text "2. You take the point." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; exec "menuresponse radio1 2" ; } }
+    execKey "3" { close "radio1" ; exec "menuresponse radio1 3" ; }
+    itemDef { type button rect 14 78 297 20 text "3. Hold this position." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; exec "menuresponse radio1 3" ; } }
+    execKey "4" { close "radio1" ; exec "menuresponse radio1 4" ; }
+    itemDef { type button rect 14 99 297 20 text "4. Regroup, team." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; exec "menuresponse radio1 4" ; } }
+    execKey "5" { close "radio1" ; exec "menuresponse radio1 5" ; }
+    itemDef { type button rect 14 120 297 20 text "5. Follow me." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; exec "menuresponse radio1 5" ; } }
+    execKey "6" { close "radio1" ; exec "menuresponse radio1 6" ; }
+    itemDef { type button rect 14 141 297 20 text "6. Taking fire, need assistance!" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; exec "menuresponse radio1 6" ; } }
+    itemDef { type button rect 14 166 297 20 text "0. Cancel" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio1" ; } }
+}
+
+
+menuDef {
+    name "radio2"
+    passGameInput 1
+    rect 20 137 325 190
+    visible 0
+    onESC { close "radio2" ; }
+    execKey "0" { close "radio2" ; }
+    itemDef { type label rect 0 0 325 190 backcolor 0.04 0.05 0.038 0.92 cornerRadius 5 borderWidth 1 borderColor 0.67 0.51 0.25 0.90 decoration 1 }
+    itemDef { type label rect 14 10 297 24 text "Group Commands" textHeight 16 forecolor 1 0.81 0.30 1 decoration 1 }
+    execKey "1" { close "radio2" ; exec "menuresponse radio2 1" ; }
+    itemDef { type button rect 14 36 297 20 text "1. Go, go, go!" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; exec "menuresponse radio2 1" ; } }
+    execKey "2" { close "radio2" ; exec "menuresponse radio2 2" ; }
+    itemDef { type button rect 14 57 297 20 text "2. Team, fall back!" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; exec "menuresponse radio2 2" ; } }
+    execKey "3" { close "radio2" ; exec "menuresponse radio2 3" ; }
+    itemDef { type button rect 14 78 297 20 text "3. Stick together, team." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; exec "menuresponse radio2 3" ; } }
+    execKey "4" { close "radio2" ; exec "menuresponse radio2 4" ; }
+    itemDef { type button rect 14 99 297 20 text "4. Get in position." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; exec "menuresponse radio2 4" ; } }
+    execKey "5" { close "radio2" ; exec "menuresponse radio2 5" ; }
+    itemDef { type button rect 14 120 297 20 text "5. Storm the front!" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; exec "menuresponse radio2 5" ; } }
+    execKey "6" { close "radio2" ; exec "menuresponse radio2 6" ; }
+    itemDef { type button rect 14 141 297 20 text "6. Report in, team." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; exec "menuresponse radio2 6" ; } }
+    itemDef { type button rect 14 166 297 20 text "0. Cancel" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio2" ; } }
+}
+
+
+menuDef {
+    name "radio3"
+    passGameInput 1
+    rect 20 137 325 253
+    visible 0
+    onESC { close "radio3" ; }
+    execKey "0" { close "radio3" ; }
+    itemDef { type label rect 0 0 325 253 backcolor 0.04 0.05 0.038 0.92 cornerRadius 5 borderWidth 1 borderColor 0.67 0.51 0.25 0.90 decoration 1 }
+    itemDef { type label rect 14 10 297 24 text "Radio Reports" textHeight 16 forecolor 1 0.81 0.30 1 decoration 1 }
+    execKey "1" { close "radio3" ; exec "menuresponse radio3 1" ; }
+    itemDef { type button rect 14 36 297 20 text "1. Roger that." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 1" ; } }
+    execKey "2" { close "radio3" ; exec "menuresponse radio3 2" ; }
+    itemDef { type button rect 14 57 297 20 text "2. Enemy spotted." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 2" ; } }
+    execKey "3" { close "radio3" ; exec "menuresponse radio3 3" ; }
+    itemDef { type button rect 14 78 297 20 text "3. Need backup." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 3" ; } }
+    execKey "4" { close "radio3" ; exec "menuresponse radio3 4" ; }
+    itemDef { type button rect 14 99 297 20 text "4. Sector clear." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 4" ; } }
+    execKey "5" { close "radio3" ; exec "menuresponse radio3 5" ; }
+    itemDef { type button rect 14 120 297 20 text "5. I am in position." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 5" ; } }
+    execKey "6" { close "radio3" ; exec "menuresponse radio3 6" ; }
+    itemDef { type button rect 14 141 297 20 text "6. Reporting in." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 6" ; } }
+    execKey "7" { close "radio3" ; exec "menuresponse radio3 7" ; }
+    itemDef { type button rect 14 162 297 20 text "7. Get out of there, it is gonna blow!" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 7" ; } }
+    execKey "8" { close "radio3" ; exec "menuresponse radio3 8" ; }
+    itemDef { type button rect 14 183 297 20 text "8. Negative." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 8" ; } }
+    execKey "9" { close "radio3" ; exec "menuresponse radio3 9" ; }
+    itemDef { type button rect 14 204 297 20 text "9. Enemy down." textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; exec "menuresponse radio3 9" ; } }
+    itemDef { type button rect 14 229 297 20 text "0. Cancel" textHeight 12 forecolor 1 0.87 0.55 1 focuscolor 1 0.97 0.83 1 action { close "radio3" ; } }
+}

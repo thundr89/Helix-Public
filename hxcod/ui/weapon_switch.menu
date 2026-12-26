@@ -1,0 +1,26 @@
+menuDef {
+    name "weapon_switch"
+    hud 1
+    visible 1
+    rect 0 0 640 480
+    killIconPrefix "gfx/hud/hud@death_"
+    itemDef { type image rect 324 19 88 44 cvar "ui_slot_primary_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_primary_state" showCvar2 "1" }
+    itemDef { type image rect 321 17 94 48 cvar "ui_slot_primary_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_primary_state" showCvar2 "2" }
+    itemDef { type label rect 326 7 28 15 text "1" textHeight 12 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_primary_state" showCvar2 "1 2" }
+    itemDef { type image rect 425 19 88 44 cvar "ui_slot_secondary_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_secondary_state" showCvar2 "1" }
+    itemDef { type image rect 422 17 94 48 cvar "ui_slot_secondary_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_secondary_state" showCvar2 "2" }
+    itemDef { type label rect 427 7 28 15 text "2" textHeight 12 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_secondary_state" showCvar2 "1 2" }
+    itemDef { type image rect 520 19 49 44 cvar "ui_slot_pistol_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_pistol_state" showCvar2 "1" }
+    itemDef { type image rect 518 17 53 48 cvar "ui_slot_pistol_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_pistol_state" showCvar2 "2" }
+    itemDef { type label rect 522 7 28 15 text "3" textHeight 12 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_pistol_state" showCvar2 "1 2" }
+    itemDef { type image rect 574 19 52 44 cvar "ui_slot_grenade_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_grenade_state" showCvar2 "1" }
+    itemDef { type image rect 572 17 56 48 cvar "ui_slot_grenade_icon" forecolor 1 1 1 .8 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_grenade_state" showCvar2 "2" }
+    itemDef { type label rect 576 7 28 15 text "4" textHeight 12 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_grenade_state" showCvar2 "1 2" }
+    itemDef { type image rect 332 67 72 36 cvar "ui_slot_primary_alternate_icon" forecolor 1 1 1 .65 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_primary_alternate_icon" hideCvar2 "0" }
+    itemDef { type image rect 433 67 72 36 cvar "ui_slot_secondary_alternate_icon" forecolor 1 1 1 .65 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_slot_secondary_alternate_icon" hideCvar2 "0" }
+    itemDef { type label rect 360 431 122 17 cvar "ui_weapon_name" textalign right textHeight 13 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_weapon_switch_mode" showCvar2 "full semi" }
+    itemDef { type label rect 360 431 196 17 cvar "ui_weapon_name" textalign right textHeight 13 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_weapon_switch_mode" hideCvar2 "full semi" }
+    itemDef { type label rect 487 431 50 17 text "@WEAPON_FULLAUTO" textHeight 12 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_weapon_switch_mode" showCvar2 "full" }
+    itemDef { type label rect 487 431 50 17 text "@WEAPON_SEMIAUTO" textHeight 12 cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_weapon_switch_mode" showCvar2 "semi" }
+    itemDef { type image rect 539 430 17 17 cvar "ui_weapon_mode_icon" cvarTest "ui_weapon_switching" showCvar "1" cvarTest2 "ui_weapon_switch_mode" showCvar2 "full semi" }
+}

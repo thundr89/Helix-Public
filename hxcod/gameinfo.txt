@@ -1,0 +1,5 @@
+title "Call of Duty (2003)"
+default_map "mp_harbor"
+pack "hxfs_cod"
+sgame "cod_sgame"
+asset_pack "1"

@@ -1,0 +1,10 @@
+// basehelix/ui/menus.txt
+{
+    loadMenu { "ui/main_menu.hxmenu" }
+    loadMenu { "ui/settings_video.hxmenu" }
+    loadMenu { "ui/settings_sound.hxmenu" }
+    loadMenu { "ui/settings_input.hxmenu" }
+    loadMenu { "ui/hud.hxmenu" }
+    loadMenu { "ui/pause.hxmenu" }
+    loadMenu { "ui/credits.hxmenu" }
+}

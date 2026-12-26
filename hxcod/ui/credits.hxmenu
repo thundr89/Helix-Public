@@ -1,0 +1,125 @@
+// basehelix/ui/credits.hxmenu
+
+menuDef {
+    name        "credits"
+    rect        0 0 640 480
+    fullscreen  1
+    visible     0
+    style       filled
+    backcolor   0.05 0.05 0.08 1.0
+    onESC       { exec "menu_back" }
+
+    itemDef {
+        name        "title"
+        type        label
+        rect        120 36 400 36
+        text        "CREDITS"
+        textscale   1.1
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+
+    itemDef {
+        name        "mp3_title"
+        type        label
+        rect        80 100 480 22
+        text        "MP3 decoder"
+        textscale   0.45
+        textalign   left
+        forecolor   0.65 0.70 0.75 0.9
+    }
+
+    itemDef {
+        name        "mp3_name"
+        type        label
+        rect        80 124 480 24
+        text        "dr_mp3 0.7.4  —  David Reid"
+        textscale   0.42
+        textalign   left
+        forecolor   0.92 0.94 0.96 1.0
+    }
+
+    itemDef {
+        name        "mp3_mini"
+        type        label
+        rect        80 148 480 22
+        text        "based on minimp3 by lieff"
+        textscale   0.38
+        textalign   left
+        forecolor   0.78 0.82 0.86 1.0
+    }
+
+    itemDef {
+        name        "mp3_lic"
+        type        label
+        rect        80 172 480 22
+        text        "public domain / MIT-0   github.com/mackron/dr_libs"
+        textscale   0.32
+        textalign   left
+        forecolor   0.6 0.64 0.7 1.0
+    }
+
+    itemDef {
+        name        "audio_title"
+        type        label
+        rect        80 220 480 22
+        text        "Audio"
+        textscale   0.45
+        textalign   left
+        forecolor   0.65 0.70 0.75 0.9
+    }
+
+    itemDef {
+        name        "audio_al"
+        type        label
+        rect        80 244 480 22
+        text        "OpenAL Soft"
+        textscale   0.42
+        textalign   left
+        forecolor   0.92 0.94 0.96 1.0
+    }
+
+    itemDef {
+        name        "audio_ogg"
+        type        label
+        rect        80 264 480 22
+        text        "stb_vorbis (Ogg)  -  Sean Barrett"
+        textscale   0.38
+        textalign   left
+        forecolor   0.78 0.82 0.86 1.0
+    }
+
+    itemDef {
+        name        "gpu_title"
+        type        label
+        rect        80 286 480 22
+        text        "GPU"
+        textscale   0.45
+        textalign   left
+        forecolor   0.65 0.70 0.75 0.9
+    }
+
+    itemDef {
+        name        "gpu_apis"
+        type        label
+        rect        80 310 480 22
+        text        "Vulkan, OpenGL, Direct3D 12"
+        textscale   0.42
+        textalign   left
+        forecolor   0.92 0.94 0.96 1.0
+    }
+
+    itemDef {
+        name        "btn_back"
+        type        button
+        rect        220 400 200 32
+        text        "BACK"
+        textscale   0.5
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "menu_back" }
+        onFocus     { play "ui/focus" }
+    }
+}

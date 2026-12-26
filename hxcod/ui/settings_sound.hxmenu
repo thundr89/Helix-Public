@@ -1,0 +1,127 @@
+// basehelix/ui/settings_sound.hxmenu
+
+menuDef {
+    name        "settings_sound"
+    rect        0 0 640 480
+    fullscreen  1
+    visible     0
+    style       filled
+    backcolor   0.04 0.05 0.07 0.95
+    onESC       { exec "menu_back" }
+
+    itemDef {
+        name        "title"
+        type        label
+        rect        120 22 400 35
+        text        "SETTINGS - SOUND"
+        textscale   1.0
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+    }
+
+    // TABS
+    itemDef {
+        name        "tab_video"
+        type        button
+        rect        140 60 100 24
+        text        "VIDEO"
+        textscale   0.4
+        textalign   center
+        forecolor   0.6 0.65 0.7 1.0
+        backcolor   0.1 0.12 0.15 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close settings_sound ; open settings_video }
+        onFocus     { play "ui/focus" }
+    }
+    itemDef {
+        name        "tab_sound"
+        type        button
+        rect        260 60 100 24
+        text        "SOUND"
+        textscale   0.4
+        textalign   center
+        forecolor   1.0 0.85 0.35 1.0
+        backcolor   0.2 0.22 0.28 0.9
+    }
+    itemDef {
+        name        "tab_input"
+        type        button
+        rect        380 60 100 24
+        text        "INPUT"
+        textscale   0.4
+        textalign   center
+        forecolor   0.6 0.65 0.7 1.0
+        backcolor   0.1 0.12 0.15 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close settings_sound ; exec "open settings_input" }
+        onFocus     { play "ui/focus" }
+    }
+
+    // SOUND SETTINGS
+    itemDef {
+        name        "lbl_vol"
+        type        label
+        rect        140 120 130 24
+        text        "Master Volume"
+        textscale   0.4
+        forecolor   0.85 0.88 0.92 1.0
+    }
+
+    itemDef {
+        name        "sld_vol"
+        type        slider
+        rect        280 120 180 24
+        cvar        "s_volume"
+        min         0.0
+        max         1.0
+        step        0.05
+        forecolor   1.0 0.75 0.2 1.0
+        backcolor   0.2 0.22 0.28 0.8
+    }
+
+    itemDef {
+        name        "lbl_musicvol"
+        type        label
+        rect        140 160 130 24
+        text        "Music Volume"
+        textscale   0.4
+        forecolor   0.85 0.88 0.92 1.0
+    }
+
+    itemDef {
+        name        "sld_musicvol"
+        type        slider
+        rect        280 160 180 24
+        cvar        "s_musicvolume"
+        min         0.0
+        max         1.0
+        step        0.05
+        forecolor   1.0 0.75 0.2 1.0
+        backcolor   0.2 0.22 0.28 0.8
+    }
+
+    itemDef {
+        name        "chk_musicloop"
+        type        checkbox
+        rect        140 200 320 24
+        text        "Loop Menu Music"
+        textscale   0.4
+        cvar        "s_musicloop"
+        forecolor   0.85 0.88 0.92 1.0
+        focuscolor  1.0 0.75 0.2 1.0
+    }
+
+    itemDef {
+        name        "btn_back"
+        type        button
+        rect        240 415 160 36
+        text        "BACK"
+        textscale   0.6
+        textalign   center
+        forecolor   0.95 0.95 0.98 1.0
+        backcolor   0.15 0.18 0.25 0.92
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "menu_back" }
+        onFocus     { play "ui/focus" }
+    }
+}

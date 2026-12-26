@@ -1,0 +1,6 @@
+title "Counter-Strike 1.6"
+default_map "de_dust2"
+pack "cs16_pack"
+cgame "cs16_cgame"
+sgame "cs16_sgame"
+asset_plugin "hxfs_cs16" "cs16"
