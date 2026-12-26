@@ -432,6 +432,10 @@ hx_deploy_module(cod_sgame hxcod GAME_ONLY)
 # Modular CoD1 Singleplayer plugin & server module (shared codebase, COD_SINGLEPLAYER=1).
 add_library(hxfs_cod_sp SHARED ${HXFS_COD_SOURCES})
 target_compile_definitions(hxfs_cod_sp PRIVATE COD_SINGLEPLAYER=1)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_compile_definitions(hxfs_cod_sp PRIVATE _GNU_SOURCE)
+    target_link_libraries(hxfs_cod_sp PRIVATE ${CMAKE_DL_LIBS})
+endif()
 target_include_directories(hxfs_cod_sp PRIVATE
     "${HELIX_ENGINE_INCLUDE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
