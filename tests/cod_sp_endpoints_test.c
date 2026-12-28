@@ -111,6 +111,14 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==29)text=
+        "main(){"
+        "f=getent(\"foley\",\"targetname\");"
+        "f setModel(\"xmodel/character_foley\");"
+        "f attach(\"xmodel/head_foley\");"
+        "eye=f getEye();"
+        "if(abs(eye[0]-10)<0.01 && abs(eye[1]-20)<0.01 && abs(eye[2]-62)<0.01)"
+        "setcvar(\"fixture_complete\",1);}";
     if(anim_case==27)text=
         "main(){"
         "v=getent(\"veh0\",\"targetname\");"
@@ -384,9 +392,28 @@ static void log_message(hxSGEngine* eng,const char* text){
 static float phase3_actor_pos[3];
 static float phase4_veh_pos[3];
 static int monsterclip_mask_seen;
+static int foley_body_set, foley_head_attached;
+static int foley_set_model(hxSGEngine* eng,int id,const char* model){
+    (void)eng;
+    if(anim_case==29 && id==332 && model && !strcmp(model,"xmodel/character_foley")){
+        foley_body_set=1;return 1;
+    }
+    return 0;
+}
+static int foley_attach(hxSGEngine* eng,int id,int op,const char* model,const char* tag){
+    (void)eng;
+    if(anim_case==29 && id==332 && op==1 && model && !strcmp(model,"xmodel/head_foley") && (!tag || !tag[0])){
+        foley_head_attached=1;return 1;
+    }
+    return op==2?1:0;
+}
 static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,int cap){
     int n=0;
     (void)eng;
+    if(anim_case==29){
+        if(!key[0]){if(n<cap)ids[n++]=332;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"foley")){if(n<cap)ids[n++]=332;return n;}
+    }
     if(anim_case==24){
         if(!key[0]){if(n<cap)ids[n++]=200;if(n<cap)ids[n++]=201;return n;}
         if(!strcmp(key,"targetname") && !strcmp(val,"ai_one")){if(n<cap)ids[n++]=200;return n;}
@@ -436,6 +463,13 @@ static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,i
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==29 && id==332){
+        if(!strcmp(key,"classname"))return "actor_ally_airborne_officer_thompson";
+        if(!strcmp(key,"targetname"))return "foley";
+        if(!strcmp(key,"model"))return "xmodel/Airborne";
+        if(!strcmp(key,"origin"))return "10 20 0";
+        return "";
+    }
     if(anim_case==24 && (id==200 || id==201)){
         if(!strcmp(key,"classname"))return "actor_ally_airborne_garand";
         if(!strcmp(key,"origin"))return id==200?"0 0 0":"40 0 0";
@@ -568,6 +602,11 @@ static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,fl
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
         return 1;
     }
+    if(anim_case==29 && id==332){
+        if(out_pos){out_pos[0]=10.f;out_pos[1]=20.f;out_pos[2]=0.f;}
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+        return 1;
+    }
     if(anim_case==24 && (id==200 || id==201)){
         if(out_pos){out_pos[0]=id==200?0.f:40.f;out_pos[1]=out_pos[2]=0.f;}
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
@@ -658,6 +697,12 @@ static int take_hit(hxSGEngine* eng,int player,int attacker,int amount){
 }
 static int query_tag(hxSGEngine* eng,int id,const char* tag,float* pos,float* axes){
     (void)eng;(void)axes;
+    if(anim_case==29 && id==332 && !strcmp(tag,"TAG_EYE")){
+        /* TAG_EYE lives on the attached head_foley model, not on xmodel/Airborne or body. */
+        if(!foley_body_set || !foley_head_attached || !pos)return 0;
+        pos[0]=10.f;pos[1]=20.f;pos[2]=62.f;
+        return 1;
+    }
     if(anim_case==16 && id==103 && !strcmp(tag,"tag_player")){
         check(!axes && pos,"gunner requests position only");
         if(!pos)return 0;
@@ -813,9 +858,18 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==29){
+        foley_body_set=foley_head_attached=0;
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+        imp.entity_model=foley_set_model;imp.entity_attach=foley_attach;
+        imp.entity_tag_transform=query_tag;
+    }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==27){
+    if(anim_case==29){
+        check(complete && !errors && foley_body_set && foley_head_attached,"Foley getEye resolves TAG_EYE via setModel + attached head_foley");
+    }
+    else if(anim_case==27){
         game->client_begin(game,0);
         for(int t=0;t<=1200;t+=100)game->run_frame(game,t);
         check(complete && !errors && fabsf(phase4_veh_pos[1]-200.f)<1.f,"Phase 4: setSwitchNode reaches detour node and VEHICLE trigger fires");
@@ -964,5 +1018,6 @@ int main(void){
     anim_case=26;run("legacy",0,0);run("linked",0,0);
     anim_case=27;run("legacy",0,0);run("linked",0,0);
     anim_case=28;run("legacy",0,0);run("linked",0,0);
+    anim_case=29;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }
