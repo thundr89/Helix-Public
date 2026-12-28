@@ -926,12 +926,23 @@ static void sp_actor_mount_turret(CodGame* g, int actor_ent, int turret_ent, int
     ta = host_key(g, turret_ent, "angles");
     if (to && sscanf(to, "%f %f %f", &tpos[0], &tpos[1], &tpos[2]) == 3 &&
         g->imp && g->imp->api_version >= 8 && g->imp->entity_transform) {
-        float yr, cur[3] = {0, 0, 0}, tag_pos[3] = {0, 0, 0}, tag_ang[3] = {0, 0, 0};
+        float yr, cur[3] = {0, 0, 0}, tag_pos[3] = {0, 0, 0};
         int have_tag = 0;
         if (ta) sscanf(ta, "%f %f %f", &tang[0], &tang[1], &tang[2]);
         if (g->imp->api_version >= 23 && g->imp->entity_tag_transform &&
-            g->imp->entity_tag_transform(g->eng, turret_ent, "tag_player", tag_pos, tag_ang)) {
+            g->imp->entity_tag_transform(g->eng, turret_ent, "tag_player", tag_pos, NULL)) {
             memcpy(gpos, tag_pos, sizeof(gpos));
+            /* The mount tag can be at stock height. Only accept nearby
+             * walkable support, never a floor a whole storey below. */
+            if (g->imp->trace) {
+                float f = 1.f, nx = 0.f, ny = 0.f, nz = 0.f;
+                float top = tag_pos[2] + 8.f, bottom = tag_pos[2] - 64.f;
+                int solid = g->imp->trace(g->eng, tag_pos[0], tag_pos[1], top,
+                    tag_pos[0], tag_pos[1], bottom,
+                    -10.f, -10.f, 0.f, 10.f, 10.f, 8.f, 17, &f, &nx, &ny, &nz);
+                if (!solid && f >= 0.f && f < 1.f && nz >= .55f)
+                    gpos[2] = top + (bottom - top) * f;
+            }
             have_tag = 1;
         }
         if (!have_tag) {
@@ -4523,8 +4534,8 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             for (slot = 0; slot < 4; ++slot) {
                 const char* wn = imp->player_weapon_name(g->eng, cid, slot);
                 if (wn && native_name(wn, args[0].text)) {
-                    int clip = imp->player_weapon(g->eng, cid, 5, slot, NULL, 0);
-                    int reserve = imp->player_weapon(g->eng, cid, 7, slot, NULL, 0);
+                    int clip = imp->player_weapon(g->eng, cid, HX_WEAPON_GET_CLIP, slot, NULL, 0);
+                    int reserve = imp->player_weapon(g->eng, cid, HX_WEAPON_GET_STOCK, slot, NULL, 0);
                     int total = (clip > 0 ? clip : 0) + (reserve > 0 ? reserve : 0);
                     if (total <= 0) out->number = 0.0;
                     else if (slot == 3) out->number = (total >= 4) ? 1.0 : (double)total / 4.0;
@@ -5099,7 +5110,6 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             float cur[3] = {0, 0, 0}, dx, dy;
             int goal_tid = (!native_name(name, "setGoalPos") && args[0].kind == GSC_NATIVE_ENTITY) ? args[0].integer : -1;
             const char* gcls = (goal_tid >= 0) ? host_key(g, goal_tid, "classname") : "";
-            const char* gascr = (goal_tid >= 0) ? host_key(g, goal_tid, "animscript") : "";
             const char* move_clip;
             if (goal_tid >= 0) {
                 const char* ntgt = host_key(g, goal_tid, "target");
@@ -5125,11 +5135,9 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                     a->goal_yaw = ay;
                     a->has_goal_yaw = 1;
                 }
-                /* Stand up when approaching a wall_dive vault node after leaving a crouched pipe. */
-                if (native_name(gcls, "node_negotiation_begin") && gascr && native_name(gascr, "wall_dive")) {
-                    a->stance = 0;
-                    a->speed = sp_actor_speed_for_stance(0);
-                } else if (native_name(gcls, "node_negotiation_end") && a->next_traverse > 0) {
+                /* Approaching a vault is still ordinary movement. Training
+                 * runners can still be under a low ceiling at this point. */
+                if (native_name(gcls, "node_negotiation_end") && a->next_traverse > 0) {
                     a->traverse_mode = a->next_traverse;
                     a->next_traverse = 0;
                 }

@@ -9,8 +9,9 @@ extern hxServerGame* helix_sgame_create(void);
 static int failures, errors, complete, writes, reject_update, invalid_fixture;
 static const char* profile;
 static int anim_case, played, wrong, removed, particles, explosions, dropped;
-static int cinematics, reverbs, velocities, light_locks;
 static char cull_dist_cvar[32];
+#ifdef HELIX_SCENE_CONTROL_SERVICE
+static int cinematics, reverbs, velocities, light_locks;
 static int sc_play_cinematic(void* ctx,const char* path){
     (void)ctx;
     if(!path || strcmp(path,"cod_end.roq"))return 0;
@@ -46,6 +47,7 @@ static const void* mock_service_query(void* ctx,const char* name,uint32_t versio
 static const hxSGHostServices mock_host_services={
     HELIX_SGAME_SERVICES_VERSION,sizeof(hxSGHostServices),NULL,mock_service_query
 };
+#endif
 static int emit_particles(hxSGEngine* eng,const float* origin,const float* forward,
                           const hxSGParticle* list,int count){
     (void)eng;(void)origin;(void)forward;(void)list;
@@ -109,6 +111,17 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==16)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));t=spawn(\"script_origin\",(200,0,0));"
+        "e useTurret(t);setcvar(\"fixture_complete\",1);}";
+    if(anim_case==15)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));n=spawn(\"script_origin\",(200,0,0));"
+        "e allowedStances(\"crouch\");e setGoalNode(n);"
+        "if((e getStance())==\"crouch\" && !(e isStanceAllowed(\"stand\")))setcvar(\"fixture_complete\",1);}";
+    if(anim_case==14)text=
+        "main(){p=level.player;w=p getCurrentWeapon();"
+        "a=p getFractionMaxAmmo(w);b=p getFractionMaxAmmo(w);"
+        "if(a>0 && a==b)setcvar(\"fixture_complete\",1);}";
     if(anim_case==13)text=
         "main(){e=spawn(\"script_origin\",(0,0,0));"
         "setCullDist(7200);cinematic(\"cod_end.roq\");"
@@ -242,10 +255,16 @@ static void log_message(hxSGEngine* eng,const char* text){
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==16 && id==103 && !strcmp(key,"origin"))return "200 0 52";
+    if(anim_case==15 && id==103){
+        if(!strcmp(key,"classname"))return "node_negotiation_begin";
+        if(!strcmp(key,"animscript"))return "wall_dive";
+    }
     return id==100 && !strcmp(key,"model")?"*11":"";
 }
 static int spawn(hxSGEngine* eng,const char* type,const float* pos){
     (void)eng;
+    if((anim_case==15 || anim_case==16) && pos[0]==200)return 103;
     if(anim_case==7 && !strcmp(type,"misc_turret") && pos[0]==11 && pos[1]==22 && pos[2]==33)return 101;
     if(anim_case==12){
         if(!strcmp(type,"weapon_mp40")){++dropped;return 102;}
@@ -256,7 +275,7 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
 }
 static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,float* out_pos,float* out_ang){
     (void)eng;
-    if(anim_case==12 && id==103){
+    if((anim_case==12 || anim_case==15) && id==103){
         if(out_pos){out_pos[0]=200;out_pos[1]=0;out_pos[2]=0;}
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
         return 1;
@@ -278,6 +297,9 @@ static int clear_trace(hxSGEngine* eng,float x,float y,float z,float tx,float ty
     (void)eng;(void)x;(void)y;(void)z;(void)tx;(void)ty;(void)tz;
     (void)ax;(void)ay;(void)az;(void)bx;(void)by;(void)bz;(void)mask;
     *fraction=1;*nx=*ny=*nz=0;
+    if(anim_case==16 && x==168 && z>12 && tz<12){
+        *fraction=(z-12)/(z-tz);*nz=1;
+    }
     /* A wall blocks every forward hull, independently of stance or width. */
     if(anim_case==4 && tx>x && bx>0){*fraction=0;*nx=-1;}
     return 0;
@@ -300,6 +322,12 @@ static int take_hit(hxSGEngine* eng,int player,int attacker,int amount){
 }
 static int query_tag(hxSGEngine* eng,int id,const char* tag,float* pos,float* axes){
     (void)eng;(void)axes;
+    if(anim_case==16 && id==103 && !strcmp(tag,"tag_player")){
+        check(!axes && pos,"gunner requests position only");
+        if(!pos)return 0;
+        pos[0]=168;pos[1]=0;pos[2]=52;
+        return 1;
+    }
     if(id!=100 || !pos)return 0;
     pos[0]=pos[1]=0;
     if(!strcmp(tag,"TAG_EYE")){pos[2]=50;return 1;}
@@ -357,6 +385,22 @@ static int loop_sound(hxSGEngine* eng,int id,const char* alias){
     ++stops;
     return 1;
 }
+static int mag, stock, ammo_reads, ammo_writes;
+static const char* weapon_name(hxSGEngine* eng,int client,int slot){
+    (void)eng;
+    return client==0 && (slot==-1 || slot==1) ? "m1carbine" : "none";
+}
+static int weapon_op(hxSGEngine* eng,int client,int op,int slot,const char* name,int value){
+    (void)eng;(void)name;
+    if(client!=0 || slot!=1)return -1;
+    switch(op){
+    case HX_WEAPON_GET_CLIP: ++ammo_reads;return mag;
+    case HX_WEAPON_GET_STOCK: ++ammo_reads;return stock;
+    case HX_WEAPON_SET_CLIP: ++ammo_writes;mag=value;return 1;
+    case HX_WEAPON_SET_STOCK: ++ammo_writes;stock=value;return 1;
+    default:return -1;
+    }
+}
 static void run(const char* mode,int bad,int reject){
     hxSGImports imp={0};hxServerGame* game=helix_sgame_create();
     profile=mode;invalid_fixture=bad;reject_update=reject;writes=complete=errors=0;
@@ -376,9 +420,11 @@ static void run(const char* mode,int bad,int reject){
         particles=rays=0;imp.particle_emit=emit_particles;imp.trace_query=query_ray;
     }
     if(anim_case==13){
+#ifdef HELIX_SCENE_CONTROL_SERVICE
         cinematics=reverbs=velocities=light_locks=0;
         cull_dist_cvar[0]=0;
         imp.services=&mock_host_services;
+#endif
     }
     if(anim_case==12){
         particles=explosions=dropped=rays=0;
@@ -397,10 +443,33 @@ static void run(const char* mode,int bad,int reject){
     if(anim_case){imp.animation_info=clip_info;imp.animation_note=clip_note;imp.entity_animation=play;
         imp.entity_remove=remove_entity;played=wrong=removed=0;}
     check(game!=NULL,"SP module factory");if(!game)return;
+    if(anim_case==14){
+        mag=15;stock=90;ammo_reads=ammo_writes=0;
+        imp.player_weapon_name=weapon_name;imp.player_weapon=weapon_op;
+    }
+    if(anim_case==16){
+        imp.entity_key=brush_key;imp.entity_tag_transform=query_tag;imp.trace=clear_trace;
+    }
+    if(anim_case==15)imp.entity_key=brush_key;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==13){
+    if(anim_case==16){
+        check(complete && !errors && position[0]==168 && fabsf(position[2]-12)<.01f,
+              "gunner feet rest on local floor below stock");
+    }
+    else if(anim_case==15){
+        check(complete && !errors,"approaching a vault respects crouch-only stance");
+    }
+    else if(anim_case==14){
+        check(complete && !errors && ammo_reads==4 && !ammo_writes && mag==15 && stock==90,
+              "repeated ammo queries leave clip and stock intact");
+    }
+    else if(anim_case==13){
+#ifdef HELIX_SCENE_CONTROL_SERVICE
         check(complete && !errors && cinematics==1 && reverbs==1 && velocities==1 && light_locks==1 &&
               !strcmp(cull_dist_cvar,"7200"),"scene control SDK services and r_cullDist");
+#else
+        check(errors && !complete,"missing scene control service rejects cinematic");
+#endif
     }
     else if(anim_case==12){
         game->run_frame(game,0);game->run_frame(game,500);game->run_frame(game,1000);
@@ -480,5 +549,8 @@ int main(void){
     anim_case=11;run("legacy",0,0);run("linked",0,0);
     anim_case=12;run("legacy",0,0);run("linked",0,0);
     anim_case=13;run("legacy",0,0);run("linked",0,0);
+    anim_case=14;run("legacy",0,0);run("linked",0,0);
+    anim_case=15;run("legacy",0,0);run("linked",0,0);
+    anim_case=16;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

@@ -10,7 +10,7 @@ A vizsgálat 748 helyi GSC-t, 33 gyári IBSP v59 pályát és 33 visszaállítot
 | BSP és MAP párosítása | 33 / 33 |
 | Kiválasztott entitásmezők egyezése | 32 / 33 |
 | Szigorúan linkelhető main, függőségekkel | 33 / 33 |
-| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 13 SP végpontteszt |
+| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 16 számozott SP végpontpróba |
 | Teljes statikus kapu | Sikeres, 0 feloldatlan név |
 
 A [részletes kimenet](gsc-sp-corpus.txt) a hívásformákhoz darabszámot, a hiányzó nevekhez pályalistát ad. A szigorú linker az el nem ért függvényeket is ellenőrzi. Az eredményből nem következik, hogy mindegyik hiány ténylegesen megállítja a játékot. A regisztráció sem bizonyítja a natív művelet helyességét.
@@ -24,20 +24,34 @@ A BSP 29-es blokkjából és a MAP legfelső szintű entitásaiból a node_, inf
 - **Útvonalak.** A maps/_tankdrive.gsc 945. sorában a getAllVehicleNodes üres argumentumlistával enumerál. A VM csak a kiválasztott csomópontokhoz hoz létre objektumokat. A szintetikus próba 8192 bemeneti entitást ad.
 - **Események.** A maps/burnville.gsc 532–533. sorában a script kis célsugarat ad meg, majd a goal eseményre vár. A mozgási ágban az elakadás önmagában nem fejezi be a célt. Az animscripts/SetPoseMovement.gsc 1111–1150. sorához tartozó kritikus szakasz állapota entitásonként kérdezhető le. A teljes animációmegszakítási szabály nyitott.
 - **Hívásformák.** Az animscripts/scripted/truckride_backoftruck.gsc 121. és 124. sora, valamint az animscripts/combat.gsc 727. sora alapján a shoot 0, 1 vagy 2 argumentuma eljut a tesztben a fogadóhoz. A tényleges lövés, találat és pontosság játékszimulációs viselkedése továbbra is nyitott. Az animscripts/init.gsc 207. sora alapján a getEntByNum negatív azonosítóra undefined értéket ad.
-- **Bizonyítás.** A teszt a valódi SP modul belépési pontját szintetikus importokkal ellenőrzi. A hívások listája nem adja meg a hiányzó AI-, animációs, fizikai és járműműveletek összes állapotát, időzítését és mellékhatását. A linker szigorú maradt. A jelentés nem használ üres sikerágakat a hiányzó műveletek helyett.
+- **Bizonyítás.** A teszt a valódi SP modul belépési pontját szintetikus importokkal ellenőrzi. A hívások listája nem adja meg a hiányzó AI-, animációs, fizikai és járműműveletek összes állapotát, időzítését és mellékhatását. A linker szigorú maradt.
 
-## Publikus SDK bekötések (`HELIX_SCENE_CONTROL_SERVICE` és `r_cullDist`)
+## Mit igazol a 33 pálya linkelése?
 
-A teljes 60 feloldatlan név mindegyike valós adapter- vagy publikus SDK-szolgáltatáson keresztül került bekötésre (üres no-op ágak nélkül):
-- 55 név az adapterben és a meglévő `hxSGImports` ABI-n (`tests/cod_sp_endpoints_test.c` 6–12. esetek).
-- A maradék 5 név a publikus `HELIX_SCENE_CONTROL_SERVICE` (`include/helix/game/isgame_services.h`, `hxSGSceneControl`) és a `r_cullDist` render-cvar bekötésével (`tests/cod_sp_endpoints_test.c` 13. eset, `legacy` és `linked` profilban egyaránt):
+Mind a 60 korábban hiányzó név feloldható. A 717483a és az 5b94e26 összevetésében a VM és az útvonalzárak kódja azonos, az utóbbi változat további 34 nevet regisztrál. A statikus próba a regisztrációt ellenőrzi. Az alábbi korlátok a közös adapterre vonatkoznak.
+
+- A setAimAnims, setLookAtAnimNodes, setLookAtYawLimits és setProneAnimNodes a paramétereket ellenőrzi. A megadott animációkat és korlátokat még nem alkalmazza.
+- A setAutoPickup, aimAtPos és setLookAt mezőket ír. Az SP kódban nem találtam olyan olvasót, amely ezek alapján vezérelné a felvételt, célzást vagy fejmozgást.
+- A dropWeapon feldolgozza a sebességvektort, de nem adja át a létrehozott tárgynak. A repülő gránátok állapotát az SP mentés nem őrzi meg. A lövés pontossága, a sebzés, a gránátfizika és az úthossz becslés.
+- A 13. próba a helyi, kibővített SDK-val szintetikus szolgáltatót használ. A rögzített host változatból hiányzik a HELIX_SCENE_CONTROL_SERVICE. Ezzel a fejléccel a próba a cinematic elutasítását ellenőrzi. A setCullDist külön cvar útvonalon működik. A négy szolgáltatáshívás futásához a megfelelő fejléc és szolgáltató egyaránt kell.
+
+## Publikus SDK és renderbeállítások
+
   - `cinematic` (`berlin`) → `hxSGSceneControl::play_cinematic` (`Engine::start_cinematic_video`, `video_dreamroq`)
   - `setCullDist` (`pegasusnight`) → `r_cullDist` cvar (`view.z_far` / `camera_range`)
   - `setReverb` (`sewer`) → `hxSGSceneControl::set_reverb` (`SoundWorld::set_spatial_environment`)
   - `setVelocity` (`stalingrad`) → `hxSGSceneControl::set_player_velocity` (`PlayerState::velocity`)
   - `lockLightVis` (`stalingrad`) → `hxSGSceneControl::lock_light_vis`
 
-Ennek eredményeként **33 / 33** SP pálya szigorúan linkelhető, **0** feloldatlan névvel (`gsc_sp_corpus.py` kilépési kód: `0`).
+## Training és Burnville ellenőrzése playtest nélkül
+
+A tests/cod_sp_endpoints_test.c 14–16. esete mindkét VM-profilban elbukott az adott javítás előtt, majd átment.
+
+- **14. Lőszer.** A training.gsc give_ammo ciklusa 0,2 másodpercenként kérdez. A két eredeti weapon_m1carbine MAP-entitás count értéke 90. A korábbi 5 és 7 művelet a tárat és a készletet nullázta. A teszt négyszer olvas és nulla írást vár két lekérdezés során. A 30-as és 4-es osztó továbbra is közelítés. A fegyver magasságát nem vizsgálja a próba.
+- **15. Testhelyzet.** A training.gsc run függvénye guggolást ír elő. Az auto504 → auto419 → auto420 → auto421 út végén wall_dive kezdőpont van. A setGoalNode a megközelítéskor már nem állítja fel a katonát. A próba az előírt testhelyzetet igazolja. A teljes átkelés nyitott.
+- **16. MG42.** A tag_player lekérdezés csak pozíciót kér. A korábbi háromelemű tömb kicsi volt a kilencelemű bázishoz. A talpmagasságot a tag közelében talált járható felület adja. Találat hiányában a tag magassága marad. A fegyverfogás és a különböző pózok vizuális illeszkedése nyitott.
+- **Burnville útvonalai.** A MAP 19 fence_climb, 12 jump_down_56, 2 window és 2 wall_dive kezdőpontot tartalmaz. Az első három típushoz nincs külön átkelés az adapterben. Az elakadt katonák konkrét útvonala ismeretlen.
+- **Flakpanzer.** A maps/_panzer.gsc a maps/_scripted_turrets.gsc animációit indítja. Utóbbi 401., 446. és 474. sora jobb kézbe kéri vissza a fegyvert. Az animscripts/shared.gsc PutGunInHand az üres modellnév és a hasWeapon mező alapján ezt felülírhatja. Az attach ág a has_weapon jelzőt sem állítja vissza. A konkrét hiba oka nyitott, ezért nincs általános automatikus fegyveradás az unlink ágon.
 
 ## Ismétlés
 

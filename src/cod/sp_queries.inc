@@ -137,6 +137,7 @@ static int sp_stance_bit(const GscNativeValue *arg) {
     return 0;
 }
 
+#ifdef HELIX_SCENE_CONTROL_SERVICE
 static const hxSGSceneControl *sp_scene_control(CodGame *g) {
     if (!g || !g->imp || g->imp->api_version < 20 || !g->imp->services || !g->imp->services->query)
         return NULL;
@@ -149,6 +150,7 @@ static const hxSGSceneControl *sp_scene_control(CodGame *g) {
     return sc;
 }
 
+#endif
 static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
                            const GscNativeValue *args, int argc, GscNativeValue *out) {
     hxSGImports *imp = g->imp;
@@ -247,12 +249,14 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         }
         return 1;
     }
+#ifdef HELIX_SCENE_CONTROL_SERVICE
     if (!receiver && native_name(name, "cinematic")) {
         const hxSGSceneControl *sc = sp_scene_control(g);
         if (argc != 1 || args[0].kind != GSC_NATIVE_STRING || !args[0].text[0] ||
             !sc || !sc->play_cinematic) return -1;
         return sc->play_cinematic(sc->context, args[0].text) ? 1 : -1;
     }
+#endif
     if (!receiver && native_name(name, "setCullDist")) {
         double dist;
         char text[48];
@@ -311,6 +315,7 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
             out->integer = 1;
         return 1;
     }
+#ifdef HELIX_SCENE_CONTROL_SERVICE
     if (native_name(name, "setReverb")) {
         const hxSGSceneControl *sc = sp_scene_control(g);
         double dry = 1.0, wet = 0.0, fade = 0.0;
@@ -339,6 +344,7 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
             !sc || !sc->set_player_velocity) return -1;
         return sc->set_player_velocity(sc->context, client, start) ? 1 : -1;
     }
+#endif
     if (id < 0) return 0;
     if (native_name(name,"animMode")) {
         GscArgument mode = {0};
@@ -862,10 +868,12 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         (void)sp_grenade_spawn(g, id, start, end, (float)delay);
         return 1;
     }
+#ifdef HELIX_SCENE_CONTROL_SERVICE
     if (native_name(name, "lockLightVis")) {
         const hxSGSceneControl *sc = sp_scene_control(g);
         if (argc || !sc || !sc->lock_light_vis) return -1;
         return sc->lock_light_vis(sc->context, id, 1) ? 1 : -1;
     }
+#endif
     return 0;
 }
