@@ -1192,10 +1192,6 @@ static int sp_chain_destination(CodGame* g,CodActor* a,const float* player,float
         id=next;
     }
     if(!count)return 0;
-    /* If the player has advanced past the end of the active friendly chain,
-     * let allies fall back to following the player directly instead of stalling. */
-    if (front == count - 1 && sp_dist_sq(player, points[count - 1]) > 384.f * 384.f)
-        return 0;
     if(gsc_runtime_get_entity_value(g->runtime,a->entity,"followmin",NULL,&v) &&
        (v.kind==GSC_NATIVE_INT || v.kind==GSC_NATIVE_FLOAT)) {
         double low=v.kind==GSC_NATIVE_INT?v.integer:v.number;
@@ -1477,7 +1473,7 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                 if (a->goal_entity != -1 && !a->has_goal && now>=a->next_route_ms) {
                     a->next_route_ms=now+350;
                     float target[3] = {0, 0, 0};
-                    int have_target = 0;
+                    int have_target = 0, from_chain = 0;
                     float goal_rad = 256.f;
                     if (g->runtime) {
                         GscArgument rv;
@@ -1491,7 +1487,7 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                     if (a->goal_entity <= -3 && -3 - a->goal_entity < COD_CLIENTS &&
                         a->team == 1 && g->friendly_chain_node >= 0) {
                         have_target=sp_chain_destination(g,a,pv.origin,target);
-                        if (have_target) goal_rad=fminf(goal_rad,64.f);
+                        if (have_target) { from_chain = 1; goal_rad = fminf(goal_rad, 32.f); }
                     }
                     if (!have_target && a->goal_entity <= -3 && -3 - a->goal_entity < COD_CLIENTS) {
                         hxSGPlayerView gpv;
@@ -1506,12 +1502,17 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                     if (have_target && g->imp->entity_transform(g->eng, a->entity, NULL, NULL, cur, ang)) {
                         float tdx = target[0] - cur[0], tdy = target[1] - cur[1];
                         if (tdx * tdx + tdy * tdy > goal_rad * goal_rad) {
-                            const unsigned index = (unsigned)(a - g->actors);
-                            const float angle = (float)(index % 8u) * 0.78539816f;
-                            const float spread = fminf(goal_rad * 0.45f, 72.f);
-                            a->goal_pos[0] = target[0] + cosf(angle) * spread;
-                            a->goal_pos[1] = target[1] + sinf(angle) * spread;
-                            a->goal_pos[2] = target[2];
+                            if (from_chain || a->goal_entity >= 0) {
+                                /* Authored friendly-chain node or entity target: use its exact origin. */
+                                memcpy(a->goal_pos, target, sizeof(a->goal_pos));
+                            } else {
+                                const unsigned index = (unsigned)(a - g->actors);
+                                const float angle = (float)(index % 8u) * 0.78539816f;
+                                const float spread = fminf(goal_rad * 0.45f, 72.f);
+                                a->goal_pos[0] = target[0] + cosf(angle) * spread;
+                                a->goal_pos[1] = target[1] + sinf(angle) * spread;
+                                a->goal_pos[2] = target[2];
+                            }
                             a->route_waypoint=0;
                             a->has_final_goal=0;
                             if (a->team==1 && tdx*tdx+tdy*tdy<2400*2400) {
