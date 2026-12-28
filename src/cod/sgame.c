@@ -183,6 +183,7 @@ typedef struct CodGame {
     } player_tag_links[COD_CLIENTS];
     int sp_mission_fail_ms;
     int sp_next_map_ms;
+    int sp_last_obj_msg_ms;
     char sp_next_map[64];
     char sp_pending_load[64];
 } CodGame;
@@ -575,6 +576,19 @@ static void sp_sync_objectives_ui(CodGame* g) {
         snprintf(key, sizeof(key), "ui_sp_obj_%d", slot++);
         g->imp->cvar_set(g->eng, key, "");
     }
+}
+
+static void sp_notify_objective_msg(CodGame* g, const char* loc_key, const char* fallback) {
+    char msg[128];
+    if (!g || !g->singleplayer || !g->clock_started || !g->players[0].active ||
+        !g->imp || g->imp->api_version < 12 || !g->imp->player_ui) return;
+    if (g->sp_last_obj_msg_ms && g->scene_now - g->sp_last_obj_msg_ms < 400 &&
+        !strcmp(loc_key, "GAME_OBJECTIVESUPDATED")) return;
+    msg[0] = '\0';
+    sp_loc_format(g, loc_key, NULL, 0, msg, sizeof(msg));
+    if (!msg[0] || !strcmp(msg, loc_key)) snprintf(msg, sizeof(msg), "%s", fallback);
+    g->imp->player_ui(g->eng, 0, 4, msg, "");
+    g->sp_last_obj_msg_ms = g->scene_now ? g->scene_now : 1;
 }
 
 static const char* sp_actor_anim_for_state(int stance, int moving) {
@@ -1134,7 +1148,7 @@ static int sp_route_step(CodGame* g,const float* cur,const float* goal,int stanc
         nodes[n][0]=p[0]; nodes[n][1]=p[1]; nodes[n][2]=p[2]+8-104*f;
         first[n]=-1;
         float d=sp_dist_sq(cur,p);
-        if(d>12*12 && d<360*360 && sp_walk_clear(g,cur,nodes[n],stance)) {
+        if(d>12*12 && d<512*512 && sp_walk_clear(g,cur,nodes[n],stance)) {
             first[n]=n;
             queue[tail++]=n;
         }
@@ -1146,11 +1160,11 @@ static int sp_route_step(CodGame* g,const float* cur,const float* goal,int stanc
         int i=queue[head++];
         float d=sp_dist_sq(nodes[i],target);
         if(d+16*16<remaining) { nearest=first[i]; remaining=d; }
-        if(d<best && d<360*360 && sp_walk_clear(g,nodes[i],target,stance)){
+        if(d<best && d<512*512 && sp_walk_clear(g,nodes[i],target,stance)){
             chosen=first[i]; best=d;
         }
         for(int j=0;j<n;j++) {
-            if(first[j]>=0 || sp_dist_sq(nodes[i],nodes[j])>360*360 ||
+            if(first[j]>=0 || sp_dist_sq(nodes[i],nodes[j])>512*512 ||
                 !sp_walk_clear(g,nodes[i],nodes[j],stance)) continue;
             first[j]=first[i];
             queue[tail++]=j;
@@ -1178,9 +1192,9 @@ static int sp_chain_destination(CodGame* g,CodActor* a,const float* player,float
         id=next;
     }
     if(!count)return 0;
-    /* If the player has advanced far past the end of the active friendly chain,
+    /* If the player has advanced past the end of the active friendly chain,
      * let allies fall back to following the player directly instead of stalling. */
-    if (front == count - 1 && sp_dist_sq(player, points[count - 1]) > 1200.f * 1200.f)
+    if (front == count - 1 && sp_dist_sq(player, points[count - 1]) > 384.f * 384.f)
         return 0;
     if(gsc_runtime_get_entity_value(g->runtime,a->entity,"followmin",NULL,&v) &&
        (v.kind==GSC_NATIVE_INT || v.kind==GSC_NATIVE_FLOAT)) {
@@ -1363,11 +1377,6 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                         a->stance = 1;
                         a->speed = sp_actor_speed_for_stance(1);
                         sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(1, 1));
-                    } else if (a->stance <= 1 && sp_walk_clear(g, cur, candidate, 2)) {
-                        /* Low barbed wire / crawlspace: go prone automatically. */
-                        a->stance = 2;
-                        a->speed = sp_actor_speed_for_stance(2);
-                        sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(2, 1));
                     } else {
                         /* Blocked by a full-height wall/solid brush: attempt wall slide, otherwise stop. */
                         float mvx = next_x - cur[0], mvy = next_y - cur[1];
@@ -1390,24 +1399,27 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                         } else {
                             float wp[3];
                             const float* dest = a->has_final_goal ? a->final_goal_pos : a->goal_pos;
-                            if (!a->route_waypoint && g->imp->trace && sp_route_step(g, cur, dest, a->stance, wp)) {
-                                float wdx = wp[0] - a->goal_pos[0], wdy = wp[1] - a->goal_pos[1];
-                                if (wdx * wdx + wdy * wdy > 16.f) {
-                                    if (!a->has_final_goal) {
-                                        memcpy(a->final_goal_pos, a->goal_pos, sizeof(a->final_goal_pos));
-                                        a->has_final_goal = 1;
+                            if (start_solid && (hnx * hnx + hny * hny) > 0.01f) {
+                                cur[0] += hnx * 3.f;
+                                cur[1] += hny * 3.f;
+                                g->imp->entity_transform(g->eng, a->entity, cur, ang, NULL, NULL);
+                            }
+                            if (now >= a->next_route_ms && g->imp->trace) {
+                                a->next_route_ms = now + 400;
+                                if (sp_route_step(g, cur, dest, a->stance, wp)) {
+                                    float wdx = wp[0] - a->goal_pos[0], wdy = wp[1] - a->goal_pos[1];
+                                    if (wdx * wdx + wdy * wdy > 16.f) {
+                                        if (!a->has_final_goal) {
+                                            memcpy(a->final_goal_pos, a->goal_pos, sizeof(a->final_goal_pos));
+                                            a->has_final_goal = 1;
+                                        }
+                                        memcpy(a->goal_pos, wp, sizeof(wp));
+                                        a->route_waypoint = 1;
+                                        continue;
                                     }
-                                    memcpy(a->goal_pos, wp, sizeof(wp));
-                                    a->route_waypoint = 1;
-                                    continue;
                                 }
                             }
                             sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(a->stance, 0));
-                            a->has_goal = 0;
-                            /* Only the unobstructed arrival branch may signal goal. */
-                            a->has_final_goal = 0;
-                            a->route_waypoint = 0;
-                            a->investigating = 0;
                             scene_trace(g,"blocked goal",a->classname,a->entity);
                             continue;
                         }
@@ -3389,6 +3401,7 @@ static int presentation_native(CodGame *g, const char *name, int receiver, int e
             o->player=-1;
             o->active = 1;
             o->value.team = -1;
+            if (g->singleplayer) sp_notify_objective_msg(g, "GAME_OBJECTIVESUPDATED", "Objectives updated.");
             o->value.entity = -1;
             if (g->singleplayer) {
                 if (native_name(args[1].text, "current")) {
@@ -3479,15 +3492,20 @@ static int presentation_native(CodGame *g, const char *name, int receiver, int e
                         o->sp_state = 1;
                         o->value.state = 1;
                         if (!o->icon[0]) strcpy(o->icon, "gfx/hud/objective.dds");
+                        sp_notify_objective_msg(g, "GAME_OBJECTIVESUPDATED", "Objectives updated.");
                     } else if (native_name(args[1].text, "active")) {
                         o->sp_state = 3;
                         o->value.state = 0;
+                        sp_notify_objective_msg(g, "GAME_OBJECTIVESUPDATED", "Objectives updated.");
                     } else if (native_name(args[1].text, "done")) {
                         o->sp_state = 2;
                         o->value.state = 2;
+                        sp_notify_objective_msg(g, "GAME_OBJECTIVECOMPLETED", "Objective completed.");
                     } else if (native_name(args[1].text, "invisible") || native_name(args[1].text, "empty") || native_name(args[1].text, "failed")) {
                         o->sp_state = 0;
                         o->value.state = 0;
+                        if (native_name(args[1].text, "failed"))
+                            sp_notify_objective_msg(g, "GAME_OBJECTIVEFAILED", "Objective failed.");
                     } else
                         return -1;
                 } else {
@@ -3503,10 +3521,7 @@ static int presentation_native(CodGame *g, const char *name, int receiver, int e
                     if (g->singleplayer) sp_loc_format(g, args[1].text, args + 2, argc - 2, o->desc, sizeof(o->desc));
                     else snprintf(o->desc, sizeof(o->desc), "%s", args[1].text);
                     sp_sync_objectives_ui(g);
-                }
-                if (g->singleplayer && argc >= 2 && args[1].kind == GSC_NATIVE_STRING && args[1].text[0] &&
-                    g->imp && g->imp->api_version >= 12 && g->imp->player_ui && g->players[0].active) {
-                    g->imp->player_ui(g->eng, 0, 4, o->desc[0] ? o->desc : args[1].text, "");
+                    if (g->singleplayer) sp_notify_objective_msg(g, "GAME_OBJECTIVESUPDATED", "Objectives updated.");
                 }
                 return 1;
             } else if (native_name(name, "objective_ring")) {
@@ -3516,6 +3531,7 @@ static int presentation_native(CodGame *g, const char *name, int receiver, int e
                     sp_objective_demote_currents(g, id);
                     o->sp_state = 1;
                     if (!o->icon[0]) strcpy(o->icon, "gfx/hud/objective.dds");
+                    sp_notify_objective_msg(g, "GAME_OBJECTIVESUPDATED", "Objectives updated.");
                 }
                 o->value.state = 1;
             } else
@@ -5187,6 +5203,14 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                     } else if (dont_prone && a->stance == 2) {
                         a->stance = !dont_crouch ? 1 : !dont_stand ? 0 : 1;
                         a->speed = sp_actor_speed_for_stance(a->stance);
+                    } else if (!dont_stand && a->stance != 0) {
+                        GscArgument sm = {0};
+                        int stand_ok = !gsc_runtime_get_entity_value(g->runtime, entity, "@stances", NULL, &sm) ||
+                                       sm.kind != GSC_NATIVE_INT || (sm.integer & 1);
+                        if (stand_ok) {
+                            a->stance = 0;
+                            a->speed = sp_actor_speed_for_stance(0);
+                        }
                     }
                 }
                 /* Stand up when approaching a wall_dive vault node after leaving a crouched pipe. */
