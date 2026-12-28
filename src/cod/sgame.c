@@ -6297,7 +6297,8 @@ hxSGImports* imp=g->imp;
         if(native_name(name,"isPlayer"))out->integer=1;
         else {
             if(g->players[id].team<0)return 1;
-            if(imp->api_version<6||!imp->player_view||!imp->player_view(g->eng,id,&view))return -1;
+            if(imp->api_version<6||!imp->player_view||!imp->player_view(g->eng,id,&view))
+                return g->singleplayer?1:-1;
             out->integer=view.health>0;
         }
         return 1;

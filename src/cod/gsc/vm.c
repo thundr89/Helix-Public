@@ -2113,6 +2113,11 @@ static int rt_invoke_native(GscRuntime* r,const char* name,const GscNativeBindin
         }
         else if(v.kind==V_VECTOR){in[i].kind=GSC_NATIVE_VECTOR;memcpy(in[i].vector,v.vector,sizeof(v.vector));}
         else if(rt_id(v,&in[i].integer))in[i].kind=GSC_NATIVE_ENTITY;
+        else if(v.kind==V_OBJECT && v.p && ((GscObj*)v.p)->deleted)in[i].kind=GSC_NATIVE_UNDEFINED;
+        else if(!receiver && v.kind==V_OBJECT &&
+                (name_equal(name,"isAlive") || name_equal(name,"isPlayer") ||
+                 name_equal(name,"isSentient") || name_equal(name,"isAI")))
+            in[i].kind=GSC_NATIVE_UNDEFINED;
         else if(v.kind!=V_UNDEF)return -1;
     }
     status=binding?binding->call(binding->user,receiver,entity,in,argc,&result):

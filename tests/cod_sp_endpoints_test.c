@@ -128,6 +128,8 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         "n=spawn(\"script_origin\",(80,0,0));"
         "e setGoalNode(n);"
         "if(e getStance()!=\"crouch\")return;"
+        "s=spawnstruct();if(isAlive(s))return;"
+        "e delete();if(isAlive(e))return;"
         "setcvar(\"fixture_complete\",1);}";
     if(anim_case==13)text=
         "main(){e=spawn(\"script_origin\",(0,0,0));"
