@@ -29,6 +29,7 @@
 #include "cache.h"
 #include "emit.h"
 #include "cod_util.h"
+#include "savegame.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -724,6 +725,13 @@ static int cod_contains(hxAssetPlugin* self, const char* name) {
     }}
     if(cod_bot_virtual_exists(name))return 1;
     if (!strcmp(name,"ui/cvars.hxdefaults")) return 1;
+    if(!strncmp(name,"cod/animation_roots/",20)){
+        char path[256];
+        const char* clip = name + 20;
+        if (!*clip || strlen(clip) > 160 || strspn(clip, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(clip)) return 0;
+        snprintf(path, sizeof(path), "xanim/%s", clip);
+        return cod_archive_contains(p->archive, path);
+    }
     if(!strncmp(name,"cod/animations/",15)){
         char path[256];size_t n=strlen(name+15);if(n<5 || n>180 || strcmp(name+strlen(name)-4,".hxa"))return 0;
         snprintf(path,sizeof(path),"xanim/%.*s",(int)n-4,name+15);return cod_archive_contains(p->archive,path);
@@ -908,6 +916,24 @@ static int emit_world_decal_shader(const CodArchive* archive, unsigned char** ou
             // The retail world .stype variants use source-over and polygonOffset.
             ok = cod_emit_fmt(&emit, "material %.*s {\n  albedo_map %.*s\n  blend alpha\n  polygonOffset\n}\n",
                               length, path, length, path);
+        } else if (ok && base && starts_ci(path, "skins/") &&
+            (starts_ci(base + 1, "objective@") || starts_ci(base + 1, "objective_masked@") ||
+             starts_ci(base + 1, "objective_incomplete@") || starts_ci(base + 1, "objective_incomplete_masked@")) &&
+            (ends_ci(path, ".dds") || ends_ci(path, ".tga") || ends_ci(path, ".png") || ends_ci(path, ".jpg")) &&
+            path[strspn(path, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@/.-")] == '\0') {
+            /* Retail shadertypes/model/objective*.stype: golden-yellow emissive highlight
+             * (objective = diffuse + warm yellow glow; objective_incomplete = translucent yellow hologram). */
+            const int incomplete = starts_ci(base + 1, "objective_incomplete");
+            const int masked = strstr(base + 1, "_masked@") != NULL;
+            if (incomplete) {
+                ok = cod_emit_fmt(&emit,
+                    "material %s {\n  albedo_map %s\n  albedo 1.0 0.80 0.25\n  emissive 0.90 0.70 0.22\n  blend additive\n  unlit\n  twoSided\n%s}\n",
+                    path, path, masked ? "  alphaTest 0.5\n" : "");
+            } else {
+                ok = cod_emit_fmt(&emit,
+                    "material %s {\n  albedo_map %s\n  albedo 1.0 0.88 0.45\n  emissive 0.72 0.56 0.16\n%s}\n",
+                    path, path, masked ? "  alphaTest 0.5\n" : "");
+            }
         }
         free(names[i]);
     }
@@ -995,6 +1021,19 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
 #endif
         ok=ui_cvar_defaults_from_cfg(raw,rsz,out_buf,out_size);free(raw);return ok;
     }
+    if(!strncmp(name,"cod/animation_roots/",20)){
+        char source[256];
+        unsigned char* raw = NULL;
+        unsigned bytes = 0;
+        int ok;
+        const char* clip = name + 20;
+        if (!*clip || strlen(clip) > 160 || strspn(clip, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(clip)) return 0;
+        snprintf(source, sizeof(source), "xanim/%s", clip);
+        if (!cod_archive_read(p->archive, source, &raw, &bytes)) return 0;
+        ok = cod_xanim_scene_root(raw, bytes, out_buf, out_size);
+        free(raw);
+        return ok;
+    }
     if(!strncmp(name,"cod/animations/",15)){
         char source[256];size_t n=strlen(name+15);unsigned char* raw=NULL;unsigned bytes=0,crc=0;int ok;
         if(n<5 || n>180 || strcmp(name+strlen(name)-4,".hxa") || strchr(name+15,'/') || strchr(name+15,'\\') || strstr(name+15,".."))return 0;
@@ -1028,7 +1067,15 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
         static const char text[] =
             "menuDef { name \"matchtimer\" hud 1 visible 1 itemDef { type label rect 270 450 100 25 cvar \"ui_match_timer\" textalign center textHeight 18 } }\n"
             "menuDef { name \"vote_hud\" hud 1 visible 1 spectatorMode 1 itemDef {type label rect 129 18 382 26 cvar \"ui_vote_text\" textHeight 11 textWrap 1} itemDef {type label rect 129 44 382 16 cvar \"ui_vote_status\" textHeight 11} }\n"
+#ifdef COD_SINGLEPLAYER
+            "menuDef { name \"aiming\" hud 1 visible 1\n"
+            " itemDef { name \"crosshair\" type crosshair rect 320 240 0 0 cvar \"ui_crosshair_spread\" cvarTest \"ui_health\" hideCvar \"0\" cvarTest2 \"ui_friendly_aim\" hideCvar2 \"1\" }\n"
+            " itemDef { name \"friendly_crosshair\" type image rect 304 224 32 32 background \"gfx/hud/friendlyfire.dds\" cvarTest \"ui_health\" hideCvar \"0\" cvarTest2 \"ui_friendly_aim\" showCvar2 \"1\" }\n"
+            " itemDef { name \"friendly_name\" type label rect 190 264 260 20 cvar \"ui_friendly_name\" textHeight 13 textalign center forecolor .35 .95 .35 1 cvarTest \"ui_health\" hideCvar \"0\" cvarTest2 \"ui_friendly_aim\" showCvar2 \"1\" }\n"
+            "}\n"
+#else
             "menuDef { name \"aiming\" hud 1 visible 1 itemDef { name \"crosshair\" type crosshair rect 320 240 0 0 cvar \"ui_crosshair_spread\" cvarTest \"ui_health\" hideCvar \"0\" } }\n"
+#endif
             "menuDef { name \"spectator\" hud 1 visible 1 spectatorMode 2 rect 0 0 640 480\n"
             " itemDef { type image rect 64 375 512 32 background \"gfx/hud/hud@mpflag_spectator.dds\" cvarTest \"ui_spectator_hud\" showCvar \"1\" }\n"
             " itemDef { type label rect 120 382 400 20 text \"@CGAME_SPECTATOR\" textHeight 16 textalign center forecolor 1 1 1 1 cvarTest \"ui_spectator_hud\" showCvar \"1\" }\n"
@@ -1037,6 +1084,23 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
             " itemDef { type label rect 16 445 608 14 cvar \"ui_spectator_previous_text\" textHeight 11 textalign center forecolor .8 .8 .75 1 cvarTest \"ui_spectator_hud\" showCvar \"1\" cvarTest2 \"ui_spectator_follow_allowed\" showCvar2 \"1\" }\n"
             " itemDef { type label rect 16 460 608 14 cvar \"ui_spectator_stop_text\" textHeight 11 textalign center forecolor .8 .8 .75 1 cvarTest \"ui_spectator_hud\" showCvar \"1\" cvarTest2 \"ui_spectator_free_allowed\" showCvar2 \"1\" }\n"
             "}\n"
+#ifdef COD_SINGLEPLAYER
+            "menuDef { name \"victoryscreen\" fullScreen 1 rect 0 0 640 480\n"
+            " itemDef { type image rect 0 0 640 480 background \"black\" }\n"
+            " itemDef { type image rect 0 0 640 160 background \"levelshots/victoryscreen/victory_american.dds\" }\n"
+            " itemDef { type label rect 20 18 420 40 cvar \"ui_victory_title\" textHeight 32 forecolor .15 .15 .15 .85 }\n"
+            " itemDef { type label rect 72 228 496 96 cvar \"ui_victoryquote_text\" textHeight 16 textalign center textWrap 1 forecolor 1 1 1 1 }\n"
+            " itemDef { type button rect 216 432 160 28 text \"Next Level\" textHeight 18 textalign center forecolor .9 .9 .9 1 action { exec \"sp_nextlevel\"; close victoryscreen; } }\n"
+            " itemDef { type button rect 456 432 150 28 text \"Main Menu\" textHeight 18 textalign center forecolor .9 .9 .9 1 action { exec \"disconnect\"; close victoryscreen; } }\n"
+            "}\n"
+            "menuDef { name \"deadscreen\" fullScreen 1 rect 0 0 640 480\n"
+            " itemDef { type image rect 0 0 640 480 background \"black\" }\n"
+            " itemDef { type label rect 72 200 496 110 cvar \"ui_deadquote_text\" textHeight 16 textalign center textWrap 1 forecolor 1 1 1 1 }\n"
+            " itemDef { type button rect 80 432 150 28 text \"Continue\" textHeight 18 textalign center forecolor .9 .9 .9 1 action { exec \"loadgame_continue\"; close deadscreen; } }\n"
+            " itemDef { type button rect 250 432 164 28 text \"Restart Level\" textHeight 18 textalign center forecolor .9 .9 .9 1 action { exec \"sp_restartlevel\"; close deadscreen; } }\n"
+            " itemDef { type button rect 440 432 150 28 text \"Main Menu\" textHeight 18 textalign center forecolor .9 .9 .9 1 action { exec \"disconnect\"; close deadscreen; } }\n"
+            "}\n"
+#endif
             ;
         *out_size = sizeof(text) - 1; *out_buf = (unsigned char*)malloc(sizeof(text));
         if (!*out_buf) return 0; memcpy(*out_buf, text, sizeof(text)); return 1;
@@ -1109,7 +1173,7 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
             {char** paths=NULL;unsigned int count=0,k;cod_archive_list(p->archive,&paths,&count);
              for(k=0;k<count;k++){unsigned int dependency=0;if(ends_ci(paths[k],".sun") && cod_archive_checksum(p->archive,paths[k],&dependency))crc^=dependency;free(paths[k]);}free(paths);}
 #ifdef COD_SINGLEPLAYER
-            crc ^= 0x2026122Au; /* SP live actor_* + weapon_* + item_health* + brush trigger_center. */
+            crc ^= 0x2026122Cu; /* SP script_vehicle render instances. */
 #else
             crc ^= 0x20261226u; /* Entity metadata uses source_classname. */
 #endif
@@ -1143,9 +1207,9 @@ static int cod_read_mounted(hxAssetPlugin* self, const char* name,
         ensure_menu_loc(p);
         have = cod_archive_checksum(p->archive, name, &crc);
         if (have) crc ^= p->loc_crc;
-        crc ^= 0x55494e5Au; /* Session groups, editable fields and complete vote menu actions. */
+        crc ^= 0x55494e5Bu; /* Fullscreen rect normalization, sound music controls, vote/session menus. */
 #ifdef COD_SINGLEPLAYER
-        crc ^= 0x53504D4Fu; /* SP spmap -> map, difficulty actions, and clean tank HUD filter. */
+        crc ^= 0x53504D51u; /* SP cl_paused->cl_ingame, save_load_menu feeder/actions, Resume Game. */
 #endif
         if (have && cache_try(name, crc, out_buf, out_size)) return 1;
         if (!cod_archive_read(p->archive, name, &raw, &rsz)) return 0;
@@ -1485,6 +1549,138 @@ static int sibling_hxcod_main(char* out, size_t cap) {
 }
 #endif
 
+#ifdef COD_SINGLEPLAYER
+typedef struct CodSpSavePackCtx {
+    const hxPackService* pack;
+    char save_dir[1024];
+    int sort_mode;
+} CodSpSavePackCtx;
+
+static CodSpSavePackCtx g_sp_save_pack;
+
+static void sp_pack_refresh_saves(CodSpSavePackCtx* ctx) {
+    CodSaveEntry entries[128];
+    const char* values[128];
+    const char* labels[128];
+    char label_bufs[128][128];
+    char selected[64];
+    int n, i, sel_idx = 0;
+
+    if (!ctx || !ctx->pack || !ctx->pack->set_feeder) return;
+    n = cod_save_list(ctx->save_dir, ctx->sort_mode, entries, 128);
+    selected[0] = '\0';
+    if (ctx->pack->get_cvar) {
+        ctx->pack->get_cvar(ctx->pack->context, "ui_savegame", selected, sizeof(selected));
+    }
+    for (i = 0; i < n; ++i) {
+        values[i] = entries[i].slot;
+        cod_save_format_label(&entries[i], label_bufs[i], sizeof(label_bufs[i]));
+        labels[i] = label_bufs[i];
+        if (selected[0] && cod_strcasecmp(selected, entries[i].slot) == 0) sel_idx = i;
+    }
+    ctx->pack->set_feeder(ctx->pack->context, "savegames", values, labels, (uint32_t)n);
+    if (ctx->pack->set_cvar) {
+        if (n > 0) {
+            if (!selected[0]) ctx->pack->set_cvar(ctx->pack->context, "ui_savegame", entries[sel_idx].slot);
+            ctx->pack->set_cvar(ctx->pack->context, "ui_savegame_title",
+                                entries[sel_idx].header.title[0] ? entries[sel_idx].header.title : entries[sel_idx].slot);
+            ctx->pack->set_cvar(ctx->pack->context, "ui_savegame_desc",
+                                entries[sel_idx].header.description[0] ? entries[sel_idx].header.description : entries[sel_idx].header.map);
+        } else {
+            ctx->pack->set_cvar(ctx->pack->context, "ui_savegame_title", "");
+            ctx->pack->set_cvar(ctx->pack->context, "ui_savegame_desc", "No saved games.");
+        }
+    }
+}
+
+static void HELIX_HOST_CALL sp_cmd_savegames_refresh(void* userdata, uint32_t argc, const char* const* argv) {
+    (void)argc; (void)argv;
+    sp_pack_refresh_saves((CodSpSavePackCtx*)userdata);
+}
+
+static void HELIX_HOST_CALL sp_cmd_savegames_sort(void* userdata, uint32_t argc, const char* const* argv) {
+    CodSpSavePackCtx* ctx = (CodSpSavePackCtx*)userdata;
+    if (!ctx) return;
+    if (argc >= 2 && argv && argv[1]) {
+        ctx->sort_mode = atoi(argv[1]) == 0 ? COD_SAVE_SORT_NAME : COD_SAVE_SORT_DATE;
+    } else {
+        ctx->sort_mode = (ctx->sort_mode == COD_SAVE_SORT_DATE) ? COD_SAVE_SORT_NAME : COD_SAVE_SORT_DATE;
+    }
+    sp_pack_refresh_saves(ctx);
+}
+
+static void HELIX_HOST_CALL sp_cmd_delsavegame(void* userdata, uint32_t argc, const char* const* argv) {
+    CodSpSavePackCtx* ctx = (CodSpSavePackCtx*)userdata;
+    char slot[64];
+    if (!ctx || !ctx->pack) return;
+    slot[0] = '\0';
+    if (argc >= 2 && argv && argv[1] && argv[1][0]) {
+        snprintf(slot, sizeof(slot), "%s", argv[1]);
+    } else if (ctx->pack->get_cvar) {
+        ctx->pack->get_cvar(ctx->pack->context, "ui_savegame", slot, sizeof(slot));
+    }
+    if (slot[0]) {
+        cod_save_delete_file(ctx->save_dir, slot);
+        if (ctx->pack->set_cvar) ctx->pack->set_cvar(ctx->pack->context, "ui_savegame", "");
+    }
+    sp_pack_refresh_saves(ctx);
+}
+
+static void HELIX_HOST_CALL sp_cmd_prepare_load(void* userdata, uint32_t argc, const char* const* argv) {
+    CodSpSavePackCtx* ctx = (CodSpSavePackCtx*)userdata;
+    char raw[64], slot[64];
+    CodSaveHeader hdr;
+    unsigned char* payload = NULL;
+    size_t payload_size = 0;
+
+    if (!ctx || !ctx->pack || !ctx->pack->set_cvar) return;
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_load_ready", "0");
+    raw[0] = '\0';
+    if (argc >= 2 && argv && argv[1] && argv[1][0]) {
+        snprintf(raw, sizeof(raw), "%s", argv[1]);
+    } else if (ctx->pack->get_cvar) {
+        ctx->pack->get_cvar(ctx->pack->context, "ui_savegame", raw, sizeof(raw));
+    }
+    if (!raw[0] || !cod_save_sanitize_name(raw, slot, sizeof(slot))) return;
+    if (!cod_save_read_file(ctx->save_dir, slot, &hdr, &payload, &payload_size)) return;
+    free(payload);
+
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_pending_load", slot);
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_last_save", slot);
+    ctx->pack->set_cvar(ctx->pack->context, "ui_map", hdr.map);
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_load_ready", "1");
+}
+
+static void HELIX_HOST_CALL sp_cmd_prepare_continue(void* userdata, uint32_t argc, const char* const* argv) {
+    CodSpSavePackCtx* ctx = (CodSpSavePackCtx*)userdata;
+    char raw[64], slot[64];
+    CodSaveHeader hdr;
+    unsigned char* payload = NULL;
+    size_t payload_size = 0;
+
+    (void)argc; (void)argv;
+    if (!ctx || !ctx->pack || !ctx->pack->set_cvar) return;
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_load_ready", "0");
+    raw[0] = '\0';
+    if (ctx->pack->get_cvar) {
+        ctx->pack->get_cvar(ctx->pack->context, "ui_sp_last_save", raw, sizeof(raw));
+    }
+    if (!raw[0] || !cod_save_sanitize_name(raw, slot, sizeof(slot)) ||
+        !cod_save_read_file(ctx->save_dir, slot, &hdr, &payload, &payload_size)) {
+        if (!cod_save_find_latest(ctx->save_dir, slot, sizeof(slot)) ||
+            !cod_save_read_file(ctx->save_dir, slot, &hdr, &payload, &payload_size)) {
+            return;
+        }
+    }
+    free(payload);
+
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_pending_load", slot);
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_last_save", slot);
+    ctx->pack->set_cvar(ctx->pack->context, "ui_map", hdr.map);
+    ctx->pack->set_cvar(ctx->pack->context, "ui_sp_load_ready", "1");
+}
+#endif
+
 static int cod_pack_setup(const hxHostFacade* host) {
 #ifdef COD_SINGLEPLAYER
     static const char type[] = "codsp.install";
@@ -1509,6 +1705,7 @@ static int cod_pack_setup(const hxHostFacade* host) {
                 "commandalias=toggleads_throw:ads\n"
                 "loadingkey=CGAME_LOADING\n"
                 "controls=pose,ads,aim:mouse2,weap3:4,pistol:3,weapalt:M,leanleft:Q,leanright:E\n"
+                "keycmd=F5:quicksave,F9:quickload\n"
                 "menu=ui/scoreboard.menu,ui/weapon_switch.menu\n"
                 "menus=ui/menus.txt\n"
                 "nation=cvar:g_allies,team:1:4,british:2,russian:3,default:1\n"
@@ -1516,7 +1713,7 @@ static int cod_pack_setup(const hxHostFacade* host) {
                 "viewhandfit=1\n"
                 "reticle=Springfield:full,FG42:post\n"
                 "healthmodel=xmodel/health_medium\n"
-                "menu_roots=options,save_load,briefing\n";
+                "menu_roots=options_menu,save_load_menu,briefing\n";
 #else
             static const char kCodCommandAliases[] =
                 "commandalias=activate:use\n"
@@ -1562,6 +1759,27 @@ static int cod_pack_setup(const hxHostFacade* host) {
         vfs->cache_dir && vfs->cache_dir[0]) {
         snprintf(g_cod_host_cache_dir, sizeof(g_cod_host_cache_dir), "%s", vfs->cache_dir);
     }
+#ifdef COD_SINGLEPLAYER
+    if (host->struct_size >= offsetof(hxHostFacade, pack) + sizeof(host->pack) && host->pack) {
+        const hxPackService* pack = host->pack;
+        cod_save_dir_resolve(NULL, g_cod_host_cache_dir, g_sp_save_pack.save_dir, sizeof(g_sp_save_pack.save_dir));
+        g_sp_save_pack.pack = pack;
+        g_sp_save_pack.sort_mode = COD_SAVE_SORT_DATE;
+        if (pack->struct_size >= offsetof(hxPackService, set_cvar) + sizeof(pack->set_cvar) && pack->set_cvar) {
+            pack->set_cvar(pack->context, "ui_sp_save_dir", g_sp_save_pack.save_dir);
+            pack->set_cvar(pack->context, "ui_multiplayer", "0");
+        }
+        if (pack->struct_size >= offsetof(hxPackService, set_feeder) + sizeof(pack->set_feeder) &&
+            pack->add_command && pack->set_feeder) {
+            pack->add_command(pack->context, "sp_savegames_refresh", &g_sp_save_pack, sp_cmd_savegames_refresh);
+            pack->add_command(pack->context, "sp_savegames_sort", &g_sp_save_pack, sp_cmd_savegames_sort);
+            pack->add_command(pack->context, "sp_prepare_load", &g_sp_save_pack, sp_cmd_prepare_load);
+            pack->add_command(pack->context, "sp_prepare_continue", &g_sp_save_pack, sp_cmd_prepare_continue);
+            pack->add_command(pack->context, "delsavegame", &g_sp_save_pack, sp_cmd_delsavegame);
+            sp_pack_refresh_saves(&g_sp_save_pack);
+        }
+    }
+#endif
     const hxVfsArchiveService* archives = vfs->archives;
     if (!archives) return 0;
     const hxTypeProvider provider = {

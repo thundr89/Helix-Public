@@ -197,7 +197,8 @@ static int builtin_id(const char* name) {
     if (strcmp(name,"getnode")==0 || strcmp(name,"getNode")==0) return GSC_BU_GETNODE;
     if (strcmp(name,"getnodearray")==0 || strcmp(name,"getNodeArray")==0) return GSC_BU_GETNODEARRAY;
     if (strcmp(name,"getaiarray")==0 || strcmp(name,"getAIArray")==0 || strcmp(name,"getAiArray")==0) return GSC_BU_GETAIARRAY;
-    if (strcmp(name,"getspawnerarray")==0 || strcmp(name,"getSpawnerArray")==0) return GSC_BU_GETSPAWNERARRAY;
+    if (strcmp(name,"getspawnerarray")==0 || strcmp(name,"getSpawnerArray")==0 ||
+        strcmp(name,"getspawnerteamarray")==0 || strcmp(name,"getSpawnerTeamArray")==0) return GSC_BU_GETSPAWNERARRAY;
     if (strcmp(name,"isdefined")==0 || strcmp(name,"isDefined")==0) return GSC_BU_DEFINED;
     if (strcmp(name,"getcvar")==0 || strcmp(name,"getCvar")==0) return GSC_BU_GETCVAR;
     if (strcmp(name,"getcvarint")==0 || strcmp(name,"getCvarInt")==0) return GSC_BU_GETCVARINT;

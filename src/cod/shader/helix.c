@@ -144,62 +144,81 @@ int shader_to_helix(const CodShaderFile* file, unsigned char** out_buf, unsigned
         blend = s->blend;
         decal = s->polygon_offset || decal_name(s->name);
         if (decal && blend == 0) blend = 1;
+        /* Retail tcGen environment + alphaGen const (e.g. textures/sfx/envwindow_night .2,
+         * envwindow_day .1) uses an opaque .jpg reflection map blended at low constant alpha.
+         * Without tcGen/const-alpha in the renderer, blend alpha draws it 100% opaque; using
+         * dim additive glass lets the warm interior shine through cleanly. */
+        if (s->env_map && blend == 1 && s->const_alpha > 0.f && s->const_alpha <= 0.45f)
+            blend = 2;
         if (s->invisible) {
             if (!cod_emit_fmt(&e, "material %s {\n  nodraw\n}\n", s->name)) {
                 cod_emit_free(&e);
                 return 0;
             }
         } else if (image[0]) {
-            if (!cod_emit_fmt(&e, "material %s {\n  albedo_map %s\n", s->name, image)) {
-                cod_emit_free(&e);
-                return 0;
+            int alias_pass, alias_count = (strncmp(s->name, "skins/", 6) == 0 && strcmp(s->name, image) != 0) ? 2 : 1;
+            for (alias_pass = 0; alias_pass < alias_count; ++alias_pass) {
+                const char* mname = (alias_pass == 0) ? s->name : image;
+                if (!cod_emit_fmt(&e, "material %s {\n  albedo_map %s\n", mname, image)) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (s->env_map && blend == 2 && s->const_alpha > 0.f && s->const_alpha <= 0.45f) {
+                    if (!cod_emit_fmt(&e, "  albedo %.3g %.3g %.3g\n  unlit\n",
+                                      s->const_alpha, s->const_alpha, s->const_alpha)) {
+                        cod_emit_free(&e);
+                        return 0;
+                    }
+                }
+                if (s->two_sided && !cod_emit_add(&e, "  twoSided\n")) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (s->has_uv_xform &&
+                    !cod_emit_fmt(&e, "  uvTransform %.9g %.9g %.9g %.9g %.9g %.9g\n", s->uv_xform[0], s->uv_xform[1],
+                                  s->uv_xform[2], s->uv_xform[3], s->uv_xform[4], s->uv_xform[5])) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if ((s->uv_scroll[0] != 0.f || s->uv_scroll[1] != 0.f) &&
+                    !cod_emit_fmt(&e, "  uvScroll %.9g %.9g\n", s->uv_scroll[0], s->uv_scroll[1])) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (s->uv_rotate != 0.f &&
+                    !cod_emit_fmt(&e, "  uvRotate %.9g\n", s->uv_rotate)) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (s->uv_turb[1] != 0.f &&
+                    !cod_emit_fmt(&e, "  uvTurb %.9g %.9g %.9g %.9g\n", s->uv_turb[0], s->uv_turb[1],
+                                  s->uv_turb[2], s->uv_turb[3])) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (blend == 2 && !cod_emit_add(&e, "  blend additive\n  unlit\n")) {
+                    cod_emit_free(&e);
+                    return 0;
+                } else if (blend == 1 && !cod_emit_add(&e, "  blend alpha\n")) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                /* A second layer sits on the same plane. Offset it or the two fight. */
+                if ((decal || blend) && !cod_emit_add(&e, "  polygonOffset\n")) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (s->alpha_test > 0.f && !cod_emit_fmt(&e, "  alphaTest %g\n", s->alpha_test)) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
+                if (!cod_emit_add(&e, "}\n")) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
             }
-            if (s->two_sided && !cod_emit_add(&e, "  twoSided\n")) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if (s->has_uv_xform &&
-                !cod_emit_fmt(&e, "  uvTransform %.9g %.9g %.9g %.9g %.9g %.9g\n", s->uv_xform[0], s->uv_xform[1],
-                              s->uv_xform[2], s->uv_xform[3], s->uv_xform[4], s->uv_xform[5])) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if ((s->uv_scroll[0] != 0.f || s->uv_scroll[1] != 0.f) &&
-                !cod_emit_fmt(&e, "  uvScroll %.9g %.9g\n", s->uv_scroll[0], s->uv_scroll[1])) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if (s->uv_rotate != 0.f &&
-                !cod_emit_fmt(&e, "  uvRotate %.9g\n", s->uv_rotate)) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if (s->uv_turb[1] != 0.f &&
-                !cod_emit_fmt(&e, "  uvTurb %.9g %.9g %.9g %.9g\n", s->uv_turb[0], s->uv_turb[1],
-                              s->uv_turb[2], s->uv_turb[3])) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if (blend == 2 && !cod_emit_add(&e, "  blend additive\n")) {
-                cod_emit_free(&e);
-                return 0;
-            } else if (blend == 1 && !cod_emit_add(&e, "  blend alpha\n")) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            /* A second layer sits on the same plane. Offset it or the two fight. */
-            if ((decal || blend) && !cod_emit_add(&e, "  polygonOffset\n")) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if (s->alpha_test > 0.f && !cod_emit_fmt(&e, "  alphaTest %g\n", s->alpha_test)) {
-                cod_emit_free(&e);
-                return 0;
-            }
-            if (!cod_emit_add(&e, "}\n")) {
-                cod_emit_free(&e);
-                return 0;
-            }
+            any = 1;
+            continue;
         } else if (!cod_emit_fmt(&e, "material %s {\n}\n", s->name)) {
             cod_emit_free(&e);
             return 0;

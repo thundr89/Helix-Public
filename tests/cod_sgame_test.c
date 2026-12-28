@@ -235,14 +235,20 @@ static int native_find(hxSGEngine* e,const char* key,const char* value,int* ids,
 static void native_sound(hxSGEngine* e,const char* name,float x,float y,float z){
  (void)e;if(!strcmp(name,"minefield_click")&&x==0&&y==0&&z==0){mine_sounds++;return;}check(!strcmp(name,"native_sound")&&x==0&&y==0&&z==30,"GSC sound alias and entity position reach effects import");native_sounds++;}
 static void native_print(hxSGEngine* e,const char* text){(void)e;if(!strcmp(text,"native_print"))native_prints++;}
+/* Mirror Engine::begin_map_precache before running each independent map.
+ * A delayed or rejected script must not inherit the previous map's sound. */
+static void init_fixture_map(hxServerGame* game,hxSGImports* imports,const char* map){
+    ambient[0]=0;
+    game->init(game,NULL,imports,map,0);
+}
 int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_version=HELIX_SGAME_API_VERSION;imp.fs_read=read_script;imp.fs_free=release;imp.cvar_string=get;imp.cvar_set=set;imp.player_set_team=set_team;imp.player_state=write_player_variant;imp.player_take_weapons=take;imp.player_give_weapon=give;imp.precache_asset=icon_prepare;
  check(g && g->api_version==HELIX_SGAME_API_VERSION,"SDK matches module");if(!g)return 1;
  /* The engine runs menu frames after DLL creation, before map init/imports. */
  g->run_frame(g,0);g->run_frame(g,16);g->client_disconnect(g,0);g->shutdown(g,0);
  check(reads==0,"created module survives menu frames before map init");
- g->init(g,NULL,&imp,"",0);check(reads==0,"menu does not execute empty map script");
- g->init(g,NULL,&imp,"mp_variants",0);check(variant_grey>0 && variant_british>0,"native soldier type names precache the exact view variants");
- g->init(g,NULL,&imp,"mp_one",0);check(!strcmp(runtime_active,get(NULL,"g_gsc_runtime")[0]?get(NULL,"g_gsc_runtime"):"legacy"),"requested runtime profile is active");check(runtime_linked==!strcmp(get(NULL,"g_gsc_runtime"),"linked"),"sealed link status matches requested profile");check(!strcmp(allies,"american")&&!strcmp(axis,"german"),"map GSC team host callbacks");check(!strcmp(ambient,"ambient_one"),"ambient host callback and stopped wait branch");check(enemy_viewmodel>0,"map precache includes enemy MP44 with allied viewhands");check(foreign_viewmodel==0,"map precache excludes inactive nations unless their weapons are placed");
+ init_fixture_map(g,&imp,"");check(reads==0,"menu does not execute empty map script");
+ init_fixture_map(g,&imp,"mp_variants");check(variant_grey>0 && variant_british>0,"native soldier type names precache the exact view variants");
+ init_fixture_map(g,&imp,"mp_one");check(!strcmp(runtime_active,get(NULL,"g_gsc_runtime")[0]?get(NULL,"g_gsc_runtime"):"legacy"),"requested runtime profile is active");check(runtime_linked==!strcmp(get(NULL,"g_gsc_runtime"),"linked"),"sealed link status matches requested profile");check(!strcmp(allies,"american")&&!strcmp(axis,"german"),"map GSC team host callbacks");check(!strcmp(ambient,"ambient_one"),"ambient host callback and stopped wait branch");check(enemy_viewmodel>0,"map precache includes enemy MP44 with allied viewhands");check(foreign_viewmodel==0,"map precache excludes inactive nations unless their weapons are placed");
  check(g->client_connect(g,0,"player")==0,"client accepted");g->client_begin(g,0);check(team==-1&&counts[0]==0,"client begins as unarmed spectator");
  check(g->console_command(g,"team axis"),"module handles command");check(team==1,"team command invokes engine import");
  check(counts[0]==3&&!strcmp(inventories[0][1],"mp40_mp"),"axis gets national primary pistol and grenade");
@@ -259,7 +265,7 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
  g->init(g,NULL,&imp,"mp_two",1);check(!strcmp(ambient,"ambient_two")&&!allies[0]&&!axis[0],"map restart resets metadata and executes new main");g->run_frame(g,16);g->client_disconnect(g,0);g->shutdown(g,0);
  imp.entity_find=find_gun;imp.entity_key=gun_key;imp.trace=trace_floor;imp.player_view=player_view;imp.player_view_lock=player_lock;imp.player_hitscan=fire;imp.level_time_ms=clock_ms;imp.model_joint_angles=joint;
  view.health=100;view.grounded=1;view.origin[0]=view.eye[0]=-60;view.origin[2]=24;view.eye[2]=50;
- g->init(g,NULL,&imp,"mp_one",0);int load_reads=reads;check(!strcmp(use_default,"F"),"CoD requests native F use default");rest_pitch=joint_pitch;check(rest_pitch<0,"unoccupied gun returns to collision-derived rest pitch");
+ init_fixture_map(g,&imp,"mp_one");int load_reads=reads;check(!strcmp(use_default,"F"),"CoD requests native F use default");rest_pitch=joint_pitch;check(rest_pitch<0,"unoccupied gun returns to collision-derived rest pitch");
  think(g,8,0,0);check(locked && view.origin[0]==-40,"MG42 use applies native player spacing");
  think(g,8,85,150);check(locked && view.pitch==18 && view.yaw==23,"held use and native asymmetric aim bounds");check(joint_pitch==18 && joint_yaw==23,"aim controls moving gun joint");
  think(g,1,0,0);check(shots==1 && shot_damage==17,"native damage and mounted fire");
@@ -269,69 +275,69 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
  think(g,0,0,0);think(g,8,0,0);check(locked,"mount again");view.health=0;g->run_frame(g,250);check(!locked,"dead player releases stationary interaction");
  view.health=100;think(g,0,0,0);think(g,8,0,0);g->client_disconnect(g,0);check(!locked,"disconnect releases ownership");
  imp.fx_sound=native_sound;imp.print=native_print;imp.entity_find=native_find;
- g->init(g,NULL,&imp,"mp_native",0);
+ init_fixture_map(g,&imp,"mp_native");
  check(counts[0]==1&&!strcmp(inventories[0][0],"native_weapon"),"GSC receiver weapon methods affect only target client inventory");
  check(native_sounds==1&&native_prints==1,"module executes real native sound and print imports");
 
  imp.entity_spawn=scene_spawn;imp.entity_remove=scene_remove;imp.entity_transform=scene_transform;
  imp.trace_query=scene_trace;imp.hud_update=scene_hud_update;imp.objective_update=scene_objective_update;imp.particle_emit=scene_emit;imp.cvar_set=scene_cvar;
- g->init(g,NULL,&imp,"mp_scene",0);
+ init_fixture_map(g,&imp,"mp_scene");
  check(scene_hud==1&&scene_objective==1&&scene_particles==1&&scene_hit==50,"script scene native operations execute during map initialization");
  {int before=reads;g->run_frame(g,0);g->run_frame(g,50);check(scene_hud_alpha==.5f,"GSC HUD fade interpolates actual host alpha");check(scene_position[0]==6&&scene_moved==0,"GSC mover interpolates before completion");g->run_frame(g,100);
  check(scene_moved==11&&scene_deleted==1&&!scene_live&&scene_hud==2&&scene_objective==2,"movedone wakes script then deletes actual entity HUD and objective");
  check(reads==before,"movement and FX playback do not reopen VFS files");}
  {imp.cvar_set=set;imp.precache_text=prepare_text;shots=0;shot_damage=0;last_hitscan_client=99;mine_sounds=0;use_triggered=0;trig_use_avail=0;trig_use_text[0]=0;
   view.health=100;view.origin[0]=view.eye[0]=0;view.origin[1]=view.eye[1]=0;view.origin[2]=24;view.eye[2]=50;view.pitch=0;view.yaw=0;
-  g->init(g,NULL,&imp,"mp_triggers",0);g->client_begin(g,0);g->client_command(g,0,"team axis");
+  init_fixture_map(g,&imp,"mp_triggers");g->client_begin(g,0);g->client_command(g,0,"team axis");
   g->run_frame(g,50);
   check(mine_sounds==1&&shots==1&&last_hitscan_client==-3&&shot_damage>=100,"trigger_multiple overlap wakes minefield script, plays sound on spawned model, and applies radiusDamage to player");
   think(g,0,0,0);check(trig_use_avail==1&&!strcmp(trig_use_text,"RE_PRESS_TO_PICKUP\tRE_OBJ_FIELD_RADIO"),"trigger_use publishes localized hint string and argument when player is in range");
   think(g,8,0,0);g->run_frame(g,100);
   check(use_triggered==1,"trigger_use wakes waittill(trigger) when player presses use");}
- imp.cvar_set=set;now=0;g->init(g,NULL,&imp,"mp_fog",0);
+ imp.cvar_set=set;now=0;init_fixture_map(g,&imp,"mp_fog");
  check(fog_end==5000&&fog_red>.319f&&fog_red<.321f,"setCullFog reaches renderer state before ambient");
  check(ambient[0]==0,"wait delays ambient until runtime tick");
  g->run_frame(g,0);g->run_frame(g,50);check(!strcmp(ambient,"ambient_delayed"),"delayed ambient publishes host cvar during runtime");
  g->run_frame(g,100);g->run_frame(g,150);check(fog_end==6500,"fog transition interpolates renderer state");
  g->run_frame(g,200);check(fog_end==8000,"fog transition reaches final distance");
- imp.cvar_set=set;g->init(g,NULL,&imp,"mp_deleted",0);check(reused_defined==1&&old_alias_defined==0,"reused host entity ID gets fresh script object without reviving old aliases");check(deleted_defined==0&&deleted_field==0,"delete invalidates aliased entity references and cached fields");
- text_calls=0;imp.precache_menu=prepare_menu;imp.precache_text=prepare_text;imp.cvar_serverinfo=register_info;g->init(g,NULL,&imp,"mp_info",0);
+ imp.cvar_set=set;init_fixture_map(g,&imp,"mp_deleted");check(reused_defined==1&&old_alias_defined==0,"reused host entity ID gets fresh script object without reviving old aliases");check(deleted_defined==0&&deleted_field==0,"delete invalidates aliased entity references and cached fields");
+ text_calls=0;imp.precache_menu=prepare_menu;imp.precache_text=prepare_text;imp.cvar_serverinfo=register_info;init_fixture_map(g,&imp,"mp_info");
  check(info_calls==1&&!strcmp(info_name,"test_limit")&&!strcmp(info_default,"30")&&!strcmp(ambient,"after_info"),"makeCvarServerInfo invokes real registration then continues script");
  check(text_calls==1&&!strcmp(text_key,"ROUND_HINT"),"precacheString forwards localized key to retained host text cache");
  check(menu_calls==1,"precacheMenu invokes real host menu preparation");
  imp.precache_asset=icon_prepare;scoreboard_menu_available=1;menu_calls=scoreboard_shader_requests=missing_shader_requests=0;
- g->init(g,NULL,&imp,"mp_scoreboard_precache",0);
+ init_fixture_map(g,&imp,"mp_scoreboard_precache");
  check(menu_calls==2 && scoreboard_shader_requests==0,"scoreboard builtin prepares its actual HUD menu, case insensitive");
  check(missing_shader_requests==1 && !strcmp(ambient,"after_scoreboard"),"unrelated shader requests remain visible and script continues");
  scoreboard_menu_available=0;menu_calls=scoreboard_shader_requests=missing_shader_requests=0;
- g->init(g,NULL,&imp,"mp_scoreboard_precache",0);
+ init_fixture_map(g,&imp,"mp_scoreboard_precache");
  check(menu_calls==2 && scoreboard_shader_requests==2,"missing scoreboard menu preserves original shader failures");
  imp.precache_menu=NULL;menu_calls=scoreboard_shader_requests=0;
- g->init(g,NULL,&imp,"mp_scoreboard_precache",0);
+ init_fixture_map(g,&imp,"mp_scoreboard_precache");
  check(menu_calls==0 && scoreboard_shader_requests==2,"hosts without menu precache retain normal shader reporting");
  imp.precache_menu=prepare_menu;
- imp.snapshot_archive=archive_service;g->init(g,NULL,&imp,"mp_archive",0);
+ imp.snapshot_archive=archive_service;init_fixture_map(g,&imp,"mp_archive");
  check(archive_enabled==1&&archive_calls==1,"setArchive enables actual host recording service");g->run_frame(g,0);g->run_frame(g,50);
  check(archive_enabled==0&&archive_calls==2&&!strcmp(ambient,"after_archive"),"setArchive disables service after scheduled wait");
- imp.snapshot_archive=NULL;g->init(g,NULL,&imp,"mp_archive",0);check(ambient[0]==0&&archive_calls==2,"missing archive service rejects script");
- imp.precache_asset=icon_prepare;g->init(g,NULL,&imp,"mp_icons",0);
+ imp.snapshot_archive=NULL;init_fixture_map(g,&imp,"mp_archive");check(ambient[0]==0&&archive_calls==2,"missing archive service rejects script");
+ imp.precache_asset=icon_prepare;init_fixture_map(g,&imp,"mp_icons");
  check(icon_requests==1&&!strcmp(ambient,"after_icons"),"status icon precache queues shader dependency once, case insensitive");
- g->init(g,NULL,&imp,"mp_icons",0);check(icon_requests==2,"status icon registry resets for each map");
- imp.precache_asset=NULL;g->init(g,NULL,&imp,"mp_icons",0);check(ambient[0]==0,"missing icon asset preparation rejects script");
- imp.team_score=score_service;g->init(g,NULL,&imp,"mp_score",0);
+ init_fixture_map(g,&imp,"mp_icons");check(icon_requests==2,"status icon registry resets for each map");
+ imp.precache_asset=NULL;init_fixture_map(g,&imp,"mp_icons");check(ambient[0]==0,"missing icon asset preparation rejects script");
+ imp.team_score=score_service;init_fixture_map(g,&imp,"mp_score");
  check(team_scores[0]==7&&team_scores[1]==-2&&script_score==7&&!strcmp(ambient,"after_score"),"GSC set/getTeamScore uses authoritative host service for both teams");
- imp.team_score=NULL;g->init(g,NULL,&imp,"mp_score",0);check(ambient[0]==0,"missing score host service stops script");
- imp.cvar_serverinfo=NULL;g->init(g,NULL,&imp,"mp_info",0);check(info_calls==1&&ambient[0]==0,"unsupported serverinfo registration stops script rather than fake success");
+ imp.team_score=NULL;init_fixture_map(g,&imp,"mp_score");check(ambient[0]==0,"missing score host service stops script");
+ imp.cvar_serverinfo=NULL;init_fixture_map(g,&imp,"mp_info");check(info_calls==1&&ambient[0]==0,"unsupported serverinfo registration stops script rather than fake success");
  no_turret=1;locked=0;view.health=100;view.grounded=1;view.origin[0]=view.origin[1]=0;view.origin[2]=24;
  imp.player_script_control=plant_control;imp.hud_update=plant_hud;imp.precache_asset=icon_prepare;plant_state=plant_frozen=plant_weapons=plant_huds=plant_hud_removed=0;
- g->init(g,NULL,&imp,"mp_plant",0);check(literal_sound==1,"compiled literal loop-sound dependency is prepared even in an uncalled function");
+ init_fixture_map(g,&imp,"mp_plant");check(literal_sound==1,"compiled literal loop-sound dependency is prepared even in an uncalled function");
  g->client_begin(g,0);g->client_command(g,0,"team allies");think(g,8,0,0);g->run_frame(g,0);
  check(plant_state==1&&plant_frozen&&plant_weapons,"native selected team reaches GSC pers and held use starts plant with independent locks");
  think(g,0,0,0);g->run_frame(g,50);check(plant_state==0&&!plant_frozen&&!plant_weapons&&plant_hud_removed>0,"use release cancels plant and removes locks and HUD");
  think(g,8,0,0);for(now=100;now<=1300;now+=50)g->run_frame(g,now);
  check(plant_state==2&&!plant_frozen&&!plant_weapons&&plant_huds>=2,"retry after destroyed HUD completes held-use plant and releases controls");
 
- g->init(g,NULL,&imp,"mp_look",0);g->client_begin(g,0);g->client_command(g,0,"team axis");
+ init_fixture_map(g,&imp,"mp_look");g->client_begin(g,0);g->client_command(g,0,"team axis");
  look_mode=0;look_hits=0;g->run_frame(g,0);g->run_frame(g,50);check(!look_hits,"trigger_lookat ignores a missed ray");
  look_mode=2;g->run_frame(g,100);check(!look_hits,"trigger_lookat is blocked by nearer world geometry");
  look_mode=1;g->run_frame(g,150);check(look_hits==1,"visible look trigger wakes script and isLookingAt agrees without pressing use");
@@ -577,20 +583,20 @@ int main(void){hxSGImports imp={0};hxServerGame* g=helix_sgame_create();imp.api_
      }
 
  }
- g->shutdown(g,0);imp.hud_update=tenths_hud;g->init(g,NULL,&imp,"mp_tenths",0);
+ g->shutdown(g,0);imp.hud_update=tenths_hud;init_fixture_map(g,&imp,"mp_tenths");
  g->run_frame(g,0);check(!strcmp(tenths_text,"3.4"),"script tenths timer publishes fractional initial value");
  g->run_frame(g,1000);check(!strcmp(tenths_text,"2.4"),"script tenths timer counts simulation time in tenths");
- g->shutdown(g,0);imp.entity_find=native_find;imp.player_archive=archive_player;g->init(g,NULL,&imp,"mp_archive_fields",0);
+ g->shutdown(g,0);imp.entity_find=native_find;imp.player_archive=archive_player;init_fixture_map(g,&imp,"mp_archive_fields");
  check(archive_field_value==300 && archive_seconds==0,"script archivetime uses host-clamped history and clears playback");
- g->shutdown(g,0);imp.hud_update=localized_hud;g->init(g,NULL,&imp,"mp_l10n",0);g->run_frame(g,0);
+ g->shutdown(g,0);imp.hud_update=localized_hud;init_fixture_map(g,&imp,"mp_l10n");g->run_frame(g,0);
  check(localized_format_seen,"HUD setText preserves localized format arguments and numeric values");
  check(localized_concat_seen,"localized string concatenation retains deferred translation markers");
- g->shutdown(g,0);imp.particle_emit=ops_emit;g->init(g,NULL,&imp,"mp_missing_ops",0);g->run_frame(g,0);
+ g->shutdown(g,0);imp.particle_emit=ops_emit;init_fixture_map(g,&imp,"mp_missing_ops");g->run_frame(g,0);
  check(ops_tested==1,"all newly confirmed MP native operations execute successfully in sgame");
  check(fog_end>0,"setExpFog computes valid positive r_fogEnd");
  check(missing_ops_emitted==1,"playfxontag emits particles at target entity tag");
- g->shutdown(g,0);imp.objective_update=objective_carrier_probe;imp.entity_loop_sound=loop_probe;g->init(g,NULL,&imp,"mp_hq_metadata",0);check(!strcmp(ambient,"metadata_complete") && !objective_visible,"HQ metadata updates after objective deletion do not reactivate the slot");check(loop_calls==3 && loop_stops==2,"loop sound stops accept both stock alias argument and zero-argument form");
- g->shutdown(g,0);imp.entity_find=native_find;imp.player_view=player_view;imp.objective_update=objective_carrier_probe;imp.hud_update=announcement_probe;view.origin[0]=123;g->init(g,NULL,&imp,"mp_carrier",0);check(announcement_format_seen && client_format_seen,"announcements retain localized replacement arguments");check(carrier_updates>0 && carrier_x==123,"objective_onEntity accepts a player and publishes its position");view.origin[0]=456;g->run_frame(g,0);check(carrier_x==456,"player objective follows movement on the next frame");g->run_frame(g,50);check(carrier_x==9,"objective_position detaches player tracking");view.origin[0]=789;g->run_frame(g,100);check(carrier_x==9,"detached objective retains its explicit position");
- if(!strcmp(get(NULL,"g_gsc_runtime"),"linked")){g->shutdown(g,0);g->init(g,NULL,&imp,"mp_link_bad",0);check(!strcmp(runtime_active,"failed") && !runtime_linked && !ambient[0],"unbound unused mod call blocks both map and gametype execution");check(g->client_connect(g,0,"blocked")!=0,"failed linked preparation rejects clients without legacy fallback");g->shutdown(g,0);g->init(g,NULL,&imp,"mp_link_no_main",0);check(!strcmp(runtime_active,"failed") && !runtime_linked && !ambient[0],"missing map main blocks gametype startup before any script runs");}
+ g->shutdown(g,0);imp.objective_update=objective_carrier_probe;imp.entity_loop_sound=loop_probe;init_fixture_map(g,&imp,"mp_hq_metadata");check(!strcmp(ambient,"metadata_complete") && !objective_visible,"HQ metadata updates after objective deletion do not reactivate the slot");check(loop_calls==3 && loop_stops==2,"loop sound stops accept both stock alias argument and zero-argument form");
+ g->shutdown(g,0);imp.entity_find=native_find;imp.player_view=player_view;imp.objective_update=objective_carrier_probe;imp.hud_update=announcement_probe;view.origin[0]=123;init_fixture_map(g,&imp,"mp_carrier");check(announcement_format_seen && client_format_seen,"announcements retain localized replacement arguments");check(carrier_updates>0 && carrier_x==123,"objective_onEntity accepts a player and publishes its position");view.origin[0]=456;g->run_frame(g,0);check(carrier_x==456,"player objective follows movement on the next frame");g->run_frame(g,50);check(carrier_x==9,"objective_position detaches player tracking");view.origin[0]=789;g->run_frame(g,100);check(carrier_x==9,"detached objective retains its explicit position");
+ if(!strcmp(get(NULL,"g_gsc_runtime"),"linked")){g->shutdown(g,0);init_fixture_map(g,&imp,"mp_link_bad");check(!strcmp(runtime_active,"failed") && !runtime_linked && !ambient[0],"unbound unused mod call blocks both map and gametype execution");check(g->client_connect(g,0,"blocked")!=0,"failed linked preparation rejects clients without legacy fallback");g->shutdown(g,0);init_fixture_map(g,&imp,"mp_link_no_main");check(!strcmp(runtime_active,"failed") && !runtime_linked && !ambient[0],"missing map main blocks gametype startup before any script runs");}
  g->shutdown(g,0);g->destroy(g);return failures?1:0;}
 

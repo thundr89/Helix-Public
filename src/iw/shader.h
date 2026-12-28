@@ -28,6 +28,8 @@ typedef struct IwShader {
     char sunfile[128];
     char image[128];
     float alpha_test;
+    float const_alpha;
+    int env_map;
     int blend;
     int two_sided;
     int polygon_offset;

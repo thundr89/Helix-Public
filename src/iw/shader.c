@@ -16,6 +16,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int ci_eq(const char* a, const char* b) {
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return 0;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
 static const char* skip_ws_comments(const char* p, const char* end) {
     for (;;) {
         while (p < end && isspace((unsigned char)*p)) p++;
@@ -169,7 +178,7 @@ int iw_shader_read(const void* data, size_t size, const IwShaderRules* rules, Iw
             IwShader* s = &out->shaders[out->count - 1];
             if (!take_token(&p, end, parm, sizeof(parm))) break;
             if (parm_invisible(rules, parm)) s->invisible = 1;
-        } else if (out->count > 0 && strcmp(tok, "blendFunc") == 0) {
+        } else if (out->count > 0 && ci_eq(tok, "blendFunc")) {
             char a[64];
             char b[64];
             IwShader* s = &out->shaders[out->count - 1];
@@ -177,19 +186,34 @@ int iw_shader_read(const void* data, size_t size, const IwShaderRules* rules, Iw
             if (!take_token(&p, end, a, sizeof(a))) break;
             if (strncmp(a, "GL_", 3) == 0) take_token(&p, end, b, sizeof(b));
             if (perlight || base_chosen) continue;
-            if (strcmp(a, "add") == 0 || (strcmp(a, "GL_ONE") == 0 && strcmp(b, "GL_ONE") == 0))
+            if (ci_eq(a, "add") || (ci_eq(a, "GL_ONE") && ci_eq(b, "GL_ONE")) ||
+                (ci_eq(a, "GL_SRC_ALPHA") && ci_eq(b, "GL_ONE")))
                 s->blend = 2;
-            else if ((strcmp(a, "filter") != 0 && strcmp(a, "GL_DST_COLOR") != 0) &&
-                     (strcmp(a, "blend") == 0 || strcmp(a, "GL_SRC_ALPHA") == 0 ||
-                      strcmp(b, "GL_ONE_MINUS_SRC_ALPHA") == 0))
+            else if ((!ci_eq(a, "filter") && !ci_eq(a, "GL_DST_COLOR")) &&
+                     (ci_eq(a, "blend") || ci_eq(a, "GL_SRC_ALPHA") ||
+                      ci_eq(b, "GL_ONE_MINUS_SRC_ALPHA")))
                 s->blend = s->blend == 2 ? 2 : 1;
-        } else if (out->count > 0 && strcmp(tok, "alphaFunc") == 0) {
+        } else if (out->count > 0 && ci_eq(tok, "tcGen")) {
+            char kind[64];
+            IwShader* s = &out->shaders[out->count - 1];
+            if (!take_token(&p, end, kind, sizeof(kind))) break;
+            if (!perlight && !base_chosen && ci_eq(kind, "environment"))
+                s->env_map = 1;
+        } else if (out->count > 0 && ci_eq(tok, "alphaGen")) {
+            char kind[64], val[64];
+            IwShader* s = &out->shaders[out->count - 1];
+            if (!take_token(&p, end, kind, sizeof(kind))) break;
+            if (!perlight && !base_chosen && ci_eq(kind, "const") && take_token(&p, end, val, sizeof(val))) {
+                float a = (float)strtod(val, NULL);
+                if (a > 0.f && a <= 1.f) s->const_alpha = a;
+            }
+        } else if (out->count > 0 && ci_eq(tok, "alphaFunc")) {
             char fn[64];
             IwShader* s = &out->shaders[out->count - 1];
             if (!take_token(&p, end, fn, sizeof(fn))) break;
             if (base_chosen || perlight) continue;
-            if (strcmp(fn, "GE128") == 0 || strcmp(fn, "GT128") == 0) s->alpha_test = 0.5f;
-            else if (strcmp(fn, "GT0") == 0 || strcmp(fn, "GE0") == 0) s->alpha_test = 0.004f;
+            if (ci_eq(fn, "GE128") || ci_eq(fn, "GT128")) s->alpha_test = 0.5f;
+            else if (ci_eq(fn, "GT0") || ci_eq(fn, "GE0")) s->alpha_test = 0.004f;
         } else if (out->count > 0 && strcmp(tok, "perlight") == 0) {
             perlight = 1;
         } else if (out->count > 0 && strcmp(tok, "tcMod") == 0) {

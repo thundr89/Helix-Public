@@ -699,8 +699,10 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
 #ifdef COD_SINGLEPLAYER
                         /* Bit 0 of spawnflags marks an actor spawner template (hidden until doSpawn/stalingradSpawn). */
                         int is_sp_actor = strncmp(classname,"actor_",6)==0 && (atoi(spawnflags) & 1) == 0;
+                        int is_sp_vehicle = !strcmp(classname,"script_vehicle");
 #else
                         int is_sp_actor = 0;
+                        int is_sp_vehicle = 0;
 #endif
                         sb_append(&sb,"entity {\n");
                         sb_append_f(&sb,"  \"runtime_only\" \"%d\"\n", (is_intermission || is_target || is_sp_actor) ? 0 : 1);
@@ -708,7 +710,7 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                             sb_append(&sb,"  \"spawn_anchor\" \"1\"\n");
                             if(origin[0])sb_append_f(&sb,"  \"cod_origin\" \"%s\"\n",origin);
                         }
-                        if((strcmp(classname,"script_model")==0 || strcmp(classname,"misc_mg42")==0 || is_sp_actor) && model[0] && model[0]!='*' && strcmp(model,"xmodel/fx")!=0)
+                        if((strcmp(classname,"script_model")==0 || strcmp(classname,"misc_mg42")==0 || is_sp_actor || is_sp_vehicle) && model[0] && model[0]!='*' && strcmp(model,"xmodel/fx")!=0)
                             sb_append(&sb,"  \"render_model\" \"1\"\n");
                         while(q && q<entity_end) {
                             q=parse_token(q,entity_end,key,sizeof(key));if(!q || q>=entity_end)break;
@@ -751,8 +753,8 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                             const char* hmodel = !strcmp(classname,"item_health_large") ? "xmodel/health_large"
                                                : !strcmp(classname,"item_health_small") ? "xmodel/health_small"
                                                                                         : "xmodel/health_medium";
-                            int heal = !strcmp(classname,"item_health_large") ? 50
-                                     : !strcmp(classname,"item_health_small") ? 15 : 25;
+                            int heal = !strcmp(classname,"item_health_large") ? 100
+                                     : !strcmp(classname,"item_health_small") ? 25 : 50;
                             sb_append_f(&sb,"  \"classname\" \"item_health\"\n  \"source_classname\" \"%s\"\n  \"model\" \"%s\"\n  \"count\" \"%d\"\n  \"runtime_only\" \"0\"\n  \"drop_to_floor\" \"1\"\n",
                                         classname, hmodel, heal);
                         }
@@ -1113,7 +1115,10 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                     }
                 }
             }
-            if (is_foliage || is_window) {
+            if (is_foliage || is_window ||
+                strstr(mat_name, "common/clip") != NULL ||
+                strstr(mat_name, "common/nodraw") != NULL ||
+                strstr(mat_name, "common/trigger") != NULL) {
                 cont = "nonsolid";
             } else if ((cflags & 0x10000) != 0) {
                 cont = "playerclip";

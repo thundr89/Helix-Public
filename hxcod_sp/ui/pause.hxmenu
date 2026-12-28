@@ -23,9 +23,9 @@ menuDef {
     itemDef {
         name        "btn_continue"
         type        button
-        rect        220 150 200 32
+        rect        220 130 200 28
         text        "RESUME MISSION"
-        textscale   0.5
+        textscale   0.45
         textalign   center
         forecolor   0.9 0.92 0.95 1.0
         backcolor   0.15 0.18 0.25 0.9
@@ -35,11 +35,53 @@ menuDef {
     }
 
     itemDef {
+        name        "btn_quicksave"
+        type        button
+        rect        220 164 200 28
+        text        "QUICKSAVE (F5)"
+        textscale   0.45
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { exec "quicksave" ; close pause }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_quickload"
+        type        button
+        rect        220 198 200 28
+        text        "QUICKLOAD (F9)"
+        textscale   0.45
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close pause ; exec "quickload" }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
+        name        "btn_saveload"
+        type        button
+        rect        220 232 200 28
+        text        "SAVE / LOAD GAME"
+        textscale   0.45
+        textalign   center
+        forecolor   0.9 0.92 0.95 1.0
+        backcolor   0.15 0.18 0.25 0.9
+        focuscolor  1.0 0.75 0.2 1.0
+        action      { close pause ; open save_load_menu }
+        onFocus     { play "ui/focus" }
+    }
+
+    itemDef {
         name        "btn_restart"
         type        button
-        rect        220 194 200 32
+        rect        220 266 200 28
         text        "RESTART MISSION"
-        textscale   0.5
+        textscale   0.45
         textalign   center
         forecolor   0.9 0.92 0.95 1.0
         backcolor   0.15 0.18 0.25 0.9
@@ -51,9 +93,9 @@ menuDef {
     itemDef {
         name        "btn_settings"
         type        button
-        rect        220 238 200 32
+        rect        220 300 200 28
         text        "SETTINGS"
-        textscale   0.5
+        textscale   0.45
         textalign   center
         forecolor   0.9 0.92 0.95 1.0
         backcolor   0.15 0.18 0.25 0.9
@@ -65,9 +107,9 @@ menuDef {
     itemDef {
         name        "btn_leave"
         type        button
-        rect        220 282 200 32
+        rect        220 334 200 28
         text        "MAIN MENU"
-        textscale   0.5
+        textscale   0.45
         textalign   center
         forecolor   0.9 0.92 0.95 1.0
         backcolor   0.15 0.18 0.25 0.9
@@ -79,9 +121,9 @@ menuDef {
     itemDef {
         name        "btn_quit"
         type        button
-        rect        220 326 200 32
+        rect        220 368 200 28
         text        "QUIT"
-        textscale   0.5
+        textscale   0.45
         textalign   center
         forecolor   0.9 0.92 0.95 1.0
         backcolor   0.15 0.18 0.25 0.9

@@ -346,6 +346,7 @@ set(HXFS_COD_SOURCES
     src/cod/shader/helix.c
     src/common/hxfs_cache.c
     src/cod/cache.c
+    src/cod/savegame.c
     src/cod/bot/cod_nav.c
     src/cod/plugin.c)
 
@@ -414,6 +415,7 @@ add_library(cod_sgame SHARED
     src/cod/bot/cod_nav.c
     src/cod/bot/zbot.c
     src/cod/bot/hxbot_adapter.c
+    src/cod/savegame.c
     src/cod/sgame.c)
 target_include_directories(cod_sgame PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
@@ -479,6 +481,7 @@ add_library(cod_sgame_sp SHARED
     src/cod/bot/cod_nav.c
     src/cod/bot/zbot.c
     src/cod/bot/hxbot_adapter.c
+    src/cod/savegame.c
     src/cod/sgame.c)
 target_compile_definitions(cod_sgame_sp PRIVATE COD_SINGLEPLAYER=1)
 target_include_directories(cod_sgame_sp PRIVATE
@@ -554,6 +557,22 @@ target_link_libraries(cod_sgame_test PRIVATE cod_sgame)
 add_test(NAME cod_sgame_test COMMAND cod_sgame_test)
 add_test(NAME cod_sgame_linked_test COMMAND cod_sgame_test)
 set_tests_properties(cod_sgame_linked_test PROPERTIES ENVIRONMENT "GSC_TEST_RUNTIME=linked")
+
+add_executable(cod_sp_endpoints_test tests/cod_sp_endpoints_test.c)
+target_include_directories(cod_sp_endpoints_test PRIVATE "${HELIX_ENGINE_INCLUDE}")
+target_link_libraries(cod_sp_endpoints_test PRIVATE cod_sgame_sp)
+add_test(NAME cod_sp_endpoints_test COMMAND cod_sp_endpoints_test)
+
+add_executable(cod_sp_savegame_test tests/cod_sp_savegame_test.c
+    src/cod/savegame.c src/cod/gsc/vm.c src/cod/gsc/compile.c src/cod/gsc/frontend.c)
+target_include_directories(cod_sp_savegame_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/cod"
+    "${HELIX_ENGINE_INCLUDE}")
+target_link_libraries(cod_sp_savegame_test PRIVATE cod_sgame_sp)
+if(UNIX)
+    target_link_libraries(cod_sp_savegame_test PRIVATE m)
+endif()
+add_test(NAME cod_sp_savegame_test COMMAND cod_sp_savegame_test)
 
 add_executable(gsc_frontend_test tests/gsc_frontend_test.c
     src/cod/gsc/frontend.c src/cod/gsc/compile.c src/cod/gsc/vm.c)

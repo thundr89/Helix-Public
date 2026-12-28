@@ -1,0 +1,2 @@
+title "SP Endpoint Fixture"
+default_map "endpoint_fixture"

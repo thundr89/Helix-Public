@@ -64,6 +64,8 @@ typedef struct GscArgument { int kind; int integer; double number; const char* t
 GscRuntime* gsc_runtime_create(const GscHost* host);
 void gsc_runtime_destroy(GscRuntime* runtime);
 int gsc_runtime_start(GscRuntime* runtime, const char* path, const char* source, size_t size, const char* function, int self_entity);
+/* Queue an already-loaded function without loading or linking code. */
+int gsc_runtime_start_loaded(GscRuntime* runtime, const char* path, const char* function, int self_entity);
 /* Request the native startup wrapper once, after all main roots finish. */
 int gsc_runtime_start_gametype(GscRuntime* runtime);
 /* Dispatch the current level function reference. Does not load files or recurse
@@ -89,6 +91,7 @@ int gsc_runtime_set_entity_value(GscRuntime*,int entity,const char* field,const 
 int gsc_runtime_notify(GscRuntime* runtime, int entity, const char* event, const GscArgument* args, int argc);
 int gsc_runtime_notify_anim_done(GscRuntime* runtime, int entity, const char* event);
 int gsc_runtime_threads(const GscRuntime* runtime);
+const char* gsc_runtime_main_status(const GscRuntime* runtime, char* buf, size_t cap);
 int gsc_runtime_errors(const GscRuntime* runtime);
 const char* gsc_runtime_level_function(const GscRuntime* runtime, const char* field);
 int gsc_runtime_start_dispatched(const GscRuntime* runtime);
@@ -98,6 +101,12 @@ int gsc_runtime_is_waiting(const GscRuntime*,int entity,const char* event);
 void gsc_runtime_precache_dependencies(GscRuntime*);
 int gsc_runtime_level_int(const GscRuntime* runtime, const char* field, int* value);
 const char* gsc_runtime_game_string(const GscRuntime* runtime,const char* field);
+
+/* Full binary snapshot of runtime bytecode, strings, arena, roots, and live threads.
+ * Caller frees *out_data with free(). Returns 1 on success, 0 on failure. */
+int gsc_runtime_serialize(const GscRuntime* runtime, unsigned char** out_data, size_t* out_size);
+int gsc_runtime_deserialize(GscRuntime* runtime, const unsigned char* data, size_t size);
+void gsc_runtime_rebase_time(GscRuntime* runtime, int new_now);
 
 /* Runs `func` (usually "main") and records giveWeapon / ambient / team / gametype. */
 int gsc_vm_exec(const char* source, size_t size, const char* func, GscHost* host);

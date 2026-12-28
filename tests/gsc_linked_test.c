@@ -182,4 +182,140 @@ static void dvar_aliases(void){
     CHECK(gsc_runtime_level_int(r,"legacy",&value) && value==9);
     gsc_runtime_destroy(r);
 }
-int main(void){rejects_before_execution();dynamic_gameplay();registry_ownership();rejection_and_event_ownership();required_roots();dynamic_entity_lookup();delayed_shared_state();retired_cleanup();dvar_aliases();printf("linked GSC: %d checks, %d failures\n",checks,failures);return failures?1:0;}
+static void spatial_math(void){
+    const char* source="main(){level.distance=(distanceSquared((1,2,3),(4,6,3))==25);"
+        "level.length=(lengthSquared((2,3,6))==49);"
+        "r=anglesToRight((0,0,90));u=anglesToUp((0,0,90));"
+        "level.basis=(abs(r[2]+1)<0.001 && abs(u[1]+1)<0.001);"
+        "level.trig=(abs(sin(30)-0.5)<0.001 && abs(cos(60)-0.5)<0.001);"
+        "level.range=(randomIntRange(-5,-4)==-5);"
+        "level.inverse=(abs(asin(0.5)-30)<0.001);"
+        "f=randomFloatRange(3,4);level.floatrange=(f>=3 && f<4);}";
+    int linked,value;GscRuntime* r;GscHost host={0};host.error=error;
+    for(linked=0;linked<2;++linked){
+        r=linked?gsc_runtime_create_linked(&host,NULL,0):gsc_runtime_create(&host);CHECK(r);if(!r)continue;
+        if(linked){CHECK(gsc_runtime_add_source(r,"math.gsc",source,strlen(source)));CHECK(gsc_runtime_link(r));}
+        CHECK(gsc_runtime_start(r,"math.gsc",linked?NULL:source,linked?0:strlen(source),"main",-1));
+        gsc_runtime_tick(r,0,20000);
+        CHECK(gsc_runtime_errors(r)==0);
+        CHECK(gsc_runtime_level_int(r,"distance",&value)&&value==1);
+        CHECK(gsc_runtime_level_int(r,"length",&value)&&value==1);
+        CHECK(gsc_runtime_level_int(r,"basis",&value)&&value==1);
+        CHECK(gsc_runtime_level_int(r,"trig",&value)&&value==1);
+        CHECK(gsc_runtime_level_int(r,"range",&value)&&value==1);
+        CHECK(gsc_runtime_level_int(r,"inverse",&value)&&value==1);
+        CHECK(gsc_runtime_level_int(r,"floatrange",&value)&&value==1);
+        gsc_runtime_destroy(r);
+    }
+}
+static void event_order(int linked){
+    const char* source=
+        "main(){level.count=0;thread first();thread second();thread abortable();"
+        "thread sender();thread checkend();thread match();thread observe();}"
+        "first(){level waittill(\"go\",x,y);level.count++;level.payload=x+y;}"
+        "second(){level waittill(\"go\",x);level.count++;}"
+        "abortable(){level endon(\"stop\");deep();level.bad=1;}"
+        "deep(){level waittill(\"go\");level.bad=2;}"
+        "sender(){wait 0;self notify(\"note\",&\"open\",5);level notify(\"stop\");level notify(\"go\",7,9);}"
+        "checkend(){wait 0;waittillframeend;level.atend=level.count;waittillframeend;level.next=1;}"
+        "match(){self waittillmatch(\"note\",\"open\",5);level.matched=1;}"
+        "observe(){self waittill(\"stale\");level.bad=3;}";
+    GscHost h={0};GscRuntime* r;int value;
+    GscArgument args[2]={{0}};args[0].kind=3;args[0].text="open";args[1].kind=1;args[1].integer=4;
+    h.error=error;r=linked?gsc_runtime_create_linked(&h,NULL,0):gsc_runtime_create(&h);
+    CHECK(r);if(!r)return;
+    if(linked){CHECK(gsc_runtime_add_source(r,"events.gsc",source,strlen(source)));CHECK(gsc_runtime_link(r));}
+    CHECK(gsc_runtime_start(r,"events.gsc",linked?NULL:source,linked?0:strlen(source),"main",42));
+    gsc_runtime_tick(r,0,20000);
+    CHECK(gsc_runtime_level_int(r,"count",&value)&&value==0);
+    CHECK(!gsc_runtime_notify_anim_done(r,42,"note"));
+    CHECK(!gsc_runtime_notify(r,42,"note",args,1));
+    CHECK(!gsc_runtime_notify(r,42,"note",args,2));
+    args[1].integer=5;CHECK(!gsc_runtime_notify(r,43,"note",args,2));
+    gsc_runtime_tick(r,1,20000);
+    CHECK(gsc_runtime_level_int(r,"atend",&value)&&value==2);
+    CHECK(gsc_runtime_level_int(r,"payload",&value)&&value==16);
+    CHECK(!gsc_runtime_level_int(r,"next",&value));
+    CHECK(!gsc_runtime_level_int(r,"matched",&value));
+    CHECK(gsc_runtime_notify(r,42,"note",args,2)==1);
+    gsc_runtime_tick(r,2,20000);
+    CHECK(gsc_runtime_level_int(r,"matched",&value)&&value==1);
+    CHECK(gsc_runtime_level_int(r,"next",&value)&&value==1);
+    CHECK(!gsc_runtime_level_int(r,"bad",&value));
+    CHECK(gsc_runtime_threads(r)==1);
+    gsc_runtime_forget_entity(r,42);CHECK(!gsc_runtime_notify(r,42,"stale",NULL,0));
+    CHECK(!gsc_runtime_threads(r));CHECK(!gsc_runtime_errors(r));
+    CHECK(gsc_runtime_reset_map(r));CHECK(!gsc_runtime_level_int(r,"count",&value));
+    gsc_runtime_destroy(r);
+}
+static int queue_actor(void* user, int method, int receiver, const GscNativeValue* args,
+                       int argc, GscNativeValue* out) {
+    GscRuntime* runtime = *(GscRuntime**)user;
+    (void)method; (void)receiver; (void)args; (void)argc; (void)out;
+    CHECK(!gsc_runtime_start_loaded(runtime, "missing.gsc", "init", 7));
+    return gsc_runtime_start_loaded(runtime, "actor.gsc", "init", 7) ? 1 : -1;
+}
+
+static void callback_queues_loaded_actor(void) {
+    const char* source = "main(){queueActor();} init(){self.ready=1;}";
+    GscHost host = {0};
+    GscRuntime* runtime = NULL;
+    GscNativeBinding binding = {"queueActor", GSC_BIND_FUNCTION, queue_actor, &runtime};
+    GscArgument ready = {0};
+    runtime = gsc_runtime_create_linked(&host, &binding, 1);
+    CHECK(runtime);
+    if (!runtime) return;
+    CHECK(gsc_runtime_add_source(runtime, "actor.gsc", source, strlen(source)));
+    CHECK(gsc_runtime_link(runtime));
+    CHECK(gsc_runtime_start(runtime, "actor.gsc", NULL, 0, "main", -1));
+    gsc_runtime_tick(runtime, 0, 20000);
+    CHECK(gsc_runtime_get_entity_value(runtime, 7, "ready", NULL, &ready));
+    CHECK(ready.kind == GSC_NATIVE_INT && ready.integer == 1);
+    CHECK(!gsc_runtime_errors(runtime));
+    gsc_runtime_destroy(runtime);
+}
+
+static int shared_target_find(void* user, const char* key, const char* value, int* ids,
+                              int capacity) {
+    (void)user;
+    if (strcmp(key, "targetname") || strcmp(value, "drop")) return 0;
+    if (capacity > 0) ids[0] = 7;
+    if (capacity > 1) ids[1] = 8;
+    return capacity < 2 ? capacity : 2;
+}
+
+static const char* shared_target_key(void* user, int id, const char* key) {
+    (void)user;
+    if (!strcmp(key, "classname"))
+        return id == 7 ? "info_vehicle_node_rotate" : "actor_ally_fixture";
+    if (!strcmp(key, "spawnflags") && id == 8) return "3";
+    if (!strcmp(key, "script_delay") && id == 8) return "1.5";
+    return "";
+}
+
+static void shared_target_names(void) {
+    const char* source = "main(){e=getEnt(\"drop\",\"targetname\");"
+        "v=getVehicleNode(\"drop\",\"targetname\");"
+        "level.ok=e.classname==\"actor_ally_fixture\" && "
+        "v.classname==\"info_vehicle_node_rotate\" && (e.spawnflags & 1);"
+        "level.released=0;wait(e.script_delay);level.released=1;}";
+    GscHost host = {0};
+    GscRuntime* runtime;
+    int ok = 0;
+    host.entity_find = shared_target_find;
+    host.entity_key = shared_target_key;
+    runtime = gsc_runtime_create(&host);
+    CHECK(runtime);
+    if (!runtime) return;
+    CHECK(gsc_runtime_start(runtime, "target.gsc", source, strlen(source), "main", -1));
+    gsc_runtime_tick(runtime, 0, 20000);
+    CHECK(gsc_runtime_level_int(runtime, "ok", &ok) && ok == 1);
+    gsc_runtime_tick(runtime, 1499, 20000);
+    CHECK(gsc_runtime_level_int(runtime, "released", &ok) && ok == 0);
+    gsc_runtime_tick(runtime, 1500, 20000);
+    CHECK(gsc_runtime_level_int(runtime, "released", &ok) && ok == 1);
+    CHECK(!gsc_runtime_errors(runtime));
+    gsc_runtime_destroy(runtime);
+}
+
+int main(void){event_order(0);event_order(1);spatial_math();rejects_before_execution();dynamic_gameplay();registry_ownership();rejection_and_event_ownership();required_roots();dynamic_entity_lookup();delayed_shared_state();retired_cleanup();dvar_aliases();callback_queues_loaded_actor();shared_target_names();printf("linked GSC: %d checks, %d failures\n",checks,failures);return failures?1:0;}

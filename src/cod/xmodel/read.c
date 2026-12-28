@@ -1635,6 +1635,34 @@ int cod_xmodel_to_obj(const void* xmodel, size_t xmodel_size,
 /* Generic named channels. Raw proprietary bytes never cross into the host decoder. */
 static void generic_u32(unsigned char* p,unsigned value){p[0]=(unsigned char)value;p[1]=(unsigned char)(value>>8);p[2]=(unsigned char)(value>>16);p[3]=(unsigned char)(value>>24);}
 static void generic_float(unsigned char* p,float value){unsigned bits;memcpy(&bits,&value,4);generic_u32(p,bits);}
+int cod_xanim_scene_root(const void* data, size_t size, unsigned char** out, unsigned* length) {
+    const unsigned char* bytes = data;
+    unsigned frames, total, frame;
+    unsigned char* samples;
+    if (!bytes || size < 9 || bytes[0] != 14 || bytes[1] || !(bytes[6] & 2)) return 0;
+    frames = bytes[2] | ((unsigned)bytes[3] << 8);
+    if (!frames) return 0;
+    total = frames + (bytes[6] & 1);
+    samples = malloc(total * 16u);
+    if (!samples) return 0;
+    for (frame = 0; frame < total; ++frame) {
+        PoseCur cur = {bytes, size, 9};
+        float q[4], t[3];
+        unsigned axis;
+        if (!pose_rotation(&cur, 1, 0, total, total <= 256, frame, q) ||
+            !pose_translation(&cur, total, total <= 256, frame, t)) {
+            free(samples);
+            return 0;
+        }
+        for (axis = 0; axis < 3; ++axis)
+            generic_float(samples + frame * 16 + axis * 4, t[axis]);
+        generic_float(samples + frame * 16 + 12, atan2f(q[2], q[3]) * 114.591559f);
+    }
+    *out = samples;
+    *length = total * 16;
+    return 1;
+}
+
 int cod_xanim_generic(const void* data,size_t size,unsigned char** out,unsigned* length){
     const unsigned char* p=(const unsigned char*)data;XanimPoseBone pose[XANIM_POSE_MAX];
     unsigned frames,rate,frame,j,count,bytes,nnotes=0;size_t cells,offset,end=0,note_start=0;int n=0;unsigned char* result;

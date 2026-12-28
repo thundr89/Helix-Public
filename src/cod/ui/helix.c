@@ -34,7 +34,7 @@ static const char* item_type(const char* cod) {
     if (cod_strcasecmp(cod, "ITEM_TYPE_BUTTON") == 0 || cod_strcasecmp(cod, "button") == 0 || strcmp(cod, "1") == 0)
         return "button";
     if (cod_strcasecmp(cod, "ITEM_TYPE_NUMERICFIELD") == 0 || strcmp(cod, "9") == 0) return "numericfield";
-    if(cod_strcasecmp(cod,"ITEM_TYPE_EDITFIELD")==0 || cod_strcasecmp(cod,"editfield")==0 || strcmp(cod,"4")==0)return "editfield";
+    if(cod_strcasecmp(cod,"ITEM_TYPE_EDITFIELD")==0 || cod_strcasecmp(cod,"ITEM_TYPE_VALIDFILEFIELD")==0 || cod_strcasecmp(cod,"editfield")==0 || strcmp(cod,"4")==0 || strcmp(cod,"15")==0)return "editfield";
     if (cod_strcasecmp(cod, "ITEM_TYPE_CHECKBOX") == 0 || cod_strcasecmp(cod, "ITEM_TYPE_YESNO") == 0 ||
         cod_strcasecmp(cod, "checkbox") == 0 || strcmp(cod, "2") == 0 || strcmp(cod, "3") == 0 ||
         strcmp(cod, "11") == 0)
@@ -75,6 +75,10 @@ static const char* uiscript_exec(const char* name) {
     if (!cod_strcasecmp(name,"voteTypeMap"))return "ui_vote typemap";
     if (!cod_strcasecmp(name,"voteKick"))return "ui_vote clientkick";
     if (!cod_strcasecmp(name,"voteTempBan"))return "ui_vote tempbanuser";
+    if (!cod_strcasecmp(name,"loadSavegames"))return "sp_savegames_refresh";
+    if (!cod_strcasecmp(name,"Savegame") || !cod_strcasecmp(name,"Savegame2"))return "savegame";
+    if (!cod_strcasecmp(name,"DelSavegame"))return "delsavegame";
+    if (!cod_strcasecmp(name,"SavegameSort"))return "sp_savegames_sort";
 
     return NULL;
 }
@@ -435,6 +439,10 @@ static int emit_actions(CodEmit* e, const char* key, const CodUiAction* actions,
                 any = 1;
                 break;
             }
+            if (actions[i].arg1 && cod_strcasecmp(actions[i].arg1, "loadgame") == 0) {
+                any = 1;
+                break;
+            }
             if (uiscript_exec(actions[i].arg1)) {
                 any = 1;
                 break;
@@ -471,6 +479,10 @@ static int emit_actions(CodEmit* e, const char* key, const CodUiAction* actions,
                 if(!cod_emit_add(e," close \"createserver\" ; close \"createserver_maps\" ; close \"createserver_op\" ;"))return 0;
                 continue;
             }
+            if (actions[i].arg1 && cod_strcasecmp(actions[i].arg1, "loadgame") == 0) {
+                if (!cod_emit_add(e, " exec \"sp_prepare_load\" ; exec \"exec_if_int ui_sp_load_ready 1 map\" ;")) return 0;
+                continue;
+            }
             const char* ex = uiscript_exec(actions[i].arg1);
             if (!ex) continue;
             if (!cod_emit_fmt(e, " exec \"%s\" ;", ex)) return 0;
@@ -480,9 +492,13 @@ static int emit_actions(CodEmit* e, const char* key, const CodUiAction* actions,
         if (!cmd) continue;
         if(!strcmp(cmd,"conditional")) {
             CodEmit command;int ok;
+            const char* cond_cvar = actions[i].arg1;
+#ifdef COD_SINGLEPLAYER
+            if (cond_cvar && cod_strcasecmp(cond_cvar, "cl_paused") == 0) cond_cvar = "cl_ingame";
+#endif
             if(!cod_emit_init(&command))return 0;
             ok=cod_emit_add(&command,cod_strcasecmp(actions[i].cmd,"execOnCvarIntValue")==0?"exec_if_int ":!cod_strcasecmp(actions[i].cmd,"execOnCvarFloatValue")?"exec_if_float ":"exec_if_string ") &&
-               loc_emit_quoted(&command,actions[i].arg1) && cod_emit_add(&command," ") &&
+               loc_emit_quoted(&command,cond_cvar) && cod_emit_add(&command," ") &&
                loc_emit_quoted(&command,actions[i].arg2) && cod_emit_add(&command," ") && loc_emit_quoted(&command,actions[i].arg3);
             if(ok)ok=cod_emit_add(e," exec ") && loc_emit_quoted(e,command.data) && cod_emit_add(e," ;");
             cod_emit_free(&command);if(!ok)return 0;continue;
@@ -503,6 +519,10 @@ static int emit_actions(CodEmit* e, const char* key, const CodUiAction* actions,
                 while (*a == ' ' || *a == '\t') a++;
                 if (starts_ci(a, "spmap ")) {
                     if (!cod_emit_fmt(e, " exec \"map %s\" ;", a + 6)) return 0;
+                    continue;
+                }
+                if (cod_strcasecmp(a, "loadgame_continue") == 0) {
+                    if (!cod_emit_add(e, " exec \"sp_prepare_continue\" ; exec \"exec_if_int ui_sp_load_ready 1 map\" ;")) return 0;
                     continue;
                 }
                 if (cod_strcasecmp(a, "difficultyeasy") == 0) {
@@ -622,6 +642,8 @@ static const char* map_feeder(const char* raw) {
     if (cod_strcasecmp(raw, "FEEDER_MODS") == 0 || strcmp(raw, "0x09") == 0 || strcmp(raw, "0x9") == 0 ||
         strcmp(raw, "9") == 0)
         return "codmods";
+    if (cod_strcasecmp(raw, "FEEDER_SAVEGAMES") == 0 || strcmp(raw, "0x10") == 0 || strcmp(raw, "16") == 0)
+        return "savegames";
     return NULL;
 }
 
@@ -760,8 +782,13 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
             return 0;
         }
         if(!cod_emit_add(&e,"    codStyle 1\n")){cod_emit_free(&e);return 0;}
-        if (m->has_rect && !cod_emit_fmt(&e, "    rect %g %g %g %g\n",
-                                         m->rect[0], m->rect[1], m->rect[2], m->rect[3])) {
+        if (m->has_fullscreen && m->fullscreen) {
+            if (!cod_emit_add(&e, "    rect 0 0 640 480\n")) {
+                cod_emit_free(&e);
+                return 0;
+            }
+        } else if (m->has_rect && !cod_emit_fmt(&e, "    rect %g %g %g %g\n",
+                                                m->rect[0], m->rect[1], m->rect[2], m->rect[3])) {
             cod_emit_free(&e);
             return 0;
         }
@@ -864,6 +891,7 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
             else if (feeder && strcmp(feeder, "maps") == 0 && !cvar_name[0]) cvar_name = "ui_map";
             else if (feeder && strcmp(feeder, "codmods") == 0) cvar_name = "ui_helix_mod";
             else if (feeder && !strcmp(feeder,"players"))cvar_name="ui_vote_player";
+            else if (feeder && !strcmp(feeder, "savegames")) cvar_name = "ui_savegame";
             if (it->has_rect && it->rect[3] > 0.f && it->rect[3] <= 20.f && shown[0] &&
                 strcmp(kind, "listbox") == 0)
                 kind = "button";
@@ -913,6 +941,8 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
                 else if (od == 83) { kind = "image"; cvar_name = "ui_automatic"; }
                 else if (od == 88) kind = "radar";
                 else if (od == 72 || od == 84 || od == 85 || od == 91 || od == 6) kind = "image";
+                else if (od == 262 || cod_strcasecmp(it->ownerdraw, "UI_SAVEGAMENAME") == 0) { kind = "label"; cvar_name = "ui_savegame_title"; }
+                else if (od == 263 || cod_strcasecmp(it->ownerdraw, "UI_SAVEGAMEINFO") == 0 || cod_strcasecmp(it->name, "mapinfo") == 0) { kind = "label"; cvar_name = "ui_savegame_desc"; }
                 else if (od > 0 && od < 200) continue; /* Needs game data that the host does not supply yet. */
             }
             if(gametype){kind="multi";cvar_name=!cod_strcasecmp(m->name,"callvote")?"ui_vote_gametype":"g_gametype";}
@@ -1013,9 +1043,15 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
                 cod_emit_free(&e);
                 return 0;
             }
-            if (it->cvar_test[0] && !cod_emit_fmt(&e, "        cvarTest \"%s\"\n", it->cvar_test)) {
-                cod_emit_free(&e);
-                return 0;
+            if (it->cvar_test[0]) {
+                const char* ctest = it->cvar_test;
+#ifdef COD_SINGLEPLAYER
+                if (cod_strcasecmp(ctest, "cl_paused") == 0) ctest = "cl_ingame";
+#endif
+                if (!cod_emit_fmt(&e, "        cvarTest \"%s\"\n", ctest)) {
+                    cod_emit_free(&e);
+                    return 0;
+                }
             }
             if (it->show_cvar[0] && !cod_emit_fmt(&e, "        showCvar \"%s\"\n", it->show_cvar)) {
                 cod_emit_free(&e);
@@ -1088,7 +1124,8 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
                 {"options_performance","hx_falloff","Physical Light Falloff:","r_physical_falloff","\"0\" \"Off\" \"1\" \"On\""},
                 {"options_performance","hx_shadow","Shadow Atlas:","r_shadowAtlas","\"0\" \"Off\" \"1\" \"On\""},
                 {"options_performance","hx_surface_detail","Surface Relief:","r_surfaceDetail","\"0\" \"Off\" \"1\" \"On\""},
-                {"options_performance","hx_bump","Normal Mapping:","r_bumpScale","\"0\" \"Off\" \"1\" \"On\""}
+                {"options_performance","hx_bump","Normal Mapping:","r_bumpScale","\"0\" \"Off\" \"1\" \"On\""},
+                {"options_sound","hx_musicloop","Loop Menu Music:","s_musicloop","\"0\" \"Off\" \"1\" \"On\""}
             };
             int row;
             for(row=0;row<(int)(sizeof(rows)/sizeof(rows[0]));row++)if(!strcmp(m->name,rows[row].menu)){
@@ -1099,6 +1136,10 @@ int ui_to_helix(const CodUiFile* menus, unsigned char** out_buf, unsigned int* o
 #endif
                 if(!emit_option_row(&e,option_template,rows[row].name,next_option_y,rows[row].text,rows[row].cvar,rows[row].choices,1)){cod_emit_free(&e);return 0;}
                 next_option_y+=15;kept++;
+            }
+            if(!strcmp(m->name,"options_sound")){
+                if(!cod_emit_fmt(&e,"    itemDef { name hx_musicvolume type slider rect 5 %g 350 13 text \"Music Volume:\" cvar \"s_musicvolume\" min 0 max 1 step 0.05 textHeight 14.4 textalign right textalignx 185 textaligny 11 forecolor .9 .9 .9 1 scrollable 1 }\n",next_option_y)){cod_emit_free(&e);return 0;}
+                next_option_y+=18;kept++;
             }
             if(!strcmp(m->name,"options_graphics")){
                 if(!cod_emit_fmt(&e," itemDef { name hx_graphics_status type button rect 8 %g 344 15 text \"Graphics Status...\" textHeight 14 forecolor .9 .9 .9 1 scrollable 1 action { open options_graphics_status ; } }\n",next_option_y)){cod_emit_free(&e);return 0;}
