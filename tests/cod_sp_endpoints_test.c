@@ -127,6 +127,8 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         "if(f<0.9)return;"
         "n=spawn(\"script_origin\",(80,0,0));"
         "if(n.script_exploder!=7 || n.script_vehiclegroup!=2)return;"
+        "sp=spawn(\"script_origin\",(90,0,0));"
+        "if(sp.count!=1)return;"
         "e setGoalNode(n);"
         "if(e getStance()!=\"crouch\")return;"
         "s=spawnstruct();if(isAlive(s))return;"
@@ -265,6 +267,11 @@ static void log_message(hxSGEngine* eng,const char* text){
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==14 && id==106){
+        if(!strcmp(key,"classname"))return "actor_axis_wehrmacht_soldier_mp40";
+        if(!strcmp(key,"spawnflags"))return "3";
+        return "";
+    }
     if(anim_case==14 && id==105){
         if(!strcmp(key,"classname"))return "node_pathnode";
         if(!strcmp(key,"spawnflags"))return "4";
@@ -279,6 +286,7 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
     (void)eng;
     if(anim_case==7 && !strcmp(type,"misc_turret") && pos[0]==11 && pos[1]==22 && pos[2]==33)return 101;
     if(anim_case==14 && !strcmp(type,"script_origin") && pos[0]==80)return 105;
+    if(anim_case==14 && !strcmp(type,"script_origin") && pos[0]==90)return 106;
     if(anim_case==12){
         if(!strcmp(type,"weapon_mp40")){++dropped;return 102;}
         if(!strcmp(type,"script_model"))return 104+explosions;

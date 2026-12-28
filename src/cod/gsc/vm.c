@@ -2068,6 +2068,11 @@ static GscVal rt_get(GscRuntime *r, GscObj *o, const char *key) {
                 }
             }
             return rt_string(r, s);
+        } else if (name_equal(key, "count")) {
+            const char *cls = r->host.entity_key(r->host.user, o->entity_id, "classname");
+            const char *sf = r->host.entity_key(r->host.user, o->entity_id, "spawnflags");
+            if (cls && !strncmp(cls, "actor_", 6) && sf && (atoi(sf) & 1))
+                return make_int(1);
         }
     }
     return make_undef();

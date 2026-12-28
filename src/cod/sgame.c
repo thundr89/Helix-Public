@@ -40,6 +40,7 @@ typedef struct CodHud {
 } CodHud;
 typedef struct CodObjective {int active,player,sp_state;hxSGObjective value;char icon[256];char desc[160];} CodObjective;
 typedef struct CodFx {int active,count;char name[256];hxSGParticle parts[16];char shaders[16][192];} CodFx;
+typedef struct CodLoopedFx {int active,entity,fx_id,next_ms,interval_ms;float origin[3],forward[3];} CodLoopedFx;
 
 typedef struct CodMotion {int active,id,start,end,rotation,gravity;float from[3],to[3],velocity[3],accel,decel;} CodMotion;
 enum { SP_ANIM_NORMAL, SP_ANIM_NO_GRAVITY, SP_ANIM_NO_PHYSICS, SP_ANIM_ANGLES };
@@ -150,7 +151,7 @@ typedef struct CodGame {
     float fog_from[5],fog_target[5];int fog_start,fog_end;
     CodVehiclePath vehicle_paths[64];
     CodMotion motions[256];GscNativeField trace_fields[8];GscNativeField keybind_fields[3];
-    CodHud hud[128];int hud_next;unsigned char hud_used[128];CodObjective objectives[32];CodFx effects[64];int scene_now;int announcement_id,announcement_end;
+    CodHud hud[128];int hud_next;unsigned char hud_used[128];CodObjective objectives[32];CodFx effects[64];CodLoopedFx looped_fx[64];int scene_now;int announcement_id,announcement_end;
     int client_announcement_id[COD_CLIENTS], client_announcement_end[COD_CLIENTS];
     ZBotManager zbot;
     CodFootsteps footsteps;
@@ -4614,13 +4615,34 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         return 1;
     }
     if (!receiver && g->singleplayer && native_name(name, "playLoopedFX")) {
-        float pos[3] = {0, 0, 0};
+        float pos[3] = {0, 0, 0}, fwd[3] = {0, 0, 1};
+        double repeat = 0.5;
+        int fx_id = -1;
+        if (argc >= 1 && args[0].kind == GSC_NATIVE_INT) fx_id = args[0].integer;
+        if (argc >= 2) (void)presentation_number(args + 1, &repeat);
         if (argc >= 3) scene_vec(args + 2, pos);
+        if (argc >= 5) scene_vec(args + 4, fwd);
         if (imp && imp->entity_spawn) {
             int id = imp->entity_spawn(g->eng, "script_origin", pos);
             if (id >= 0) {
                 out->kind = GSC_NATIVE_ENTITY;
                 out->integer = id;
+                if (fx_id >= 0 && fx_id < 64 && g->effects[fx_id].active && g->effects[fx_id].count > 0) {
+                    int si;
+                    for (si = 0; si < 64 && g->looped_fx[si].active; ++si) {}
+                    if (si < 64) {
+                        CodLoopedFx* lf = &g->looped_fx[si];
+                        lf->active = 1;
+                        lf->entity = id;
+                        lf->fx_id = fx_id;
+                        lf->interval_ms = (repeat >= 0.1 && repeat <= 60.0) ? (int)(repeat * 1000.0) : 500;
+                        lf->next_ms = g->scene_now + lf->interval_ms;
+                        memcpy(lf->origin, pos, sizeof(pos));
+                        memcpy(lf->forward, fwd, sizeof(fwd));
+                    }
+                    if (imp->particle_emit)
+                        imp->particle_emit(g->eng, pos, fwd, g->effects[fx_id].parts, g->effects[fx_id].count);
+                }
             }
         }
         return 1;
@@ -7162,6 +7184,19 @@ static void sg_frame(hxServerGame* self, int time_ms) {
     if (g->singleplayer) sync_player_tag_links(g);
     if (g->singleplayer) sp_update_friendly_aim(g);
     if (g->singleplayer) sp_grenades_tick(g, g->scene_now);
+    if (g->singleplayer && g->imp && g->imp->particle_emit) {
+        int li;
+        for (li = 0; li < 64; ++li) {
+            CodLoopedFx* lf = &g->looped_fx[li];
+            if (!lf->active) continue;
+            if (atoi(host_key(g, lf->entity, "_hx_deleted"))) { lf->active = 0; continue; }
+            if (g->scene_now >= lf->next_ms) {
+                lf->next_ms = g->scene_now + lf->interval_ms;
+                if (lf->fx_id >= 0 && lf->fx_id < 64 && g->effects[lf->fx_id].active && g->effects[lf->fx_id].count > 0)
+                    g->imp->particle_emit(g->eng, lf->origin, lf->forward, g->effects[lf->fx_id].parts, g->effects[lf->fx_id].count);
+            }
+        }
+    }
     actors_and_notifies_tick(g,g->scene_now);
     triggers_frame(g);
     for(i=0;i<COD_CLIENTS;i++)pump_player_event(g,i);
