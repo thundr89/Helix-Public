@@ -2027,7 +2027,13 @@ static GscVal rt_get(GscRuntime *r, GscObj *o, const char *key) {
                 "script_min_friendlies", "script_requires_player", "script_moveoverride",
                 "script_forcegoal", "script_seekgoal", "script_playerseek", "script_delete",
                 "script_killspawner", "script_increment", "script_start", "script_group",
-                "script_mg42auto", "script_timer", "dontdropweapon", "export", "dmg"
+                "script_mg42auto", "script_mg42", "script_usemg42", "script_timer",
+                "script_exploder", "script_vehiclegroup", "script_startingposition",
+                "script_parachutegroup", "script_mortargroup", "script_fallback",
+                "script_fallback_group", "script_followmin", "script_followmax",
+                "script_grenades", "script_idnumber", "script_namenumber", "script_order",
+                "script_dawnville_fast", "script_damage", "script_sightrange",
+                "dontdropweapon", "export", "dmg"
             };
             static const char *const float_keys[] = {
                 "delay", "wait", "radius", "height", "speed", "accuracy",
@@ -2035,7 +2041,9 @@ static GscVal rt_get(GscRuntime *r, GscObj *o, const char *key) {
                 "script_additive_delay", "script_prespawn_delay",
                 "script_burst_min", "script_burst_max", "script_goalradius",
                 "script_accuracy", "script_wait", "script_wait_min",
-                "script_wait_max", "script_waittill_delay", "script_radius"
+                "script_wait_max", "script_waittill_delay", "script_radius",
+                "script_scatter", "script_firefxdelay", "script_firefxtimeout",
+                "script_fxdelay"
             };
             size_t ki;
             for (ki = 0; ki < sizeof(int_keys) / sizeof(int_keys[0]); ++ki) {

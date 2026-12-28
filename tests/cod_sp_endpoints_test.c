@@ -126,6 +126,7 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         "f=level.player getFractionMaxAmmo(\"m1carbine\");"
         "if(f<0.9)return;"
         "n=spawn(\"script_origin\",(80,0,0));"
+        "if(n.script_exploder!=7 || n.script_vehiclegroup!=2)return;"
         "e setGoalNode(n);"
         "if(e getStance()!=\"crouch\")return;"
         "s=spawnstruct();if(isAlive(s))return;"
@@ -268,6 +269,8 @@ static const char* brush_key(hxSGEngine* eng,int id,const char* key){
         if(!strcmp(key,"classname"))return "node_pathnode";
         if(!strcmp(key,"spawnflags"))return "4";
         if(!strcmp(key,"origin"))return "80 0 0";
+        if(!strcmp(key,"script_exploder"))return "7";
+        if(!strcmp(key,"script_vehiclegroup"))return "2";
         return "";
     }
     return id==100 && !strcmp(key,"model")?"*11":"";
