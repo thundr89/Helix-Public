@@ -111,6 +111,9 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==17)text=
+        "main(){v=(4912,-3695,-64);println(\"H A: \" + v);println(v + \" end\");"
+        "println(\"direct \",v);}";
     if(anim_case==16)text=
         "main(){e=spawn(\"script_origin\",(0,0,0));t=spawn(\"script_origin\",(200,0,0));"
         "e useTurret(t);setcvar(\"fixture_complete\",1);}";
@@ -247,9 +250,14 @@ static void set_cvar(hxSGEngine* eng,const char* name,const char* value){
     if(!strcmp(name,"fixture_complete"))complete=atoi(value);
     if(!strcmp(name,"r_cullDist"))snprintf(cull_dist_cvar,sizeof(cull_dist_cvar),"%s",value);
 }
-static int history_lines;
+static int history_lines, vector_lines;
 static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
+    if(anim_case==17){
+        if(!strcmp(text,"H A: (4912, -3695, -64)"))vector_lines|=1;
+        if(!strcmp(text,"(4912, -3695, -64) end"))vector_lines|=2;
+        if(!strcmp(text,"direct (4912, -3695, -64)"))vector_lines|=4;
+    }
     if(strstr(text,"AIHISTORY") && strstr(text,"[100] walk (test)"))++history_lines;
     if(strstr(text,"GSC"))puts(text);
 }
@@ -451,8 +459,12 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_key=brush_key;imp.entity_tag_transform=query_tag;imp.trace=clear_trace;
     }
     if(anim_case==15)imp.entity_key=brush_key;
+    vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==16){
+    if(anim_case==17){
+        check(vector_lines==7 && !errors,"println direct and concatenated vectors");
+    }
+    else if(anim_case==16){
         check(complete && !errors && position[0]==168 && fabsf(position[2]-12)<.01f,
               "gunner feet rest on local floor below stock");
     }
@@ -552,5 +564,6 @@ int main(void){
     anim_case=14;run("legacy",0,0);run("linked",0,0);
     anim_case=15;run("legacy",0,0);run("linked",0,0);
     anim_case=16;run("legacy",0,0);run("linked",0,0);
+    anim_case=17;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

@@ -10,7 +10,7 @@ A vizsgálat 748 helyi GSC-t, 33 gyári IBSP v59 pályát és 33 visszaállítot
 | BSP és MAP párosítása | 33 / 33 |
 | Kiválasztott entitásmezők egyezése | 32 / 33 |
 | Szigorúan linkelhető main, függőségekkel | 33 / 33 |
-| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 16 számozott SP végpontpróba |
+| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 17 számozott SP végpontpróba |
 | Teljes statikus kapu | Sikeres, 0 feloldatlan név |
 
 A [részletes kimenet](gsc-sp-corpus.txt) a hívásformákhoz darabszámot, a hiányzó nevekhez pályalistát ad. A szigorú linker az el nem ért függvényeket is ellenőrzi. Az eredményből nem következik, hogy mindegyik hiány ténylegesen megállítja a játékot. A regisztráció sem bizonyítja a natív művelet helyességét.
@@ -53,13 +53,19 @@ A tests/cod_sp_endpoints_test.c 14–16. esete mindkét VM-profilban elbukott az
 - **Burnville útvonalai.** A MAP 19 fence_climb, 12 jump_down_56, 2 window és 2 wall_dive kezdőpontot tartalmaz. Az első három típushoz nincs külön átkelés az adapterben. Az elakadt katonák konkrét útvonala ismeretlen.
 - **Flakpanzer.** A maps/_panzer.gsc a maps/_scripted_turrets.gsc animációit indítja. Utóbbi 401., 446. és 474. sora jobb kézbe kéri vissza a fegyvert. Az animscripts/shared.gsc PutGunInHand az üres modellnév és a hasWeapon mező alapján ezt felülírhatja. Az attach ág a has_weapon jelzőt sem állítja vissza. A konkrét hiba oka nyitott, ezért nincs általános automatikus fegyveradás az unlink ágon.
 
+## Hívásleltár
+
+A 748 fájl fejlesztői blokkok nélkül fordított kódjában 295 különböző globális, metódus- és beépített név egyezik a közös és az SP táblázat 74 + 221 nevével. A println a közös listában van. A 762 előfordulás 1–14 argumentumot használ. A 17. végpontpróba ellenőrzi a közvetlen vektorkiírást és a szöveggel való összefűzés mindkét sorrendjét.
+
+A waittill, waittillmatch, endon és notify külön VM-eseményművelet. A waittill kimeneti változói beleszámítanak a forrás szerinti argumentumszámba. A 39 177 TSV-sorban helyi, más fájlba mutató és közvetett hívások, várakozások és típuskonverziók is vannak. A sor és az oszlop a fordító utasításkibocsátási helyét jelöli. A 736 közvetett hívás célját ez nem állapítja meg. A névegyezésből nem következik az egyes paraméterformák és mellékhatások helyessége.
+
 ## Ismétlés
 
-A Helix-Public gyökeréből, konfigurált CMake builddel. Az utolsó argumentum a helyi adatgyökér, alatta a maps és a decompiled maps/sp könyvtárakkal. Másik MAP könyvtárat a --maps kapcsoló fogad.
+A Helix-Public gyökeréből, konfigurált CMake builddel. A második pozicionális argumentum a helyi adatgyökér, alatta a maps és a decompiled maps/sp könyvtárakkal. Másik MAP könyvtárat a --maps kapcsoló fogad.
 
 ```sh
 cmake --build build --target gsc_sp_probe
-python tests/gsc_sp_corpus.py build/gsc_sp_probe.exe "<adatgyökér>"
+python tests/gsc_sp_corpus.py build/gsc_sp_probe.exe "<adatgyökér>" --sites build/gsc-sites.tsv --docs "<Helix>/docs/gsc"
 ```
 
-A [gyűjtő](../tests/gsc_sp_corpus.py) a [fordítópróbát](../tests/gsc_sp_probe.c) indítja. A riportban az argc:sites párok első száma a paraméterek száma, a második a hívási helyek száma. A kimutatás a névvel hívott külső jelölteket és a kiválasztott beépített tömbműveleteket méri. Az aliasok egy műveletként szerepelnek. A dinamikus függvénymutatók futás közbeni célját ez nem állapítja meg. Hiányzó MAP, fordítási vagy linkelési hiba esetén a kilépési kód nem nulla.
+A [gyűjtő](../tests/gsc_sp_corpus.py) a [fordítópróbát](../tests/gsc_sp_probe.c) indítja. A riportban az argc:sites párok első száma a paraméterek száma, a második a hívási helyek száma. Az összesítő az egyféle paraméterszámmal előforduló neveket is tartalmazza. Az aliasok külön szerepelnek. A --sites kapcsolóval kérhető a részletes lista, a --docs kapcsoló a két dokumentációs táblát ellenőrzi. Névhalmaz-eltérés, hiányzó MAP, fordítási vagy linkelési hiba esetén a kilépési kód nem nulla.

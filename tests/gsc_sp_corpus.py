@@ -54,6 +54,8 @@ def main():
     parser.add_argument("probe", type=Path)
     parser.add_argument("assets", type=Path)
     parser.add_argument("--maps", type=Path, help="directory of SP .map files")
+    parser.add_argument("--sites", type=Path, help="write all compiled call sites as TSV")
+    parser.add_argument("--docs", type=Path, help="check the shared and SP call tables in docs/gsc")
     args = parser.parse_args()
     probe = args.probe.resolve()
     root = args.assets.resolve()
@@ -64,18 +66,45 @@ def main():
     if not files or not bsps or not maps.is_dir():
         parser.error("expected SP scripts, BSP files and MAP directory")
     calls = defaultdict(Counter)
+    sites = ["kind\tname\targc\tsource\tline\tcolumn\treceiver\tthread\tmodule\n"]
     failed = False
     for start in range(0, len(files), 100):
         run = subprocess.run([probe, "inspect", *files[start:start+100]], cwd=root,
                              stdout=subprocess.PIPE, text=True)
         failed |= run.returncode != 0
         for line in run.stdout.splitlines():
-            kind, name, count, source, number = line.split("\t")
+            kind, name, count, source, number, column, receiver, thread, module = line.split("\t")
+            if args.sites:
+                sites.append(line + "\n")
             calls[kind, name.lower()][int(count)] += 1
+    if args.sites:
+        args.sites.write_text("".join(sites), encoding="utf-8")
     print(f"SP scripts inspected: {len(files)}")
+    totals = Counter()
+    for (kind, _), counts in calls.items():
+        totals[kind] += sum(counts.values())
+    print("Compiled sites by kind:", dict(sorted(totals.items())))
     for (kind, name), counts in sorted(calls.items()):
-        if len(counts) > 1:
+        if kind not in ("local", "far"):
             print(kind, name, "argc:sites", " ".join(f"{n}:{counts[n]}" for n in sorted(counts)))
+    if args.docs:
+        documented = set()
+        for filename, heading in (("README.md", "## 5."), ("hxcod_sp_gsc.md", "## 3.")):
+            text = (args.docs / filename).read_text(encoding="utf-8")
+            section = text.partition("\n" + heading)[2].partition("\n## ")[0]
+            names = set(re.findall(r"^\| \x60([^\x60]+)\x60 \|", section.lower(), re.M))
+            if not names:
+                parser.error(f"no call table in {filename} {heading}")
+            documented.update(names)
+        observed = {name for kind, name in calls if kind in ("named", "method", "builtin")}
+        events = observed & {"waittill", "waittillmatch", "notify", "endon"}
+        observed -= events
+        print("VM event methods:", ", ".join(sorted(events)))
+        print("Distinct observed/documented names:", len(observed), len(documented))
+        for label, diff in (("Undocumented", observed - documented),
+                            ("Not observed", documented - observed)):
+            print(label, len(diff), *sorted(diff))
+            failed |= bool(diff)
     unresolved = defaultdict(set)
     linked = pairs = 0
     missing = []

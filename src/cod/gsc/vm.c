@@ -486,7 +486,7 @@ static GscVal val_add(const GscVal* a, const GscVal* b, GscProg* prog) {
     if (a->kind == V_STR || b->kind == V_STR || a->kind == V_ISTR || b->kind == V_ISTR) {
         const GscVal* values[2] = {a, b};
         const char* parts[2];
-        char numbers[2][48];
+        char numbers[2][96];
         char* joined;
         size_t lengths[2];
         int i, index;
@@ -498,6 +498,11 @@ static GscVal val_add(const GscVal* a, const GscVal* b, GscProg* prog) {
                 parts[i] = numbers[i];
             } else if (values[i]->kind == V_FLOAT) {
                 snprintf(numbers[i], sizeof(numbers[i]), "%.9g", values[i]->f);
+                parts[i] = numbers[i];
+            } else if (values[i]->kind == V_VECTOR) {
+                const GscVal *v = values[i];
+                snprintf(numbers[i], sizeof(numbers[i]), "(%.9g, %.9g, %.9g)",
+                         v->vector[0], v->vector[1], v->vector[2]);
                 parts[i] = numbers[i];
             } else return result;
             lengths[i] = strlen(parts[i]);

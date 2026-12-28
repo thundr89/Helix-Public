@@ -659,7 +659,12 @@ static Expr invoke(Front *c, int name, int path, int flags) {
                          : ((flags & 1) ? GSC_ENTITY_CALL : GSC_CALL),
              fn, n, -1, 0);
     else if (!flags && bi) {
+#ifdef GSC_OFFLINE_PROBE
+        /* Preserve the source alias before the linker merges builtin IDs. */
+        emit(c, GSC_BUILTIN, bi, n, name, 0);
+#else
         emit(c, GSC_BUILTIN, bi, n, -1, 0);
+#endif
         if (!(bi == GSC_BU_STRUCT || bi == GSC_BU_LOAD_FX || bi >= GSC_BU_GETENT))
             op(c, GSC_PUSH_UNDEF);
     } else if ((flags & 1) && !(flags & 2)) {

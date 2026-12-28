@@ -69,20 +69,49 @@ static int inspect(const char *path, const char *text, size_t size) {
     }
     for (int i = 0; i < p.ncode; ++i) {
         const GscIns *in = &p.code[i];
-        if (in->op == GSC_BUILTIN) {
-            /* Aliases intentionally share the same VM operation. */
-            const char *name = NULL;
-            switch (in->a) {
-            case GSC_BU_GETAIARRAY: name = "getaiarray"; break;
-            case GSC_BU_GETSPAWNERARRAY: name = "getspawnerarray"; break;
-            case GSC_BU_GETNODEARRAY: name = "getnodearray"; break;
-            case GSC_BU_GETVEHICLENODEARRAY: name = "getvehiclenodearray"; break;
-            case GSC_BU_GETENTARRAY: name = "getentarray"; break;
+        const char *kind = NULL, *name = NULL, *module = "";
+        int flags = 0, argc = in->b;
+        switch (in->op) {
+        case GSC_BUILTIN:
+            kind = "builtin";
+            name = p.strs + p.stroff[in->str];
+            break;
+        case GSC_METHOD: case GSC_NAMED_CALL:
+            flags = in->op == GSC_METHOD ? 1 : in->str;
+            kind = (flags & 1) ? "method" : "named";
+            name = p.strs + p.stroff[in->a];
+            /* Event output variables are arguments in the source. */
+            for (int j=i+1; j<p.ncode && p.code[j].op==GSC_EVENT_ARG; ++j) ++argc;
+            break;
+        case GSC_THREAD: case GSC_ENTITY_THREAD:
+        case GSC_CALL: case GSC_ENTITY_CALL: case GSC_FAR: case GSC_ENTITY_FAR:
+            flags = (in->op == GSC_THREAD || in->op == GSC_ENTITY_THREAD) ? 2 : 0;
+            if (in->op == GSC_ENTITY_CALL || in->op == GSC_ENTITY_THREAD || in->op == GSC_ENTITY_FAR)
+                flags |= 1;
+            if (in->str >= 0) {
+                kind = "far";
+                module = p.strs + p.stroff[in->a];
+                name = p.strs + p.stroff[in->b];
+                argc = in->str;
+            } else {
+                kind = "local";
+                module = path;
+                name = p.funcs[in->a].name;
             }
-            if (name) printf("builtin\t%s\t%d\t%s\t%u\n", name, in->b, path, in->line);
-        } else if (in->op == GSC_METHOD || in->op == GSC_NAMED_CALL)
-            printf("%s\t%s\t%d\t%s\t%u\n", in->op == GSC_METHOD ? "method" : "named",
-                   p.strs + p.stroff[in->a], in->b, path, in->line);
+            break;
+        case GSC_INDIRECT:
+            flags = in->a; kind = "indirect"; name = "[[dynamic]]"; break;
+        case GSC_WAIT: kind = "statement"; name = "wait"; argc = 1; break;
+        case GSC_FRAME_END: kind = "statement"; name = "waittillframeend"; argc = 0; break;
+        case GSC_CAST_INT: case GSC_CAST_FLOAT: case GSC_CAST_STRING: case GSC_CAST_BOOL:
+            kind = "cast"; argc = 1;
+            name = in->op == GSC_CAST_INT ? "int" : in->op == GSC_CAST_FLOAT ? "float" :
+                   in->op == GSC_CAST_STRING ? "string" : "bool";
+            break;
+        default: continue;
+        }
+        printf("%s\t%s\t%d\t%s\t%u\t%u\t%d\t%d\t%s\n", kind, name, argc, path,
+               in->line, in->column, flags & 1, (flags >> 1) & 1, module);
     }
     gsc_prog_free(&p);
     return 1;
