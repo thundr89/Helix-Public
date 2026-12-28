@@ -1,0 +1,67 @@
+map	mode	actual_mode	rc	sim_frames	threads	errors	objectives	main_state	seconds	error_summary
+airfield	legacy	runtime scheduled	0	8	169	0	1	state=1 fn=main ip=30523 ev=-	39.66	
+airfield	linked	prepared	0	8	169	0	1	state=1 fn=main ip=430 ev=-	39.59	
+allied_start	legacy	runtime scheduled	0	8	8	0	0	state=1 fn=dothebriefing ip=29115 ev=-	29.52	
+allied_start	linked	prepared	0	8	8	0	0	state=1 fn=dothebriefing ip=67 ev=-	31.08	
+berlin	legacy	runtime scheduled	0	8	362	0	1	none	39.35	
+berlin	linked	prepared	0	8	362	0	1	none	38.04	
+brecourt	legacy	runtime scheduled	0	8	342	0	1	none	37.82	
+brecourt	linked	prepared	0	8	342	0	1	none	38.31	
+burnville	legacy	runtime scheduled	0	8	664	0	1	none	36.61	
+burnville	linked	prepared	0	8	664	0	1	none	36.27	
+carride	legacy	runtime scheduled	0	8	414	0	1	none	40.36	
+carride	linked	prepared	0	8	414	0	1	none	39.95	
+chateau	legacy	runtime scheduled	0	8	420	0	7	state=1 fn=main ip=32448 ev=-	38.01	
+chateau	linked	prepared	0	8	420	0	7	state=1 fn=main ip=393 ev=-	40.63	
+credits	legacy	runtime scheduled	0	8	102	0	0	state=1 fn=main ip=34077 ev=-	38.27	
+credits	linked	prepared	0	8	102	0	0	state=1 fn=main ip=137 ev=-	39.42	
+dam	legacy	runtime scheduled	0	8	373	0	4	none	46.21	
+dam	linked	prepared	0	8	373	0	4	none	45.93	
+dawnville	legacy	runtime scheduled	0	8	322	0	0	state=1 fn=main ip=34096 ev=-	41.39	
+dawnville	linked	prepared	0	8	322	0	0	state=1 fn=main ip=678 ev=-	42.89	
+factory	legacy	runtime scheduled	0	8	313	0	1	none	39.4	
+factory	linked	prepared	0	8	313	0	1	none	39.6	
+hurtgen	legacy	runtime scheduled	0	8	280	0	1	none	38.26	
+hurtgen	linked	prepared	0	8	280	0	1	none	38.33	
+pathfinder	legacy	runtime scheduled	0	8	313	0	1	state=2 fn=parachute_player ip=35450 ev=finished final intro screen fadein	41.76	
+pathfinder	linked	prepared	0	8	313	0	1	state=2 fn=parachute_player ip=2266 ev=finished final intro screen fadein	40.32	
+pavlov	legacy	runtime scheduled	0	8	301	0	1	none	39.69	
+pavlov	linked	prepared	0	8	301	0	1	none	39.19	
+pegasusday	legacy	runtime scheduled	0	8	330	0	1	none	39.35	
+pegasusday	linked	prepared	0	8	330	0	1	none	38.92	
+pegasusnight	legacy	runtime scheduled	0	8	361	0	0	none	39.31	
+pegasusnight	linked	prepared	0	8	361	0	0	none	38.97	
+powcamp	legacy	runtime scheduled	0	8	333	0	2	none	39.53	
+powcamp	linked	prepared	0	8	333	0	2	none	38.82	
+railyard	legacy	runtime scheduled	0	8	240	0	1	none	37.14	
+railyard	linked	prepared	0	8	240	0	1	none	37.18	
+redsquare	legacy	runtime scheduled	0	8	428	0	1	none	36.44	
+redsquare	linked	prepared	0	8	428	0	1	none	36.6	
+rocket	legacy	runtime scheduled	0	8	350	0	6	none	34.57	
+rocket	linked	prepared	0	8	350	0	6	none	34.52	
+ru_stalingrad	legacy	runtime scheduled	0	8	8	0	0	state=1 fn=dothebriefing ip=29147 ev=-	29.37	
+ru_stalingrad	linked	prepared	0	8	8	0	0	state=1 fn=dothebriefing ip=99 ev=-	29.34	
+sewer	legacy	runtime scheduled	0	8	352	0	1	none	33.05	
+sewer	linked	prepared	0	8	352	0	1	none	33.02	
+ship	legacy	runtime scheduled	0	8	286	0	1	none	35.46	
+ship	linked	prepared	0	8	286	0	1	none	35.35	
+stalingrad	legacy	runtime scheduled	0	8	1131	34	0	state=1 fn=main ip=31370 ev=-	36.85	[INF] GSC native method rejected: setflaggedanimknobrestart (entity 2661, args 5) | [INF] GSC native method rejected: setflaggedanimknobrestart (entity 2662, args 5) | [INF] GSC native method rejected: setflaggedanimknobrestart (entity 2663, args 5) | [INF] GSC native method rejected: setflaggedanimknobrestart (entity 2664, args 5) | [INF] GSC native method rejected: setflaggedanimknobrestart (entity 2665, args 5)
+stalingrad	linked	prepared	0	8	1131	34	0	state=1 fn=main ip=569 ev=-	37.54	[INF] GSC bound native/intrinsic rejected: setFlaggedAnimKnobRestart (args 5, line 335)
+tankdrivecountry	legacy	runtime scheduled	0	8	630	0	1	none	39.23	
+tankdrivecountry	linked	prepared	0	8	630	0	1	none	38.88	
+tankdrivetown	legacy	runtime scheduled	0	8	318	0	2	none	40.2	
+tankdrivetown	linked	prepared	0	8	318	0	2	none	39.64	
+training	legacy	runtime scheduled	0	8	138	0	11	none	33.29	
+training	linked	prepared	0	8	138	0	11	none	33.42	
+trainstation	legacy	runtime scheduled	0	8	214	0	1	none	34.44	
+trainstation	linked	prepared	0	8	214	0	1	none	34.26	
+truckride	legacy	runtime scheduled	0	8	341	0	1	state=1 fn=main ip=30724 ev=-	38.81	
+truckride	linked	prepared	0	8	341	0	1	state=1 fn=main ip=512 ev=-	38.93	
+uk_6ab	legacy	runtime scheduled	0	8	8	0	0	state=1 fn=dothebriefing ip=29119 ev=-	29.1	
+uk_6ab	linked	prepared	0	8	8	0	0	state=1 fn=dothebriefing ip=71 ev=-	29.11	
+uk_sas	legacy	runtime scheduled	0	8	8	0	0	state=1 fn=dothebriefing ip=29119 ev=-	29.06	
+uk_sas	linked	prepared	0	8	8	0	0	state=1 fn=dothebriefing ip=71 ev=-	29.06	
+us_intro	legacy	runtime scheduled	0	8	8	0	0	state=1 fn=dothebriefing ip=29135 ev=-	29.13	
+us_intro	linked	prepared	0	8	8	0	0	state=1 fn=dothebriefing ip=87 ev=-	29.1	
+us_mid	legacy	runtime scheduled	0	8	8	0	0	state=1 fn=dothebriefing ip=29099 ev=-	28.87	
+us_mid	linked	prepared	0	8	8	0	0	state=1 fn=dothebriefing ip=51 ev=-	29.09	

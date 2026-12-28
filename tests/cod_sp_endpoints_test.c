@@ -111,6 +111,25 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==30)text=
+        "main(){"
+        "a1=getent(\"beal\",\"targetname\");"
+        "a2=getent(\"thorne\",\"targetname\");"
+        "a3=getent(\"watson\",\"targetname\");"
+        "if(a1.script_namenumber!=\"1\" || a2.script_namenumber!=\"2\" || a3.script_namenumber!=\"3\")return;"
+        "a1 thread shield();a2 thread shield();a3 thread shield();"
+        "a1 notify(\"stop magic bullet shield\");"
+        "a2 notify(\"stop magic bullet shield\");"
+        "a3 notify(\"stop magic bullet shield\");"
+        "level.player.origin=(111,222,333);"
+        "level.player.angles=(10,90,0);"
+        "m=spawn(\"script_model\",(0,0,0));"
+        "m setModel(\"xmodel/missing_cut_head\");"
+        "m setModel(\"xmodel/valid_model\");"
+        "fx=loadfx(\"fx/tagged/stukka_boom1.efx \");"
+        "playfx(fx,(0,0,0));"
+        "setcvar(\"fixture_complete\",1);}"
+        "shield(){self endon(\"stop magic bullet shield\");self waittill(\"never\");}";
     if(anim_case==29)text=
         "main(){"
         "f=getent(\"foley\",\"targetname\");"
@@ -363,6 +382,16 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=(unsigned int)strlen(init_txt);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,init_txt,*size);return 1;
     }
+    if(anim_case==30 && !strcmp(path,"fx/tagged/stukka_boom1.efx")){
+        const char* efx="Particle\n{\n  count 2\n  life 500\n  shaders [ \"gfx/effects/smoke\" ]\n}\n";
+        *size=(unsigned int)strlen(efx);*out=malloc(*size);if(!*out)return 0;
+        memcpy(*out,efx,*size);return 1;
+    }
+    if(anim_case==30 && !strcmp(path,"xmodel/valid_model")){
+        const char* stub="OK";
+        *size=2;*out=malloc(2);if(!*out)return 0;
+        memcpy(*out,stub,2);return 1;
+    }
     if(strcmp(path,"rawgsc/maps/endpoint_fixture.gsc"))return 0;
     *size=(unsigned int)strlen(text);*out=malloc(*size);if(!*out)return 0;
     memcpy(*out,text,*size);return 1;
@@ -378,9 +407,20 @@ static void set_cvar(hxSGEngine* eng,const char* name,const char* value){
     if(!strcmp(name,"fixture_complete"))complete=atoi(value);
     if(!strcmp(name,"r_cullDist"))snprintf(cull_dist_cvar,sizeof(cull_dist_cvar),"%s",value);
 }
+static int missing_model_warn, valid_model_set, pstate_origin_ok, pstate_angles_ok;
+static int p30_player_state(hxSGEngine* eng,int client,const hxSGPlayerState* in,hxSGPlayerState* out){
+    (void)eng;(void)out;
+    if(client!=0 || !in)return 0;
+    if((in->mask & HX_PLAYER_ORIGIN) && fabsf(in->origin[0]-111.f)<.01f && fabsf(in->origin[1]-222.f)<.01f && fabsf(in->origin[2]-333.f)<.01f)
+        pstate_origin_ok=1;
+    if((in->mask & HX_PLAYER_ANGLES) && fabsf(in->angles[0]-10.f)<.01f && fabsf(in->angles[1]-90.f)<.01f)
+        pstate_angles_ok=1;
+    return 1;
+}
 static int history_lines, vector_lines;
 static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
+    if(anim_case==30 && strstr(text,"setModel missing model"))missing_model_warn=1;
     if(anim_case==17){
         if(!strcmp(text,"H A: (4912, -3695, -64)"))vector_lines|=1;
         if(!strcmp(text,"(4912, -3695, -64) end"))vector_lines|=2;
@@ -398,6 +438,9 @@ static int foley_set_model(hxSGEngine* eng,int id,const char* model){
     if(anim_case==29 && id==332 && model && !strcmp(model,"xmodel/character_foley")){
         foley_body_set=1;return 1;
     }
+    if(anim_case==30 && id==100 && model && !strcmp(model,"xmodel/valid_model")){
+        valid_model_set=1;return 1;
+    }
     return 0;
 }
 static int foley_attach(hxSGEngine* eng,int id,int op,const char* model,const char* tag){
@@ -410,6 +453,12 @@ static int foley_attach(hxSGEngine* eng,int id,int op,const char* model,const ch
 static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,int cap){
     int n=0;
     (void)eng;
+    if(anim_case==30){
+        if(!key[0]){int all[3]={340,341,342};for(int i=0;i<3 && n<cap;i++)ids[n++]=all[i];return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"beal")){if(n<cap)ids[n++]=340;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"thorne")){if(n<cap)ids[n++]=341;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"watson")){if(n<cap)ids[n++]=342;return n;}
+    }
     if(anim_case==29){
         if(!key[0]){if(n<cap)ids[n++]=332;return n;}
         if(!strcmp(key,"targetname") && !strcmp(val,"foley")){if(n<cap)ids[n++]=332;return n;}
@@ -463,6 +512,13 @@ static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,i
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==30 && id>=340 && id<=342){
+        if(!strcmp(key,"classname"))return "actor_ally_britishairborne_sten";
+        if(!strcmp(key,"targetname"))return id==340?"beal":id==341?"thorne":"watson";
+        if(!strcmp(key,"script_namenumber"))return id==340?"1":id==341?"2":"3";
+        if(!strcmp(key,"origin"))return "0 0 0";
+        return "";
+    }
     if(anim_case==29 && id==332){
         if(!strcmp(key,"classname"))return "actor_ally_airborne_officer_thompson";
         if(!strcmp(key,"targetname"))return "foley";
@@ -588,6 +644,7 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
         if(!strcmp(type,"script_model"))return 104+explosions;
         if(!strcmp(type,"script_origin") && pos[0]==200)return 103;
     }
+    if(anim_case==30 && !strcmp(type,"script_model"))return 100;
     if(anim_case==25 && !strncmp(type,"actor_",6))return 215;
     if(anim_case==23){
         if(!strcmp(type,"trigger_radius"))return 101;
@@ -858,6 +915,12 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==30){
+        particles=missing_model_warn=valid_model_set=pstate_origin_ok=pstate_angles_ok=0;
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+        imp.entity_model=foley_set_model;imp.player_state=p30_player_state;
+        imp.particle_emit=emit_particles;
+    }
     if(anim_case==29){
         foley_body_set=foley_head_attached=0;
         imp.entity_find=phase_find;imp.entity_key=brush_key;
@@ -866,7 +929,11 @@ static void run(const char* mode,int bad,int reject){
     }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==29){
+    if(anim_case==30){
+        check(complete && !errors && pstate_origin_ok && pstate_angles_ok && missing_model_warn && valid_model_set && particles>=1,
+              "v2 batch: script_namenumber string, player origin/angles write, setModel missing warn + valid set, loadfx trailing space");
+    }
+    else if(anim_case==29){
         check(complete && !errors && foley_body_set && foley_head_attached,"Foley getEye resolves TAG_EYE via setModel + attached head_foley");
     }
     else if(anim_case==27){
@@ -1019,5 +1086,6 @@ int main(void){
     anim_case=27;run("legacy",0,0);run("linked",0,0);
     anim_case=28;run("legacy",0,0);run("linked",0,0);
     anim_case=29;run("legacy",0,0);run("linked",0,0);
+    anim_case=30;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

@@ -2038,7 +2038,7 @@ static GscVal rt_get(GscRuntime *r, GscObj *o, const char *key) {
                 "script_exploder", "script_vehiclegroup", "script_startingposition",
                 "script_parachutegroup", "script_mortargroup", "script_fallback",
                 "script_fallback_group", "script_followmin", "script_followmax",
-                "script_grenades", "script_idnumber", "script_namenumber", "script_order",
+                "script_grenades", "script_idnumber", "script_order",
                 "script_dawnville_fast", "script_damage", "script_sightrange",
                 "script_scatter", "script_ignoreme", "script_fxstart", "script_fxstop",
                 "script_patroller", "script_offtime", "script_offradius", "script_autosave",

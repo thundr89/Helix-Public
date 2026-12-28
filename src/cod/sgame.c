@@ -2746,12 +2746,23 @@ static float scene_fx_number(const char *text, const char *key, float fallback) 
     return fallback;
 }
 static int scene_fx_path(const char *name, char path[256]) {
-    size_t n = strlen(name);
-    int suffix = n >= 4 && !strcmp(name + n - 4, ".efx");
-    if (strstr(name, "..") || strchr(name, ':'))
+    char clean[256];
+    size_t n;
+    int suffix;
+    if (!name) return 0;
+    while (*name && isspace((unsigned char)*name)) name++;
+    n = strlen(name);
+    while (n > 0 && isspace((unsigned char)name[n - 1])) n--;
+    if (!n || n >= 240)
         return 0;
-    return snprintf(path, 256, "%s%s%s", strncmp(name, "fx/", 3) ? "fx/" : "", name,
-                    suffix ? "" : ".efx") < 256;
+    memcpy(clean, name, n);
+    clean[n] = '\0';
+    if (strstr(clean, "..") || strchr(clean, ':'))
+        return 0;
+    suffix = n >= 4 && native_name(clean + n - 4, ".efx");
+    return snprintf(path, 256, "%s%s%s",
+                    (n >= 3 && !strncmp(clean, "fx/", 3)) ? "" : "fx/",
+                    clean, suffix ? "" : ".efx") < 256;
 }
 static void scene_fx_parse_text(CodGame *g, CodFx *fx, char *text, int rdepth) {
     char *p = text;
@@ -3715,8 +3726,19 @@ static int scene_field(void *user, int entity, const char *name, const GscNative
     if (entity <= -3) {
         int client = -3 - entity;
         hxSGPlayerView view;
-        if (value || client < 0 || client >= COD_CLIENTS || !g->imp || g->imp->api_version < 6 ||
-            !g->imp->player_view || !g->imp->player_view(g->eng, client, &view))
+        if (client < 0 || client >= COD_CLIENTS || !g->imp)
+            return -1;
+        if (value) {
+            hxSGPlayerState state = {0};
+            if (!scene_vec(value, v) || g->imp->api_version < 12 || !g->imp->player_state)
+                return -1;
+            state.mask = rotation ? HX_PLAYER_ANGLES : HX_PLAYER_ORIGIN;
+            if (rotation) memcpy(state.angles, v, sizeof(v));
+            else memcpy(state.origin, v, sizeof(v));
+            return g->imp->player_state(g->eng, client, &state, NULL) ? 1 : -1;
+        }
+        if (g->imp->api_version < 6 || !g->imp->player_view ||
+            !g->imp->player_view(g->eng, client, &view))
             return -1;
         out->kind = GSC_NATIVE_VECTOR;
         if (rotation) {
@@ -5903,6 +5925,22 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             if (imp->entity_model(g->eng, entity, lpath)) {
                 scene_trace(g, name, lpath, entity);
                 return 1;
+            }
+            if (imp->fs_read) {
+                unsigned char* raw = NULL;
+                unsigned int rsz = 0;
+                int exists = imp->fs_read(g->eng, path, &raw, &rsz);
+                if (exists) { if (imp->fs_free) imp->fs_free(g->eng, raw); }
+                else {
+                    exists = imp->fs_read(g->eng, lpath, &raw, &rsz);
+                    if (exists && imp->fs_free) imp->fs_free(g->eng, raw);
+                }
+                if (!exists) {
+                    char msg[320];
+                    snprintf(msg, sizeof(msg), "GSC SP warning: setModel missing model '%s'", path);
+                    host_error(g, msg);
+                    return 1;
+                }
             }
         }
         return -1;
