@@ -864,12 +864,16 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                                      (strstr(mat_name, "clip") != NULL &&
                                       strstr(mat_name, "monster") == NULL &&
                                       strstr(mat_name, "shot") == NULL));
+                int is_monsterclip = !is_weapclip && !is_foliage_clip && !is_trigger && !is_playerclip &&
+                                     ((cflags & 0x20000u) != 0 ||
+                                      strstr(mat_name, "clipmonster") != NULL ||
+                                      strstr(mat_name, "monsterclip") != NULL);
                 int is_ladder = strstr(mat_name, "ladder") != NULL ||
                                 (materials && brush->material_id < num_materials &&
                                  (materials[brush->material_id].flags & 0x8u) != 0);
-                int is_shotclip = !is_playerclip && !is_ladder && !is_trigger && (cflags & 0x2080u) != 0;
+                int is_shotclip = !is_playerclip && !is_monsterclip && !is_ladder && !is_trigger && (cflags & 0x2080u) != 0;
                 int is_tool = (is_weapclip ||
-                               (materials && (cflags & 0x10001u) == 0 && !is_trigger && !is_shotclip &&
+                               (materials && (cflags & 0x10001u) == 0 && !is_trigger && !is_shotclip && !is_monsterclip &&
                                 strstr(mat_name, "water") == NULL) ||
                                strstr(mat_name, "portal") != NULL ||
                                strstr(mat_name, "sky") != NULL ||
@@ -950,8 +954,8 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                         if (is_trigger) sb_append(&sb, "  contents trigger\n");
                         else if (is_ladder) sb_append(&sb, "  contents ladder\n");
                         else if (is_playerclip) sb_append(&sb, "  contents playerclip\n");
+                        else if (is_monsterclip) sb_append(&sb, "  contents monsterclip\n");
                         else if (is_shotclip) sb_append(&sb, "  contents shotclip\n");
-                        else if (is_trigger) sb_append(&sb, "  contents trigger\n");
                         else if (strstr(mat_name, "water") != NULL) sb_append(&sb, "  contents water\n");
                         else sb_append(&sb, "  contents solid\n");
                         sb_append(&sb, "}\n\n");
@@ -967,7 +971,7 @@ int bsp_to_helix(const void* data, size_t size, const char* map_name,
                                 brush_box_cap = ncap;
                             }
                         }
-                        if ((owner==0 || visible_models[owner]) && brush_box_n < brush_box_cap && !is_shotclip && !is_ladder && !is_trigger &&
+                        if ((owner==0 || visible_models[owner]) && brush_box_n < brush_box_cap && !is_shotclip && !is_monsterclip && !is_ladder && !is_trigger &&
                             strstr(mat_name, "water") == NULL) {
                             brush_boxes[brush_box_n].min[0] = min_x;
                             brush_boxes[brush_box_n].min[1] = min_y;

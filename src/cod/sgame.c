@@ -1116,6 +1116,8 @@ static float sp_dist_sq(const float* a, const float* b) {
 #include "sp_paths.inc"
 #include "sp_grenades.inc"
 
+#define SP_AI_CLIP_MASK 49 /* CONTENTS_SOLID(1) | CONTENTS_PLAYERCLIP(16) | CONTENTS_MONSTERCLIP(32) */
+
 /* Authored path nodes sit above the floor. Resolve feet before testing a
  * corridor, and size the swept hull to the actor's stance so crouched/prone
  * soldiers clear pipes/barbed wire while standing soldiers clear doorways. */
@@ -1126,7 +1128,7 @@ static int sp_walk_clear(CodGame* g, const float* a, const float* b, int stance)
     float max_dz = fminf(240.f, fmaxf(48.f, sqrtf(sp_dist_sq(a, b)) * 0.65f));
     return fabsf(a[2]-b[2]) <= max_dz && !sp_path_blocked(g,a,b,stance) &&
         !g->imp->trace(g->eng,a[0],a[1],a[2]+z_base,b[0],b[1],b[2]+z_base,
-                       -10,-10,0,10,10,box_h,17,&f,&x,&y,&z) && f>=1.f;
+                       -10,-10,0,10,10,box_h,SP_AI_CLIP_MASK,&f,&x,&y,&z) && f>=1.f;
 }
 
 /* Search the local room/courtyard/house path graph. Recheck edges against live doors
@@ -1367,28 +1369,16 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                 float box_h  = (a->stance == 2) ? 16.f : (a->stance == 1) ? 28.f : 40.f;
                 int start_solid = g->imp->trace(
                     g->eng, cur[0], cur[1], cur[2] + z_base, next_x, next_y, cur[2] + z_base,
-                    -10.f, -10.f, 0.f, 10.f, 10.f, box_h, 17, &hf, &hnx, &hny, &hnz);
+                    -10.f, -10.f, 0.f, 10.f, 10.f, box_h, SP_AI_CLIP_MASK, &hf, &hnx, &hny, &hnz);
                 if (start_solid || (isfinite(hf) && hf < 1.f)) {
-                    /* Distinguish outdoor low stone walls/fences (clear at +52u AND +84u)
-                     * from indoor windows (which have a lintel/ceiling above +52u). */
-                    float of = 1.f, onx = 0.f, ony = 0.f, onz = 0.f;
-                    float cf = 1.f, cnx = 0.f, cny = 0.f, cnz = 0.f;
-                    int over_solid = (a->stance <= 1) ? g->imp->trace(
-                        g->eng, cur[0], cur[1], cur[2] + 52.f, next_x, next_y, cur[2] + 52.f,
-                        -14.f, -14.f, 0.f, 14.f, 14.f, 36.f, 17, &of, &onx, &ony, &onz) : 1;
-                    int ceil_solid = (!over_solid && isfinite(of) && of >= 1.f) ? g->imp->trace(
-                        g->eng, cur[0], cur[1], cur[2] + 84.f, next_x, next_y, cur[2] + 84.f,
-                        -12.f, -12.f, 0.f, 12.f, 12.f, 24.f, 17, &cf, &cnx, &cny, &cnz) : 1;
-                    if (!over_solid && !ceil_solid && isfinite(of) && of >= 1.f && isfinite(cf) && cf >= 1.f) {
-                        /* Outdoor low wall/fence: allow vaulting over without stopping behind it. */
-                        cur[2] += 12.f;
-                    } else if (a->stance == 0 && sp_walk_clear(g, cur, candidate, 1)) {
+                    if (a->stance == 0 && sp_walk_clear(g, cur, candidate, 1)) {
                         /* Overhead barrier (pipe/fence rail): duck under it automatically. */
                         a->stance = 1;
                         a->speed = sp_actor_speed_for_stance(1);
                         sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(1, 1));
                     } else {
-                        /* Blocked by a full-height wall/solid brush: attempt wall slide, otherwise stop. */
+                        /* Blocked by a wall/solid/monsterclip brush: attempt wall slide, otherwise reroute.
+                         * Never auto-vault outdoor walls without an explicit node_negotiation_begin. */
                         float mvx = next_x - cur[0], mvy = next_y - cur[1];
                         float dot = mvx * hnx + mvy * hny;
                         float slx = cur[0] + (mvx - dot * hnx);
@@ -1398,7 +1388,7 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                         if (!start_solid && (slx - cur[0]) * (slx - cur[0]) + (sly - cur[1]) * (sly - cur[1]) > 0.04f) {
                             slide_solid = g->imp->trace(
                                 g->eng, cur[0], cur[1], cur[2] + z_base, slx, sly, cur[2] + z_base,
-                                -10.f, -10.f, 0.f, 10.f, 10.f, box_h, 17, &sf, &snx, &sny, &snz);
+                                -10.f, -10.f, 0.f, 10.f, 10.f, box_h, SP_AI_CLIP_MASK, &sf, &snx, &sny, &snz);
                         }
                         if (!slide_solid && isfinite(sf) && sf >= 0.5f) {
                             next_x = cur[0] + (slx - cur[0]) * sf;
@@ -1727,13 +1717,13 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                 sx = (sx / d) * push;
                 sy = (sy / d) * push;
                 if (!g->imp->trace(g->eng, pb[0], pb[1], pb[2] + 18.f, pb[0] + sx, pb[1] + sy, pb[2] + 18.f,
-                                   -10.f, -10.f, 0.f, 10.f, 10.f, 44.f, 17, &f, &nx, &ny, &nz) && f >= 1.f) {
+                                   -10.f, -10.f, 0.f, 10.f, 10.f, 44.f, SP_AI_CLIP_MASK, &f, &nx, &ny, &nz) && f >= 1.f) {
                     pb[0] += sx; pb[1] += sy;
                     g->imp->entity_transform(g->eng, b->entity, pb, ab, NULL, NULL);
                 }
                 f = 1.f;
                 if (!g->imp->trace(g->eng, pa[0], pa[1], pa[2] + 18.f, pa[0] - sx, pa[1] - sy, pa[2] + 18.f,
-                                   -10.f, -10.f, 0.f, 10.f, 10.f, 44.f, 17, &f, &nx, &ny, &nz) && f >= 1.f) {
+                                   -10.f, -10.f, 0.f, 10.f, 10.f, 44.f, SP_AI_CLIP_MASK, &f, &nx, &ny, &nz) && f >= 1.f) {
                     pa[0] -= sx; pa[1] -= sy;
                     g->imp->entity_transform(g->eng, a->entity, pa, aa, NULL, NULL);
                 }
