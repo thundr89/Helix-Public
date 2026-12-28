@@ -9,7 +9,19 @@ extern hxServerGame* helix_sgame_create(void);
 static int failures, errors, complete, writes, reject_update, invalid_fixture;
 static const char* profile;
 static int anim_case, played, wrong, removed, particles, explosions, dropped;
-static int cinematics, reverbs, velocities, light_locks;
+static int cinematics, reverbs, velocities, light_locks, ammo_reads, ammo_writes;
+static const char* mock_weapon_name(hxSGEngine* eng,int client,int slot){
+    (void)eng;
+    return (client==0 && slot==0) ? "m1carbine" : "";
+}
+static int mock_player_weapon(hxSGEngine* eng,int client,int op,int slot,const char* name,int value){
+    (void)eng;(void)name;(void)value;
+    if(client!=0 || slot!=0)return 0;
+    if(op==HX_WEAPON_GET_CLIP){++ammo_reads;return 15;}
+    if(op==HX_WEAPON_GET_STOCK){++ammo_reads;return 60;}
+    if(op==HX_WEAPON_SET_CLIP || op==HX_WEAPON_SET_STOCK){++ammo_writes;return 0;}
+    return 0;
+}
 static char cull_dist_cvar[32];
 static int sc_play_cinematic(void* ctx,const char* path){
     (void)ctx;
@@ -109,6 +121,14 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==14)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));"
+        "f=level.player getFractionMaxAmmo(\"m1carbine\");"
+        "if(f<0.9)return;"
+        "n=spawn(\"script_origin\",(80,0,0));"
+        "e setGoalNode(n);"
+        "if(e getStance()!=\"crouch\")return;"
+        "setcvar(\"fixture_complete\",1);}";
     if(anim_case==13)text=
         "main(){e=spawn(\"script_origin\",(0,0,0));"
         "setCullDist(7200);cinematic(\"cod_end.roq\");"
@@ -242,11 +262,18 @@ static void log_message(hxSGEngine* eng,const char* text){
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==14 && id==105){
+        if(!strcmp(key,"classname"))return "node_pathnode";
+        if(!strcmp(key,"spawnflags"))return "4";
+        if(!strcmp(key,"origin"))return "80 0 0";
+        return "";
+    }
     return id==100 && !strcmp(key,"model")?"*11":"";
 }
 static int spawn(hxSGEngine* eng,const char* type,const float* pos){
     (void)eng;
     if(anim_case==7 && !strcmp(type,"misc_turret") && pos[0]==11 && pos[1]==22 && pos[2]==33)return 101;
+    if(anim_case==14 && !strcmp(type,"script_origin") && pos[0]==80)return 105;
     if(anim_case==12){
         if(!strcmp(type,"weapon_mp40")){++dropped;return 102;}
         if(!strcmp(type,"script_model"))return 104+explosions;
@@ -256,6 +283,11 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
 }
 static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,float* out_pos,float* out_ang){
     (void)eng;
+    if(anim_case==14 && id==105){
+        if(out_pos){out_pos[0]=80;out_pos[1]=0;out_pos[2]=0;}
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
+        return 1;
+    }
     if(anim_case==12 && id==103){
         if(out_pos){out_pos[0]=200;out_pos[1]=0;out_pos[2]=0;}
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
@@ -375,6 +407,12 @@ static void run(const char* mode,int bad,int reject){
     if(anim_case==11){
         particles=rays=0;imp.particle_emit=emit_particles;imp.trace_query=query_ray;
     }
+    if(anim_case==14){
+        ammo_reads=ammo_writes=0;
+        imp.player_weapon_name=mock_weapon_name;
+        imp.player_weapon=mock_player_weapon;
+        imp.entity_key=brush_key;
+    }
     if(anim_case==13){
         cinematics=reverbs=velocities=light_locks=0;
         cull_dist_cvar[0]=0;
@@ -398,7 +436,10 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_remove=remove_entity;played=wrong=removed=0;}
     check(game!=NULL,"SP module factory");if(!game)return;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==13){
+    if(anim_case==14){
+        check(complete && !errors && ammo_reads==2 && ammo_writes==0,"non-destructive getFractionMaxAmmo and DONT_STAND pathnode crouch");
+    }
+    else if(anim_case==13){
         check(complete && !errors && cinematics==1 && reverbs==1 && velocities==1 && light_locks==1 &&
               !strcmp(cull_dist_cvar,"7200"),"scene control SDK services and r_cullDist");
     }
@@ -480,5 +521,6 @@ int main(void){
     anim_case=11;run("legacy",0,0);run("linked",0,0);
     anim_case=12;run("legacy",0,0);run("linked",0,0);
     anim_case=13;run("legacy",0,0);run("linked",0,0);
+    anim_case=14;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

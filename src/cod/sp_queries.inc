@@ -79,6 +79,8 @@ static int sp_script_shot(CodGame *g, int id, const GscNativeValue *args, int ar
     int aimed = 0;
     if (!actor || actor->dead || argc > 2 || !imp->trace_query ||
         (argc && (!presentation_number(args,&multiplier) || multiplier < 0))) return -1;
+    if (!actor->has_weapon && !sp_actor_is_on_turret(g, id) && !sp_ent_link_find(g, id))
+        sp_actor_attach_weapon(g, actor, actor->classname);
     if (argc == 2) {
         if (!scene_vec(args+1,end)) return -1;
         aimed = 1;

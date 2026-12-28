@@ -932,6 +932,21 @@ static void sp_actor_mount_turret(CodGame* g, int actor_ent, int turret_ent, int
         if (g->imp->api_version >= 23 && g->imp->entity_tag_transform &&
             g->imp->entity_tag_transform(g->eng, turret_ent, "tag_player", tag_pos, tag_ang)) {
             memcpy(gpos, tag_pos, sizeof(gpos));
+            /* Global CoD1 alignment: tag_player sits at stock/chest height while
+             * actor origin is at feet. Ground the gunner below tag_player. */
+            if (g->imp->trace) {
+                float gf = 1.f, gnx = 0.f, gny = 0.f, gnz = 0.f;
+                int gsolid = g->imp->trace(g->eng, gpos[0], gpos[1], gpos[2],
+                                           gpos[0], gpos[1], gpos[2] - 72.f,
+                                           -10.f, -10.f, 0.f, 10.f, 10.f, 8.f,
+                                           1, &gf, &gnx, &gny, &gnz);
+                if (!gsolid && isfinite(gf) && gf < 1.f && gnz >= 0.55f)
+                    gpos[2] = gpos[2] - 72.f * gf + 0.125f;
+                else
+                    gpos[2] -= 44.f;
+            } else {
+                gpos[2] -= 44.f;
+            }
             have_tag = 1;
         }
         if (!have_tag) {
@@ -1003,36 +1018,43 @@ static void sp_actors_init(CodGame* g) {
     for (i = 0; i < n; ++i) {
         const char* cls = host_key(g, ids[i], "classname");
         const char* sf;
-        if (cls && strncmp(cls, "node_", 5) == 0 && g->path_count < 4096) {
-            /* CoD1 cod.def (#36-52): DONT_LINK (spawnflags bit 0) excludes a node from navigation,
-             * except negotiation_begin/end which are always part of navigation. */
-            int is_neg = (native_name(cls, "node_negotiation_begin") || native_name(cls, "node_negotiation_end"));
-            int dont_link = (!is_neg && (atoi(host_key(g, ids[i], "spawnflags")) & 1));
-            if (!dont_link) {
-                float* p = g->path_points[g->path_count];
-                if (sscanf(host_key(g, ids[i], "origin"), "%f %f %f", p, p+1, p+2)==3 &&
-                    isfinite(p[0]) && isfinite(p[1]) && isfinite(p[2])) ++g->path_count;
+        if (cls && strncmp(cls, "node_", 5) == 0) {
+            /* Global CoD1/idTech3 convention: drop all node_* origins onto the
+             * floor (+0.125u DIST_EPSILON) so runtime node.origin matches retail. */
+            float npos[3] = {0, 0, 0};
+            int have_pos = 0;
+            if (g->imp && g->imp->entity_transform &&
+                g->imp->entity_transform(g->eng, ids[i], NULL, NULL, npos, NULL)) {
+                have_pos = 1;
+            } else if (sscanf(host_key(g, ids[i], "origin"), "%f %f %f", npos, npos + 1, npos + 2) == 3 &&
+                       isfinite(npos[0]) && isfinite(npos[1]) && isfinite(npos[2])) {
+                have_pos = 1;
             }
-            if (!native_name(cls, "node_scripted")) continue;
-        }
-        CodActor* a;
-        if (!cls) continue;
-        /* CoD1 SP_node drops open-air node_scripted origins slightly above terrain (<= 32u) onto
-         * the ground so both scripted actors and companion rigs (e.g. piss_sequence_gunpose) align. */
-        if (native_name(cls, "node_scripted") && g->imp && g->imp->trace && g->imp->entity_transform) {
-            float npos[3] = {0, 0, 0}, gf = 1.f, gnx = 0.f, gny = 0.f, gnz = 0.f;
-            if (g->imp->entity_transform(g->eng, ids[i], NULL, NULL, npos, NULL)) {
+            if (have_pos && g->imp && g->imp->trace && g->imp->entity_transform) {
+                float gf = 1.f, gnx = 0.f, gny = 0.f, gnz = 0.f;
                 int gsolid = g->imp->trace(g->eng, npos[0], npos[1], npos[2] + 8.f,
-                                           npos[0], npos[1], npos[2] - 32.f,
+                                           npos[0], npos[1], npos[2] - 96.f,
                                            0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
                                            1, &gf, &gnx, &gny, &gnz);
-                if (!gsolid && isfinite(gf) && gf > 0.205f && gf < 1.f && gnz >= 0.7f) {
-                    npos[2] = (npos[2] + 8.f) + (-40.f) * gf;
+                if (!gsolid && isfinite(gf) && gf < 1.f && gnz >= 0.55f) {
+                    npos[2] = (npos[2] + 8.f) - 104.f * gf + 0.125f;
                     g->imp->entity_transform(g->eng, ids[i], npos, NULL, NULL, NULL);
+                }
+            }
+            /* CoD1 cod.def (#36-52): DONT_LINK (spawnflags bit 0) excludes a node from navigation,
+             * except negotiation_begin/end which are always part of navigation. */
+            if (g->path_count < 4096) {
+                int is_neg = (native_name(cls, "node_negotiation_begin") || native_name(cls, "node_negotiation_end"));
+                int dont_link = (!is_neg && (atoi(host_key(g, ids[i], "spawnflags")) & 1));
+                if (!dont_link && have_pos) {
+                    memcpy(g->path_points[g->path_count], npos, sizeof(npos));
+                    ++g->path_count;
                 }
             }
             continue;
         }
+        CodActor* a;
+        if (!cls) continue;
         if (strncmp(cls, "actor_", 6) != 0) continue;
         sf = host_key(g, ids[i], "spawnflags");
         if (sf && (atoi(sf) & 1)) {
@@ -1327,7 +1349,7 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                      * from indoor windows (which have a lintel/ceiling above +52u). */
                     float of = 1.f, onx = 0.f, ony = 0.f, onz = 0.f;
                     float cf = 1.f, cnx = 0.f, cny = 0.f, cnz = 0.f;
-                    int over_solid = (a->stance == 0) ? g->imp->trace(
+                    int over_solid = (a->stance <= 1) ? g->imp->trace(
                         g->eng, cur[0], cur[1], cur[2] + 52.f, next_x, next_y, cur[2] + 52.f,
                         -14.f, -14.f, 0.f, 14.f, 14.f, 36.f, 17, &of, &onx, &ony, &onz) : 1;
                     int ceil_solid = (!over_solid && isfinite(of) && of >= 1.f) ? g->imp->trace(
@@ -1336,6 +1358,16 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                     if (!over_solid && !ceil_solid && isfinite(of) && of >= 1.f && isfinite(cf) && cf >= 1.f) {
                         /* Outdoor low wall/fence: allow vaulting over without stopping behind it. */
                         cur[2] += 12.f;
+                    } else if (a->stance == 0 && sp_walk_clear(g, cur, candidate, 1)) {
+                        /* Overhead barrier (pipe/fence rail): duck under it automatically. */
+                        a->stance = 1;
+                        a->speed = sp_actor_speed_for_stance(1);
+                        sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(1, 1));
+                    } else if (a->stance <= 1 && sp_walk_clear(g, cur, candidate, 2)) {
+                        /* Low barbed wire / crawlspace: go prone automatically. */
+                        a->stance = 2;
+                        a->speed = sp_actor_speed_for_stance(2);
+                        sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(2, 1));
                     } else {
                         /* Blocked by a full-height wall/solid brush: attempt wall slide, otherwise stop. */
                         float mvx = next_x - cur[0], mvy = next_y - cur[1];
@@ -2093,6 +2125,20 @@ static void placed_weapons(CodGame* g,int prepare) {
             slot=g->placed_count++;g->placed[slot].id=ids[i];g->placed[slot].visible=-1;g->placed[slot].picked=0;
             snprintf(g->placed[slot].weapon,sizeof(g->placed[slot].weapon),"%s",host_key(g,ids[i],"weapon"));
             {const char* ro=host_key(g,ids[i],"origin");g->placed[slot].origin[0]=g->placed[slot].origin[1]=g->placed[slot].origin[2]=0;if(ro)sscanf(ro,"%f %f %f",&g->placed[slot].origin[0],&g->placed[slot].origin[1],&g->placed[slot].origin[2]);}
+            if (is_sp_weap && !(atoi(host_key(g, ids[i], "spawnflags")) & 1) &&
+                g->imp && g->imp->trace && g->imp->entity_transform) {
+                float wpos[3], wf = 1.f, wnx = 0.f, wny = 0.f, wnz = 0.f;
+                memcpy(wpos, g->placed[slot].origin, sizeof(wpos));
+                if (!g->imp->trace(g->eng, wpos[0], wpos[1], wpos[2] + 4.f,
+                                   wpos[0], wpos[1], wpos[2] - 64.f,
+                                   -4.f, -4.f, 0.f, 4.f, 4.f, 4.f,
+                                   1, &wf, &wnx, &wny, &wnz) &&
+                    isfinite(wf) && wf < 1.f && wnz >= 0.55f) {
+                    wpos[2] = (wpos[2] + 4.f) - 68.f * wf + 0.125f;
+                    memcpy(g->placed[slot].origin, wpos, sizeof(wpos));
+                    g->imp->entity_transform(g->eng, ids[i], wpos, NULL, NULL, NULL);
+                }
+            }
             if(is_mp_weap)snprintf(g->placed[slot].allow,96,"scr_allow_%s",cls+9);
             else g->placed[slot].allow[0]='\0';
             on_precache(g,GSC_PC_MODEL,host_key(g,ids[i],"model"));
@@ -4523,8 +4569,8 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             for (slot = 0; slot < 4; ++slot) {
                 const char* wn = imp->player_weapon_name(g->eng, cid, slot);
                 if (wn && native_name(wn, args[0].text)) {
-                    int clip = imp->player_weapon(g->eng, cid, 5, slot, NULL, 0);
-                    int reserve = imp->player_weapon(g->eng, cid, 7, slot, NULL, 0);
+                    int clip = imp->player_weapon(g->eng, cid, HX_WEAPON_GET_CLIP, slot, NULL, 0);
+                    int reserve = imp->player_weapon(g->eng, cid, HX_WEAPON_GET_STOCK, slot, NULL, 0);
                     int total = (clip > 0 ? clip : 0) + (reserve > 0 ? reserve : 0);
                     if (total <= 0) out->number = 0.0;
                     else if (slot == 3) out->number = (total >= 4) ? 1.0 : (double)total / 4.0;
@@ -5124,6 +5170,24 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                 if (ra && sscanf(ra, "%f %f %f", &ap, &ay, &ar) >= 2) {
                     a->goal_yaw = ay;
                     a->has_goal_yaw = 1;
+                }
+                /* Honor CoD1 node_pathnode spawnflags (docs/cod.def:378):
+                 * bit 2 (4) = DONT_STAND, bit 3 (8) = DONT_CROUCH, bit 4 (16) = DONT_PRONE. */
+                if (strncmp(gcls, "node_", 5) == 0) {
+                    int nsf = atoi(host_key(g, goal_tid, "spawnflags"));
+                    int dont_stand = (nsf & 4) || strstr(gcls, "crouch") != NULL;
+                    int dont_crouch = (nsf & 8) != 0;
+                    int dont_prone = (nsf & 16) != 0;
+                    if (dont_stand && a->stance == 0) {
+                        a->stance = !dont_crouch ? 1 : !dont_prone ? 2 : 1;
+                        a->speed = sp_actor_speed_for_stance(a->stance);
+                    } else if (dont_crouch && a->stance == 1) {
+                        a->stance = !dont_stand ? 0 : !dont_prone ? 2 : 0;
+                        a->speed = sp_actor_speed_for_stance(a->stance);
+                    } else if (dont_prone && a->stance == 2) {
+                        a->stance = !dont_crouch ? 1 : !dont_stand ? 0 : 1;
+                        a->speed = sp_actor_speed_for_stance(a->stance);
+                    }
                 }
                 /* Stand up when approaching a wall_dive vault node after leaving a crouched pipe. */
                 if (native_name(gcls, "node_negotiation_begin") && gascr && native_name(gascr, "wall_dive")) {
@@ -6041,6 +6105,11 @@ hxSGImports* imp=g->imp;
                 sp_ent_link_set_ex(g, entity, args[0].integer, tag, has_off ? off : NULL, has_aoff ? aoff : NULL);
             } else if (detach) {
                 sp_ent_link_clear(g, entity);
+                {
+                    CodActor* a = actor_find(g, entity);
+                    if (a && !a->dead && !a->has_weapon && !sp_actor_is_on_turret(g, entity))
+                        sp_actor_attach_weapon(g, a, a->classname);
+                }
             }
             return 1;
         }
