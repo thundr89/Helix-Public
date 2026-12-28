@@ -2028,19 +2028,36 @@ static GscVal rt_get(GscRuntime *r, GscObj *o, const char *key) {
          * while preserving string identifiers such as script_chain / script_killchain. */
         if (s && *s) {
             static const char *const int_keys[] = {
-                "spawnflags", "count", "health", "script_health", "script_startinghealth",
-                "script_min_friendlies", "script_requires_player", "script_moveoverride",
-                "script_forcegoal", "script_seekgoal", "script_playerseek", "script_delete",
+                "spawnflags", "count", "health", "script_health", "script_health_easy",
+                "script_startinghealth", "script_min_friendlies", "script_requires_player",
+                "script_moveoverride", "script_forcegoal", "script_seekgoal",
+                "script_playerseek", "script_delayed_playerseek", "script_delete",
                 "script_killspawner", "script_increment", "script_start", "script_group",
-                "script_mg42auto", "script_timer", "dontdropweapon", "export", "dmg"
+                "script_mg42", "script_mg42auto", "script_usemg42", "script_turret",
+                "script_timer", "dontdropweapon", "dontdrawoncompass", "export", "dmg",
+                "script_exploder", "script_vehiclegroup", "script_startingposition",
+                "script_parachutegroup", "script_mortargroup", "script_fallback",
+                "script_fallback_group", "script_followmin", "script_followmax",
+                "script_grenades", "script_idnumber", "script_namenumber", "script_order",
+                "script_dawnville_fast", "script_damage", "script_sightrange",
+                "script_scatter", "script_ignoreme", "script_fxstart", "script_fxstop",
+                "script_patroller", "script_offtime", "script_offradius", "script_autosave",
+                "script_balcony", "script_plane", "script_explode", "script_speed",
+                "script_noDeathMessage", "script_pacifist", "script_fixbasepose",
+                "script_linked", "script_hillgroup", "goalradius",
+                "leftarc", "rightarc", "toparc", "bottomarc",
+                "maxrange", "maxsightdistsqrd", "script_minradius"
             };
             static const char *const float_keys[] = {
                 "delay", "wait", "radius", "height", "speed", "accuracy",
                 "script_delay", "script_delay_min", "script_delay_max",
                 "script_additive_delay", "script_prespawn_delay",
                 "script_burst_min", "script_burst_max", "script_goalradius",
-                "script_accuracy", "script_wait", "script_wait_min",
-                "script_wait_max", "script_waittill_delay", "script_radius"
+                "script_accuracy", "script_accuracyStationaryMod", "script_suppression",
+                "script_wait", "script_wait_min", "script_wait_max",
+                "script_waittill_delay", "script_radius",
+                "script_firefxdelay", "script_firefxtimeout", "script_fxdelay",
+                "convergencetime"
             };
             size_t ki;
             for (ki = 0; ki < sizeof(int_keys) / sizeof(int_keys[0]); ++ki) {
@@ -2065,6 +2082,11 @@ static GscVal rt_get(GscRuntime *r, GscObj *o, const char *key) {
                 }
             }
             return rt_string(r, s);
+        } else if (name_equal(key, "count")) {
+            const char *cls = r->host.entity_key(r->host.user, o->entity_id, "classname");
+            const char *sf = r->host.entity_key(r->host.user, o->entity_id, "spawnflags");
+            if (cls && !strncmp(cls, "actor_", 6) && sf && (atoi(sf) & 1))
+                return make_int(1);
         }
     }
     return make_undef();
@@ -2118,6 +2140,11 @@ static int rt_invoke_native(GscRuntime* r,const char* name,const GscNativeBindin
         }
         else if(v.kind==V_VECTOR){in[i].kind=GSC_NATIVE_VECTOR;memcpy(in[i].vector,v.vector,sizeof(v.vector));}
         else if(rt_id(v,&in[i].integer))in[i].kind=GSC_NATIVE_ENTITY;
+        else if(v.kind==V_OBJECT && v.p && ((GscObj*)v.p)->deleted)in[i].kind=GSC_NATIVE_UNDEFINED;
+        else if(!receiver && v.kind==V_OBJECT &&
+                (name_equal(name,"isAlive") || name_equal(name,"isPlayer") ||
+                 name_equal(name,"isSentient") || name_equal(name,"isAI")))
+            in[i].kind=GSC_NATIVE_UNDEFINED;
         else if(v.kind!=V_UNDEF)return -1;
     }
     status=binding?binding->call(binding->user,receiver,entity,in,argc,&result):

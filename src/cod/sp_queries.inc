@@ -345,6 +345,36 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         return sc->set_player_velocity(sc->context, client, start) ? 1 : -1;
     }
 #endif
+    if (native_name(name, "getNormalHealth")) {
+        CodActor *actor = id >= 0 ? actor_find(g, id) : NULL;
+        int cid = id <= -3 ? -3 - id : -1;
+        GscArgument max, hp_val;
+        double maximum = 100.0;
+        if (argc) return -1;
+        if (gsc_runtime_get_entity_value(g->runtime,id,"maxhealth",NULL,&max)) {
+            if (max.kind == GSC_NATIVE_INT && max.integer > 0) maximum = max.integer;
+            if (max.kind == GSC_NATIVE_FLOAT && max.number > 0) maximum = max.number;
+        }
+        if (actor) {
+            out->kind = GSC_NATIVE_FLOAT;
+            out->number = actor->dead ? 0 : fmin(1.0, fmax(0.0, actor->health/maximum));
+            return 1;
+        }
+        if (cid >= 0 && cid < COD_CLIENTS) {
+            double hp = maximum;
+            hxSGPlayerView view;
+            if (gsc_runtime_get_entity_value(g->runtime,id,"health",NULL,&hp_val) &&
+                (hp_val.kind == GSC_NATIVE_INT || hp_val.kind == GSC_NATIVE_FLOAT)) {
+                hp = hp_val.kind == GSC_NATIVE_FLOAT ? hp_val.number : (double)hp_val.integer;
+            } else if (imp->api_version >= 6 && imp->player_view && imp->player_view(g->eng, cid, &view)) {
+                hp = view.health;
+            }
+            out->kind = GSC_NATIVE_FLOAT;
+            out->number = fmin(1.0, fmax(0.0, hp/maximum));
+            return 1;
+        }
+        return -1;
+    }
     if (id < 0) return 0;
     if (native_name(name,"animMode")) {
         GscArgument mode = {0};
@@ -509,17 +539,234 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         if (argc || imp->api_version < 11 || !imp->entity_loop_sound) return -1;
         return imp->entity_loop_sound(g->eng, id, NULL) ? 1 : -1;
     }
-    if (native_name(name, "getNormalHealth")) {
+    if (native_name(name, "setSpawnerTeam")) {
+        GscArgument tval = {0};
         CodActor *actor = actor_find(g, id);
-        GscArgument max;
-        double maximum = 100;
-        if (argc || !actor) return -1;
-        if (gsc_runtime_get_entity_value(g->runtime,id,"maxhealth",NULL,&max)) {
-            if (max.kind == GSC_NATIVE_INT && max.integer > 0) maximum = max.integer;
-            if (max.kind == GSC_NATIVE_FLOAT && max.number > 0) maximum = max.number;
+        if (argc != 1 || args[0].kind != GSC_NATIVE_STRING) return -1;
+        tval.kind = GSC_NATIVE_STRING;
+        tval.text = args[0].text;
+        gsc_runtime_set_entity_value(g->runtime, id, "team", NULL, &tval);
+        gsc_runtime_set_entity_value(g->runtime, id, "@spawnerTeam", NULL, &tval);
+        if (actor) {
+            if (native_name(args[0].text, "allies")) actor->team = 1;
+            else if (native_name(args[0].text, "axis")) actor->team = 2;
+            else actor->team = 0;
         }
+        return 1;
+    }
+    if (native_name(name, "traverseMode")) {
+        GscArgument mval = {0};
+        CodActor *actor = actor_find_or_add(g, id);
+        int mode = 0;
+        if (argc != 1 || args[0].kind != GSC_NATIVE_STRING || !actor) return -1;
+        if (native_name(args[0].text, "gravity")) mode = 0;
+        else if (native_name(args[0].text, "nogravity")) mode = 1;
+        else if (native_name(args[0].text, "noclip")) mode = 2;
+        else return -1;
+        actor->traverse_mode = mode;
+        mval.kind = GSC_NATIVE_INT;
+        mval.integer = mode;
+        gsc_runtime_set_entity_value(g->runtime, id, "@traverseMode", NULL, &mval);
+        return 1;
+    }
+    if (native_name(name, "setTurretAnim")) {
+        GscArgument aval = {0};
+        if (argc != 1 || (args[0].kind != GSC_NATIVE_ANIMATION && args[0].kind != GSC_NATIVE_STRING)) return -1;
+        aval.kind = GSC_NATIVE_STRING;
+        aval.text = args[0].text;
+        gsc_runtime_set_entity_value(g->runtime, id, "@turretAnim", NULL, &aval);
+        if (args[0].text[0] && imp->api_version >= 15 && imp->entity_animation) {
+            char apath[192];
+            hxSGAnimation cmd = {0};
+            snprintf(apath, sizeof(apath), "cod/animations/%s.hxa", args[0].text);
+            cmd.clips[0] = apath;
+            cmd.rates[0] = 1.f;
+            imp->entity_animation(g->eng, id, &cmd);
+        }
+        return 1;
+    }
+    if (native_name(name, "getTurret")) {
+        if (argc) return -1;
+        out->kind = GSC_NATIVE_UNDEFINED;
+        for (int i = 0; i < 16; ++i) {
+            if (g->sp_turrets[i].active && g->sp_turrets[i].gunner == id && g->sp_turrets[i].entity >= 0) {
+                out->kind = GSC_NATIVE_ENTITY;
+                out->integer = g->sp_turrets[i].entity;
+                break;
+            }
+        }
+        return 1;
+    }
+    if (native_name(name, "getNegotiationEndPos")) {
+        CodActor *actor = actor_find(g, id);
+        float pos[3] = {0, 0, 0};
+        if (argc) return -1;
+        if (actor && actor->has_goal) {
+            memcpy(pos, actor->goal_pos, sizeof(pos));
+        } else if (imp->entity_transform) {
+            imp->entity_transform(g->eng, id, NULL, NULL, pos, NULL);
+        }
+        out->kind = GSC_NATIVE_VECTOR;
+        out->vector[0] = pos[0]; out->vector[1] = pos[1]; out->vector[2] = pos[2];
+        return 1;
+    }
+    if (native_name(name, "stopUseAnimTree")) {
+        GscArgument empty = {0};
+        CodActor *actor = actor_find(g, id);
+        if (argc) return -1;
+        if (actor) actor->anim_tree[0] = '\0';
+        empty.kind = GSC_NATIVE_STRING;
+        empty.text = "";
+        gsc_runtime_set_entity_value(g->runtime, id, "@animTree", NULL, &empty);
+        if (imp->api_version >= 15 && imp->entity_animation)
+            imp->entity_animation(g->eng, id, NULL);
+        return 1;
+    }
+    if (native_name(name, "beginPrediction") || native_name(name, "endPrediction")) {
+        GscArgument f = {0}, zero = {0}, none = {0};
+        int begin = native_name(name, "beginPrediction");
+        if (argc) return -1;
+        f.kind = GSC_NATIVE_INT; f.integer = begin ? 1 : 0;
+        gsc_runtime_set_entity_value(g->runtime, id, "@predActive", NULL, &f);
+        if (begin) {
+            zero.kind = GSC_NATIVE_INT; zero.integer = 0;
+            none.kind = GSC_NATIVE_STRING; none.text = "none";
+            gsc_runtime_set_entity_value(g->runtime, id, "@predDeflected", NULL, &zero);
+            gsc_runtime_set_entity_value(g->runtime, id, "@predHitType", NULL, &none);
+            zero.kind = GSC_NATIVE_FLOAT; zero.number = 0.0;
+            gsc_runtime_set_entity_value(g->runtime, id, "@predHitYaw", NULL, &zero);
+        }
+        return 1;
+    }
+    if (native_name(name, "predictAnim")) {
+        GscArgument defl = {0}, htype = {0}, hyaw = {0};
+        float pos[3] = {0, 0, 0}, ang[3] = {0, 0, 0}, dst[3];
+        if (argc != 1 || (args[0].kind != GSC_NATIVE_ANIMATION && args[0].kind != GSC_NATIVE_STRING)) return -1;
+        defl.kind = GSC_NATIVE_INT; defl.integer = 0;
+        htype.kind = GSC_NATIVE_STRING; htype.text = "none";
+        hyaw.kind = GSC_NATIVE_FLOAT; hyaw.number = 0.0;
+        if (imp->entity_transform && imp->trace_query &&
+            imp->entity_transform(g->eng, id, NULL, NULL, pos, ang)) {
+            float rad = ang[1] * 0.01745329252f;
+            float zero3[3] = {0, 0, 0};
+            hxSGTrace hit = {0};
+            pos[2] += 18.f;
+            dst[0] = pos[0] + 48.f * cosf(rad);
+            dst[1] = pos[1] + 48.f * sinf(rad);
+            dst[2] = pos[2];
+            if (imp->trace_query(g->eng, pos, dst, zero3, zero3, 19, id, &hit) && hit.fraction < 1.f) {
+                defl.integer = 1;
+                htype.text = hit.entity >= 0 ? "entity" : "world";
+                hyaw.number = ang[1];
+            }
+        }
+        gsc_runtime_set_entity_value(g->runtime, id, "@predDeflected", NULL, &defl);
+        gsc_runtime_set_entity_value(g->runtime, id, "@predHitType", NULL, &htype);
+        gsc_runtime_set_entity_value(g->runtime, id, "@predHitYaw", NULL, &hyaw);
+        return 1;
+    }
+    if (native_name(name, "predictOriginAndAngles")) {
+        if (argc) return -1;
+        return 1;
+    }
+    if (native_name(name, "isDeflected")) {
+        GscArgument v = {0};
+        if (argc) return -1;
+        out->kind = GSC_NATIVE_INT;
+        out->integer = (gsc_runtime_get_entity_value(g->runtime, id, "@predDeflected", NULL, &v) &&
+                        v.kind == GSC_NATIVE_INT && v.integer) ? 1 : 0;
+        return 1;
+    }
+    if (native_name(name, "getHitEntType")) {
+        GscArgument v = {0};
+        if (argc) return -1;
+        out->kind = GSC_NATIVE_STRING;
+        out->text = (gsc_runtime_get_entity_value(g->runtime, id, "@predHitType", NULL, &v) &&
+                     v.kind == GSC_NATIVE_STRING && v.text) ? v.text : "none";
+        return 1;
+    }
+    if (native_name(name, "getHitYaw")) {
+        GscArgument v = {0};
+        if (argc) return -1;
         out->kind = GSC_NATIVE_FLOAT;
-        out->number = actor->dead ? 0 : fmin(1.0, fmax(0.0, actor->health/maximum));
+        out->number = (gsc_runtime_get_entity_value(g->runtime, id, "@predHitYaw", NULL, &v) &&
+                       v.kind == GSC_NATIVE_FLOAT) ? v.number : 0.0;
+        return 1;
+    }
+    if (native_name(name, "getGroundEntType")) {
+        float pos[3] = {0, 0, 0}, dst[3];
+        if (argc) return -1;
+        out->kind = GSC_NATIVE_STRING;
+        out->text = "world";
+        if (imp->entity_transform && imp->trace_query &&
+            imp->entity_transform(g->eng, id, NULL, NULL, pos, NULL)) {
+            float zero3[3] = {0, 0, 0};
+            hxSGTrace hit = {0};
+            pos[2] += 8.f;
+            dst[0] = pos[0]; dst[1] = pos[1]; dst[2] = pos[2] - 72.f;
+            if (imp->trace_query(g->eng, pos, dst, zero3, zero3, 19, id, &hit))
+                out->text = hit.fraction >= 1.f ? "none" : (hit.entity >= 0 ? "entity" : "world");
+        }
+        return 1;
+    }
+    if (native_name(name, "canAttackEnemyNode")) {
+        CodActor *actor = actor_find(g, id);
+        if (argc) return -1;
+        out->kind = GSC_NATIVE_INT;
+        out->integer = (actor && !actor->dead && !actor->cant_attack_from_cover) ? 1 : 0;
+        return 1;
+    }
+    if (native_name(name, "pickUpGrenade")) {
+        float pos[3] = {0, 0, 0};
+        GscArgument flag = {0};
+        if (argc) return -1;
+        if (imp->entity_transform && imp->entity_transform(g->eng, id, NULL, NULL, pos, NULL)) {
+            for (size_t gi = 0; gi < sizeof(g->sp_grenades) / sizeof(g->sp_grenades[0]); ++gi) {
+                if (!g->sp_grenades[gi].active) continue;
+                float gpos[3] = {0, 0, 0};
+                if (imp->entity_transform(g->eng, g->sp_grenades[gi].entity, NULL, NULL, gpos, NULL) &&
+                    sp_distance_sq3(pos, gpos) <= 128.f * 128.f) {
+                    g->sp_grenades[gi].active = 0;
+                    if (imp->entity_remove) imp->entity_remove(g->eng, g->sp_grenades[gi].entity);
+                    break;
+                }
+            }
+        }
+        flag.kind = GSC_NATIVE_INT; flag.integer = 1;
+        gsc_runtime_set_entity_value(g->runtime, id, "@hasPickedGrenade", NULL, &flag);
+        return 1;
+    }
+    if (native_name(name, "lerpPosition")) {
+        float pos[3], ang[3];
+        if (argc != 2 || !scene_vec(args, pos) || !scene_vec(args + 1, ang)) return -1;
+        if (imp->entity_transform)
+            imp->entity_transform(g->eng, id, pos, ang, NULL, NULL);
+        return 1;
+    }
+    if (native_name(name, "launch")) {
+        float vel[3];
+        GscArgument varg = {0};
+        if (argc != 1 || !scene_vec(args, vel)) return -1;
+        varg.kind = GSC_NATIVE_VECTOR;
+        varg.vector[0] = vel[0]; varg.vector[1] = vel[1]; varg.vector[2] = vel[2];
+        gsc_runtime_set_entity_value(g->runtime, id, "@launchVel", NULL, &varg);
+        return 1;
+    }
+    if (native_name(name, "startScriptedAnim")) {
+        float pos[3], ang[3];
+        if (argc < 4 || args[0].kind != GSC_NATIVE_STRING ||
+            !scene_vec(args + 1, pos) || !scene_vec(args + 2, ang)) return -1;
+        if (imp->entity_transform)
+            imp->entity_transform(g->eng, id, pos, ang, NULL, NULL);
+        if (args[3].kind == GSC_NATIVE_ANIMATION && args[3].text[0] &&
+            imp->api_version >= 15 && imp->entity_animation) {
+            char apath[192];
+            hxSGAnimation cmd = {0};
+            snprintf(apath, sizeof(apath), "cod/animations/%s.hxa", args[3].text);
+            cmd.clips[0] = apath; cmd.rates[0] = 1.f; cmd.restart_mask = 1;
+            imp->entity_animation(g->eng, id, &cmd);
+        }
+        schedule_notify_ex(g, id, 100, args[0].text, "end");
         return 1;
     }
     if (native_name(name, "approxPathDist") || native_name(name, "getMotionAngle") ||
@@ -716,8 +963,14 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
     }
     if (native_name(name, "setAimAnims")) {
         if (argc != 3 && argc != 6) return -1;
-        for (int i = 0; i < argc; ++i)
+        for (int i = 0; i < argc; ++i) {
+            char key[24];
+            GscArgument av = {0};
             if (args[i].kind != GSC_NATIVE_ANIMATION) return -1;
+            snprintf(key, sizeof(key), "@aimAnim%d", i);
+            av.kind = GSC_NATIVE_STRING; av.text = args[i].text;
+            gsc_runtime_set_entity_value(g->runtime, id, key, NULL, &av);
+        }
         return 1;
     }
     if (native_name(name, "aimAtPos")) {
@@ -730,32 +983,48 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         pos_arg.kind = GSC_NATIVE_VECTOR;
         for (int i = 0; i < 3; ++i) pos_arg.vector[i] = end[i];
         (void)gsc_runtime_set_entity_value(g->runtime, id, "@aimPos", NULL, &pos_arg);
+        if (dx || dy) {
+            angles[1] = target_yaw;
+            (void)imp->entity_transform(g->eng, id, NULL, angles, NULL, NULL);
+        }
         out->kind = GSC_NATIVE_FLOAT;
         out->number = fmaxf(0.05f, delta / 180.f);
         return 1;
     }
     if (native_name(name, "setLookAtAnimNodes")) {
         if (argc != 3) return -1;
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < 3; ++i) {
+            char key[24];
+            GscArgument av = {0};
             if (args[i].kind != GSC_NATIVE_ANIMATION) return -1;
+            snprintf(key, sizeof(key), "@lookAtAnim%d", i);
+            av.kind = GSC_NATIVE_STRING; av.text = args[i].text;
+            gsc_runtime_set_entity_value(g->runtime, id, key, NULL, &av);
+        }
         return 1;
     }
     if (native_name(name, "setLookAtYawLimits")) {
         double v0, v1, v2;
+        GscArgument lv = {0};
         if (argc != 3 || !presentation_number(args, &v0) ||
             !presentation_number(args+1, &v1) || !presentation_number(args+2, &v2)) return -1;
+        lv.kind = GSC_NATIVE_VECTOR;
+        lv.vector[0] = v0; lv.vector[1] = v1; lv.vector[2] = v2;
+        gsc_runtime_set_entity_value(g->runtime, id, "@lookAtYawLimits", NULL, &lv);
         return 1;
     }
     if (native_name(name, "setLookAt")) {
         double speed = 0;
-        GscArgument active = {0}, pos_arg = {0};
+        GscArgument active = {0}, pos_arg = {0}, spd_arg = {0};
         if (argc < 1 || argc > 2 || !scene_vec(args, end) ||
             (argc == 2 && !presentation_number(args+1, &speed))) return -1;
         active.kind = GSC_NATIVE_INT; active.integer = 1;
         pos_arg.kind = GSC_NATIVE_VECTOR;
         for (int i = 0; i < 3; ++i) pos_arg.vector[i] = end[i];
+        spd_arg.kind = GSC_NATIVE_FLOAT; spd_arg.number = speed;
         if (!gsc_runtime_set_entity_value(g->runtime, id, "@lookAtActive", NULL, &active) ||
-            !gsc_runtime_set_entity_value(g->runtime, id, "@lookAtPos", NULL, &pos_arg)) return -1;
+            !gsc_runtime_set_entity_value(g->runtime, id, "@lookAtPos", NULL, &pos_arg) ||
+            !gsc_runtime_set_entity_value(g->runtime, id, "@lookAtSpeed", NULL, &spd_arg)) return -1;
         return 1;
     }
     if (native_name(name, "stopLookAt")) {
@@ -768,10 +1037,21 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
     }
     if (native_name(name, "setProneAnimNodes")) {
         double min_p, max_p;
+        GscArgument lim = {0};
         if (argc != 5 || !presentation_number(args, &min_p) || !presentation_number(args+1, &max_p))
             return -1;
         for (int i = 2; i < 5; ++i)
             if (args[i].kind != GSC_NATIVE_ANIMATION) return -1;
+        lim.kind = GSC_NATIVE_VECTOR;
+        lim.vector[0] = min_p; lim.vector[1] = max_p; lim.vector[2] = 0.0;
+        gsc_runtime_set_entity_value(g->runtime, id, "@pronePitchLimits", NULL, &lim);
+        for (int i = 0; i < 3; ++i) {
+            char key[24];
+            GscArgument av = {0};
+            snprintf(key, sizeof(key), "@proneAnim%d", i);
+            av.kind = GSC_NATIVE_STRING; av.text = args[2 + i].text;
+            gsc_runtime_set_entity_value(g->runtime, id, key, NULL, &av);
+        }
         return 1;
     }
     if (native_name(name, "dropWeapon")) {
@@ -783,11 +1063,38 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         if (args[0].text[0] && imp->entity_spawn && imp->entity_transform &&
             imp->entity_transform(g->eng, id, NULL, NULL, start, NULL)) {
             char cls[96];
+            int wid;
             if (!strncmp(args[0].text, "weapon_", 7))
                 snprintf(cls, sizeof(cls), "%s", args[0].text);
             else
                 snprintf(cls, sizeof(cls), "weapon_%s", args[0].text);
-            (void)imp->entity_spawn(g->eng, cls, start);
+            wid = imp->entity_spawn(g->eng, cls, start);
+            if (wid >= 0) {
+                GscArgument vv = {0};
+                vv.kind = GSC_NATIVE_VECTOR;
+                vv.vector[0] = vel[0]; vv.vector[1] = vel[1]; vv.vector[2] = vel[2];
+                gsc_runtime_set_entity_value(g->runtime, wid, "@dropVel", NULL, &vv);
+                if (vel[0]*vel[0] + vel[1]*vel[1] + vel[2]*vel[2] > 1.f) {
+                    int slot;
+                    for (slot = 0; slot < 256; ++slot) {
+                        if (!g->motions[slot].active) {
+                            CodMotion *m = &g->motions[slot];
+                            m->active = 1;
+                            m->id = wid;
+                            m->rotation = 0;
+                            m->gravity = 1;
+                            m->start = g->scene_now;
+                            m->end = g->scene_now + 500;
+                            m->accel = 0.f;
+                            m->decel = 0.f;
+                            memcpy(m->from, start, sizeof(start));
+                            memcpy(m->to, start, sizeof(start));
+                            memcpy(m->velocity, vel, sizeof(vel));
+                            break;
+                        }
+                    }
+                }
+            }
         }
         return 1;
     }

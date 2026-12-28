@@ -240,6 +240,31 @@ static int m_fs_read(hxSGEngine* e, const char* path, unsigned char** out, unsig
         *size = (unsigned int)(sizeof(map_gsc) - 1);
         return 1;
     }
+    if (strcmp(path, "rawgsc/maps/mock_switch.gsc") == 0 || strcmp(path, "maps/mock_switch.gsc") == 0) {
+        static const char sw_gsc[] =
+            "watch_detour(detour) {\n"
+            "    for (;;) {\n"
+            "        self waittill(\"reached_node\", n);\n"
+            "        if (n == detour) { setcvar(\"detour_reached\", \"1\"); return; }\n"
+            "    }\n"
+            "}\n"
+            "main() {\n"
+            "    v = getent(\"veh0\", \"targetname\");\n"
+            "    vn0 = getvehiclenode(\"vn0\", \"targetname\");\n"
+            "    vn1 = getvehiclenode(\"vn1\", \"targetname\");\n"
+            "    vn_detour = getvehiclenode(\"vn_detour\", \"targetname\");\n"
+            "    v thread watch_detour(vn_detour);\n"
+            "    v attachPath(vn0);\n"
+            "    v setSwitchNode(vn1, vn_detour);\n"
+            "    v startPath();\n"
+            "}\n";
+        unsigned char* copy = (unsigned char*)malloc(sizeof(sw_gsc));
+        if (!copy) return 0;
+        memcpy(copy, sw_gsc, sizeof(sw_gsc));
+        *out = copy;
+        *size = (unsigned int)(sizeof(sw_gsc) - 1);
+        return 1;
+    }
     return 0;
 }
 
@@ -409,11 +434,94 @@ static void test_sgame_quicksave_quickload(const char* dir) {
     cod_save_delete_file(dir, "autosave_mock_sp_1");
 }
 
+static float g_sw_veh_pos[3];
+static int sw_find(hxSGEngine* e, const char* key, const char* val, int* ids, int cap) {
+    int n = 0; (void)e;
+    if (!key[0]) { int all[5] = {230,231,232,233,234}; for (int i=0;i<5 && n<cap;++i) ids[n++]=all[i]; return n; }
+    if (!strcmp(key,"targetname") && !strcmp(val,"veh0")) { if (n<cap) ids[n++]=230; return n; }
+    if (!strcmp(key,"targetname") && !strcmp(val,"vn0")) { if (n<cap) ids[n++]=231; return n; }
+    if (!strcmp(key,"targetname") && !strcmp(val,"vn1")) { if (n<cap) ids[n++]=232; return n; }
+    if (!strcmp(key,"targetname") && !strcmp(val,"vn_orig")) { if (n<cap) ids[n++]=233; return n; }
+    if (!strcmp(key,"targetname") && !strcmp(val,"vn_detour")) { if (n<cap) ids[n++]=234; return n; }
+    return 0;
+}
+static const char* sw_key(hxSGEngine* e, int id, const char* key) {
+    (void)e;
+    if (id==230) { if (!strcmp(key,"classname")) return "script_vehicle"; if (!strcmp(key,"targetname")) return "veh0"; if (!strcmp(key,"origin")) return "0 0 0"; }
+    if (id==231) { if (!strcmp(key,"classname")) return "info_vehicle_node"; if (!strcmp(key,"targetname")) return "vn0"; if (!strcmp(key,"target")) return "vn1"; if (!strcmp(key,"speed")) return "10"; if (!strcmp(key,"origin")) return "0 0 0"; }
+    if (id==232) { if (!strcmp(key,"classname")) return "info_vehicle_node"; if (!strcmp(key,"targetname")) return "vn1"; if (!strcmp(key,"target")) return "vn_orig"; if (!strcmp(key,"speed")) return "50"; if (!strcmp(key,"origin")) return "100 0 0"; }
+    if (id==233) { if (!strcmp(key,"classname")) return "info_vehicle_node"; if (!strcmp(key,"targetname")) return "vn_orig"; if (!strcmp(key,"origin")) return "200 0 0"; }
+    if (id==234) { if (!strcmp(key,"classname")) return "info_vehicle_node"; if (!strcmp(key,"targetname")) return "vn_detour"; if (!strcmp(key,"origin")) return "100 200 0"; }
+    return "";
+}
+static int sw_transform(hxSGEngine* e, int id, const float* pos, const float* ang, float* out_pos, float* out_ang) {
+    (void)e; (void)ang;
+    if (id == 230) {
+        if (pos) memcpy(g_sw_veh_pos, pos, sizeof(g_sw_veh_pos));
+        if (out_pos) memcpy(out_pos, g_sw_veh_pos, sizeof(g_sw_veh_pos));
+        if (out_ang) { out_ang[0]=out_ang[1]=out_ang[2]=0.f; }
+        return 1;
+    }
+    if (id >= 231 && id <= 234) {
+        if (out_pos) {
+            out_pos[0] = id==231?0.f : id==232?100.f : id==233?200.f : 100.f;
+            out_pos[1] = id==234?200.f : 0.f;
+            out_pos[2] = 0.f;
+        }
+        if (out_ang) { out_ang[0]=out_ang[1]=out_ang[2]=0.f; }
+        return 1;
+    }
+    return 0;
+}
+static void test_sgame_switch_node_save_reload(const char* dir) {
+    MockEng eng; hxSGImports imp; hxServerGame* sg;
+    memset(&eng, 0, sizeof(eng)); memset(&imp, 0, sizeof(imp));
+    memset(g_sw_veh_pos, 0, sizeof(g_sw_veh_pos));
+    imp.api_version = HELIX_SGAME_API_VERSION;
+    imp.cvar_string = m_cvar_get; imp.cvar_set = m_cvar_set;
+    imp.fs_read = m_fs_read; imp.fs_free = m_fs_free;
+    imp.level_time_ms = m_time; imp.player_state = m_player_state;
+    imp.player_take_weapons = m_take_weapons; imp.player_give_weapon = m_give_weapon;
+    imp.player_weapon_name = m_weapon_name; imp.player_weapon = m_weapon_op;
+    imp.request_map = m_request_map; imp.player_ui = m_player_ui;
+    imp.entity_find = sw_find; imp.entity_key = sw_key; imp.entity_transform = sw_transform;
+    m_cvar_set((hxSGEngine*)&eng, "ui_sp_save_dir", dir);
+
+    sg = helix_sgame_create(); CHECK(sg != NULL);
+    eng.time_ms = 0;
+    sg->init(sg, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
+    sg->client_begin(sg, 0);
+    sg->run_frame(sg, 0);
+    /* Vehicle is mid-segment vn0->vn1 at t=100ms; quicksave before reaching switch_from (vn1) */
+    eng.time_ms = 100;
+    sg->run_frame(sg, 100);
+    CHECK(sg->console_command(sg, "quicksave") == 1);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "detour_reached"), "1") != 0);
+
+    /* Reload and run until vehicle reaches detour node (vn_detour at y=200) */
+    CHECK(sg->console_command(sg, "quickload") == 1);
+    sg->shutdown(sg, 0);
+    memset(g_sw_veh_pos, 0, sizeof(g_sw_veh_pos));
+    eng.time_ms = 50;
+    sg->init(sg, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
+    sg->client_begin(sg, 0);
+    for (int t = 50; t <= 2000; t += 100) {
+        eng.time_ms = t;
+        sg->run_frame(sg, t);
+    }
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "detour_reached"), "1") == 0);
+    CHECK(fabsf(g_sw_veh_pos[1] - 200.f) < 1.f);
+
+    sg->shutdown(sg, 0); sg->destroy(sg);
+    cod_save_delete_file(dir, "quicksave");
+}
+
 int main(void) {
     const char* test_dir = "cod_sp_savegame_test_tmp";
     test_sanitize_and_storage(test_dir);
     test_vm_serialization();
     test_sgame_quicksave_quickload(test_dir);
+    test_sgame_switch_node_save_reload(test_dir);
     printf("cod_sp_savegame_test: %d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

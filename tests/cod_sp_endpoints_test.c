@@ -69,7 +69,7 @@ static int clip_note(hxSGEngine* eng,const char* path,int index,hxSGAnimationNot
 }
 static int play(hxSGEngine* eng,int id,const hxSGAnimation* cmd){
     (void)eng;if(id!=100 || !cmd || !cmd->clips[0])return 0;
-    if(anim_case==4 || anim_case==10 || anim_case==11 || anim_case==12){++played;return 1;}
+    if(anim_case==4 || anim_case==10 || anim_case==11 || anim_case==12 || anim_case==19 || anim_case==21 || anim_case==23){++played;return 1;}
     if(anim_case==3){
         ++played;
         if(cmd->clips[2]) {
@@ -111,6 +111,111 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==27)text=
+        "main(){"
+        "v=getent(\"veh0\",\"targetname\");"
+        "vn0=getvehiclenode(\"vn0\",\"targetname\");"
+        "vn1=getvehiclenode(\"vn1\",\"targetname\");"
+        "vn_detour=getvehiclenode(\"vn_detour\",\"targetname\");"
+        "tr=getent(\"vtrig\",\"targetname\");"
+        "tr thread on_vtrig(v);"
+        "v thread on_reach(vn_detour);"
+        "v attachPath(vn0);v setSwitchNode(vn1,vn_detour);v startPath();}"
+        "on_vtrig(v){self waittill(\"trigger\",who);if(who==v)level.vtrig_ok=1;}"
+        "on_reach(detour){for(;;){self waittill(\"reached_node\",n);"
+        "if(n==detour && isdefined(level.vtrig_ok)){setcvar(\"fixture_complete\",1);return;}}}";
+    if(anim_case==26 || anim_case==28)text=
+        "main(){"
+        "ai=getent(\"chain_ai\",\"targetname\");"
+        "ai setGoalEntity(level.player);}";
+    if(anim_case==25)text=
+        "main(){"
+        "s0=getent(\"sp_miss\",\"targetname\");"
+        "s1=getent(\"sp_zero\",\"targetname\");"
+        "if(s0.count!=1 || s1.count!=0)return;"
+        "n=0;while(s0.count>0){ent=s0 doSpawn();if(isdefined(ent))n++;}"
+        "if(n!=1 || s0.count!=0 || isdefined(s0 doSpawn()))return;"
+        "spawners=[];spawners[0]=s0;spawners[1]=s1;"
+        "for(i=0;i<spawners.size;i++)newspawners[spawners[i].script_hillgroup]=[];"
+        "for(i=0;i<spawners.size;i++)newspawners[spawners[i].script_hillgroup][newspawners[spawners[i].script_hillgroup].size]=spawners[i];"
+        "found=0;for(i=0;i<newspawners.size;i++)found+=newspawners[i].size;"
+        "if(found==2)setcvar(\"fixture_complete\",1);}";
+    if(anim_case==24)text=
+        "main(){"
+        "ai1=getent(\"ai_one\",\"targetname\");"
+        "ai2=getent(\"ai_two\",\"targetname\");"
+        "if(level.typed!=1 || ai1.type_ok!=1 || ai2.type_ok!=1)return;"
+        "if(!isdefined(ai1.anim_StopCowering) || !isdefined(ai2.anim_StopCowering))return;"
+        "if(ai1.anim_gunHand!=\"right\" || ai2.anim_gunHand!=\"right\")return;"
+        "ai1 [[ai1.anim_StopCowering]]();ai2 [[ai2.anim_StopCowering]]();"
+        "if(ai1.cower_called!=1 || ai2.cower_called!=1)return;"
+        "s=spawnstruct();if(isAlive(s))return;"
+        "e=spawn(\"script_origin\",(0,0,0));e delete();"
+        "if(isAlive(e) || isdefined(e))return;"
+        "setcvar(\"fixture_complete\",1);}";
+    if(anim_case==23)text=
+        "#using_animtree(\"fixture\");main(){"
+        "tr=spawn(\"trigger_radius\",(0,0,0),4,128,64);"
+        "if(tr.spawnflags!=4 || tr.radius!=128 || tr.height!=64)return;"
+        "fx=playLoopedFX(1,.5,(10,20,30),256);"
+        "if(!isdefined(fx))return;"
+        "e=spawn(\"script_origin\",(0,0,0));"
+        "e setSoundBlend(\"a\",\"b\",.5);"
+        "e setAimAnims(%probe,%probe,%probe);"
+        "e setLookAtAnimNodes(%probe,%probe,%probe);e setLookAtYawLimits(45,60,180);"
+        "e setLookAt((100,0,0),1);e setProneAnimNodes(-45,45,%probe,%probe,%probe);"
+        "e aimAtPos((0,100,0));"
+        "e dropWeapon(\"mp40\",\"tag_weapon_right\",(50,0,100));"
+        "e thread on_dmg();e doDamage(25,(0,100,0));"
+        "e animScripted(\"as\",(0,0,0),(0,0,0),%probe,\"deathplant\");"
+        "missionSuccess(\"burnville\",1);}"
+        "on_dmg(){self waittill(\"damage\",amt,atk,dir,pos);"
+        "if(amt==25 && pos[1]==100)setcvar(\"fixture_complete\",1);}";
+    if(anim_case==22)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));"
+        "precacheShellShock(\"default\");earthquake(.4,1.5,(0,0,0),512);"
+        "level.player viewKick(64,(10,0,0));"
+        "e pushPlayer(1);e enableLinkto();"
+        "level.player allowLeanLeft(0);level.player allowLeanRight(1);"
+        "setcvar(\"fixture_complete\",1);}";
+    if(anim_case==21)text=
+        "#using_animtree(\"fixture\");main(){e=spawn(\"script_origin\",(0,0,0));"
+        "e setGoalPos((60,0,0));"
+        "e beginPrediction();e predictAnim(%probe);e predictOriginAndAngles();"
+        "d=e isDeflected();ht=e getHitEntType();hy=e getHitYaw();gt=e getGroundEntType();"
+        "e endPrediction();ca=e canAttackEnemyNode();e pickUpGrenade();"
+        "e lerpPosition((10,20,30),(0,90,0));e launch((0,0,100));"
+        "e startScriptedAnim(\"sn\",(10,20,30),(0,90,0),%probe,\"normal\",.2);"
+        "if(d==0 && ht==\"none\" && gt==\"world\" && ca==1)setcvar(\"fixture_complete\",1);}";
+    if(anim_case==20)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));t=spawn(\"script_origin\",(200,0,0));"
+        "if(e.script_exploder!=7 || e.script_vehiclegroup!=2 || e.script_startingposition!=3)return;"
+        "if(e.script_firefxdelay<.49 || e.script_firefxdelay>.51)return;"
+        "t setTurretAccuracy(.5);t setTurretTargetEnt(e);"
+        "if(!isdefined(t getTurretTarget()))return;"
+        "t fireTurret();if(!(t isFiringTurret()))return;"
+        "t clearTurretTarget();if(isdefined(t getTurretTarget()))return;"
+        "e setSpeed(20,5);e setWaitSpeed(20);e resumeSpeed(5);"
+        "e makeVehicleUsable();e freeVehicle();level.player playerLinkTo(e,\"tag_player\");"
+        "setcvar(\"fixture_complete\",1);}";
+    if(anim_case==19)text=
+        "#using_animtree(\"fixture\");main(){e=spawn(\"script_origin\",(0,0,0));"
+        "t=spawn(\"script_origin\",(200,0,0));"
+        "e setSpawnerTeam(\"allies\");e traverseMode(\"nogravity\");e traverseMode(\"noclip\");"
+        "e setGoalPos((50,60,70));pos=e getNegotiationEndPos();"
+        "e setTurretAnim(%probe);gt0=e getTurret();"
+        "e setAnimKnobRestart(%probe,1,.1,1);e setFlaggedAnimRestart(\"note\",%probe,1,.1,1);"
+        "e stopUseAnimTree();"
+        "if(e.team==\"allies\" && !isdefined(gt0) && pos[0]==50 && pos[1]==60)setcvar(\"fixture_complete\",1);}";
+    if(anim_case==18)text=
+        "#using_animtree(\"fixture\");main(){e=spawn(\"script_origin\",(0,0,0));"
+        "e setGoalPos((60,0,0));"
+        "e orientMode(\"face enemy\");e orientMode(\"face motion\");"
+        "e orientMode(\"face angle\",90);e orientMode(\"face point\",(100,100,0));"
+        "e enterProne(1);e updateProne(%probe,%probe,1,.1,1);"
+        "level.player setNormalHealth(.5);ph=level.player getNormalHealth();"
+        "e setNormalHealth(.25);eh=e getNormalHealth();"
+        "if(ph>.49 && ph<.51 && eh>.24 && eh<.26)setcvar(\"fixture_complete\",1);}";
     if(anim_case==17)text=
         "main(){v=(4912,-3695,-64);println(\"H A: \" + v);println(v + \" end\");"
         "println(\"direct \",v);}";
@@ -235,7 +340,22 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         "good(){self waittillmatch(\"note\",\"open\");setcvar(\"fixture_complete\",1);}"
         "bad(){self waittillmatch(\"note\",\"closed\");setcvar(\"wrong\",1);}"
         "stale(){self waittillmatch(\"old\",\"open\");setcvar(\"wrong\",1);}";
-    (void)eng;if(strcmp(path,"rawgsc/maps/endpoint_fixture.gsc"))return 0;
+    (void)eng;
+    if(anim_case==24 && strstr(path,"aitype/ally_airborne_garand.gsc")){
+        const char* ai="precache(){level.typed=1;}main(){self.type_ok=1;}";
+        *size=(unsigned int)strlen(ai);*out=malloc(*size);if(!*out)return 0;
+        memcpy(*out,ai,*size);return 1;
+    }
+    if(anim_case==24 && (!strcmp(path,"rawgsc/animscripts/init.gsc") || !strcmp(path,"animscripts/init.gsc"))){
+        const char* init_txt=
+            "main(){if(!isdefined(anim.NotFirstTime))anim.NotFirstTime=1;"
+            "self.anim_pose=\"stand\";self.anim_gunHand=\"right\";"
+            "self.anim_StopCowering=::DoNothing;}"
+            "DoNothing(){self.cower_called=1;}";
+        *size=(unsigned int)strlen(init_txt);*out=malloc(*size);if(!*out)return 0;
+        memcpy(*out,init_txt,*size);return 1;
+    }
+    if(strcmp(path,"rawgsc/maps/endpoint_fixture.gsc"))return 0;
     *size=(unsigned int)strlen(text);*out=malloc(*size);if(!*out)return 0;
     memcpy(*out,text,*size);return 1;
 }
@@ -261,8 +381,163 @@ static void log_message(hxSGEngine* eng,const char* text){
     if(strstr(text,"AIHISTORY") && strstr(text,"[100] walk (test)"))++history_lines;
     if(strstr(text,"GSC"))puts(text);
 }
+static float phase3_actor_pos[3];
+static float phase4_veh_pos[3];
+static int monsterclip_mask_seen;
+static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,int cap){
+    int n=0;
+    (void)eng;
+    if(anim_case==24){
+        if(!key[0]){if(n<cap)ids[n++]=200;if(n<cap)ids[n++]=201;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"ai_one")){if(n<cap)ids[n++]=200;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"ai_two")){if(n<cap)ids[n++]=201;return n;}
+    }
+    if(anim_case==25){
+        if(!key[0]){if(n<cap)ids[n++]=210;if(n<cap)ids[n++]=211;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"sp_miss")){if(n<cap)ids[n++]=210;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"sp_zero")){if(n<cap)ids[n++]=211;return n;}
+    }
+    if(anim_case==26 || anim_case==28){
+        int rev=(anim_case==28);
+        if(!key[0]){
+            int all[6]={220,rev?222:221,rev?221:222,rev?224:223,rev?223:224,225};
+            for(int i=0;i<6 && n<cap;i++)ids[n++]=all[i];
+            return n;
+        }
+        if(!strcmp(key,"classname") && !strcmp(val,"trigger_friendlychain")){if(n<cap)ids[n++]=220;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"auto681")){
+            if(n<cap)ids[n++]=rev?222:221;
+            if(n<cap)ids[n++]=rev?221:222;
+            return n;
+        }
+        if(!strcmp(key,"targetname") && !strcmp(val,"auto1445")){
+            if(n<cap)ids[n++]=rev?224:223;
+            if(n<cap)ids[n++]=rev?223:224;
+            return n;
+        }
+        if(!strcmp(key,"targetname") && !strcmp(val,"chain_ai")){if(n<cap)ids[n++]=225;return n;}
+    }
+    if(anim_case==27){
+        if(!key[0]){
+            int all[6]={230,231,232,233,234,235};
+            for(int i=0;i<6 && n<cap;i++)ids[n++]=all[i];
+            return n;
+        }
+        if(!strcmp(key,"classname") && !strcmp(val,"script_vehicle")){if(n<cap)ids[n++]=230;return n;}
+        if(!strcmp(key,"classname") && !strcmp(val,"trigger_multiple")){if(n<cap)ids[n++]=235;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"veh0")){if(n<cap)ids[n++]=230;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"vn0")){if(n<cap)ids[n++]=231;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"vn1")){if(n<cap)ids[n++]=232;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"vn_orig")){if(n<cap)ids[n++]=233;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"vn_detour")){if(n<cap)ids[n++]=234;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"vtrig")){if(n<cap)ids[n++]=235;return n;}
+    }
+    return 0;
+}
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==24 && (id==200 || id==201)){
+        if(!strcmp(key,"classname"))return "actor_ally_airborne_garand";
+        if(!strcmp(key,"origin"))return id==200?"0 0 0":"40 0 0";
+        if(!strcmp(key,"targetname"))return id==200?"ai_one":"ai_two";
+        return "";
+    }
+    if(anim_case==25 && (id==210 || id==211)){
+        if(!strcmp(key,"classname"))return "actor_ally_russianarmy_recruit_mosin";
+        if(!strcmp(key,"spawnflags"))return "1";
+        if(!strcmp(key,"count"))return id==211?"0":"";
+        if(!strcmp(key,"script_hillgroup"))return id==210?"0":"1";
+        if(!strcmp(key,"origin"))return id==210?"0 0 0":"50 0 0";
+        return "";
+    }
+    if(anim_case==26 || anim_case==28){
+        if(id==220){
+            if(!strcmp(key,"classname"))return "trigger_friendlychain";
+            if(!strcmp(key,"model"))return "*11";
+            if(!strcmp(key,"target"))return "auto681";
+            return "";
+        }
+        if(id==221){
+            if(!strcmp(key,"classname"))return "node_pathnode";
+            if(!strcmp(key,"targetname"))return "auto681";
+            if(!strcmp(key,"origin"))return "10 0 0";
+            return "";
+        }
+        if(id==222){
+            if(!strcmp(key,"classname"))return "node_cover_left";
+            if(!strcmp(key,"targetname"))return "auto681";
+            if(!strcmp(key,"target"))return "auto1445";
+            if(!strcmp(key,"origin"))return "100 0 0";
+            return "";
+        }
+        if(id==223){
+            if(!strcmp(key,"classname"))return "node_cover_right";
+            if(!strcmp(key,"targetname"))return "auto1445";
+            if(!strcmp(key,"origin"))return "150 50 0";
+            return "";
+        }
+        if(id==224){
+            if(!strcmp(key,"classname"))return "node_pathnode";
+            if(!strcmp(key,"targetname"))return "auto1445";
+            if(!strcmp(key,"origin"))return "400 0 0";
+            return "";
+        }
+        if(id==225){
+            if(!strcmp(key,"classname"))return "actor_ally_airborne_garand";
+            if(!strcmp(key,"targetname"))return "chain_ai";
+            if(!strcmp(key,"origin"))return "0 0 0";
+            return "";
+        }
+    }
+    if(anim_case==27){
+        if(id==230){
+            if(!strcmp(key,"classname"))return "script_vehicle";
+            if(!strcmp(key,"targetname"))return "veh0";
+            if(!strcmp(key,"origin"))return "0 0 0";
+            return "";
+        }
+        if(id==231){
+            if(!strcmp(key,"classname"))return "info_vehicle_node";
+            if(!strcmp(key,"targetname"))return "vn0";
+            if(!strcmp(key,"target"))return "vn1";
+            if(!strcmp(key,"speed"))return "50";
+            if(!strcmp(key,"origin"))return "0 0 0";
+            return "";
+        }
+        if(id==232){
+            if(!strcmp(key,"classname"))return "info_vehicle_node";
+            if(!strcmp(key,"targetname"))return "vn1";
+            if(!strcmp(key,"target"))return "vn_orig";
+            if(!strcmp(key,"speed"))return "50";
+            if(!strcmp(key,"origin"))return "100 0 0";
+            return "";
+        }
+        if(id==233){
+            if(!strcmp(key,"classname"))return "info_vehicle_node";
+            if(!strcmp(key,"targetname"))return "vn_orig";
+            if(!strcmp(key,"origin"))return "200 0 0";
+            return "";
+        }
+        if(id==234){
+            if(!strcmp(key,"classname"))return "info_vehicle_node";
+            if(!strcmp(key,"targetname"))return "vn_detour";
+            if(!strcmp(key,"origin"))return "100 200 0";
+            return "";
+        }
+        if(id==235){
+            if(!strcmp(key,"classname"))return "trigger_multiple";
+            if(!strcmp(key,"targetname"))return "vtrig";
+            if(!strcmp(key,"model"))return "*11";
+            if(!strcmp(key,"spawnflags"))return "24";
+            return "";
+        }
+    }
+    if(anim_case==20 && id==100){
+        if(!strcmp(key,"script_exploder"))return "7";
+        if(!strcmp(key,"script_vehiclegroup"))return "2";
+        if(!strcmp(key,"script_startingposition"))return "3";
+        if(!strcmp(key,"script_firefxdelay"))return "0.5";
+    }
     if(anim_case==16 && id==103 && !strcmp(key,"origin"))return "200 0 52";
     if(anim_case==15 && id==103){
         if(!strcmp(key,"classname"))return "node_negotiation_begin";
@@ -279,6 +554,11 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
         if(!strcmp(type,"script_model"))return 104+explosions;
         if(!strcmp(type,"script_origin") && pos[0]==200)return 103;
     }
+    if(anim_case==25 && !strncmp(type,"actor_",6))return 215;
+    if(anim_case==23){
+        if(!strcmp(type,"trigger_radius"))return 101;
+        if(!strcmp(type,"weapon_mp40")){++dropped;return 102;}
+    }
     if(strcmp(type,"script_origin"))return -1;memcpy(position,pos,sizeof(position));return 100;
 }
 static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,float* out_pos,float* out_ang){
@@ -288,6 +568,51 @@ static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,fl
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
         return 1;
     }
+    if(anim_case==24 && (id==200 || id==201)){
+        if(out_pos){out_pos[0]=id==200?0.f:40.f;out_pos[1]=out_pos[2]=0.f;}
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+        return 1;
+    }
+    if(anim_case==25 && (id==210 || id==211 || id==215)){
+        if(out_pos){out_pos[0]=0.f;out_pos[1]=out_pos[2]=0.f;}
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+        return 1;
+    }
+    if(anim_case==26 || anim_case==28){
+        if(id==225){
+            if(pos)memcpy(phase3_actor_pos,pos,sizeof(phase3_actor_pos));
+            if(out_pos)memcpy(out_pos,phase3_actor_pos,sizeof(phase3_actor_pos));
+            if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+            return 1;
+        }
+        if(id>=221 && id<=224){
+            if(out_pos){
+                out_pos[0]=id==221?10.f:id==222?100.f:id==223?150.f:400.f;
+                out_pos[1]=id==223?50.f:0.f;
+                out_pos[2]=0.f;
+            }
+            if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+            return 1;
+        }
+    }
+    if(anim_case==27){
+        if(id==230){
+            if(pos)memcpy(phase4_veh_pos,pos,sizeof(phase4_veh_pos));
+            if(out_pos)memcpy(out_pos,phase4_veh_pos,sizeof(phase4_veh_pos));
+            if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+            return 1;
+        }
+        if(id>=231 && id<=234){
+            if(out_pos){
+                out_pos[0]=id==231?0.f:id==232?100.f:id==233?200.f:100.f;
+                out_pos[1]=id==234?200.f:0.f;
+                out_pos[2]=0.f;
+            }
+            if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
+            return 1;
+        }
+    }
+    if((anim_case==12 || anim_case==23) && id==102)return 1;
     if(anim_case==12 && id>=104)return 1;
     if(id!=100)return 0;
     if(pos){if(reject_update)return 0;++writes;memcpy(position,pos,sizeof(position));}
@@ -297,7 +622,9 @@ static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,fl
     return 1;
 }
 static int living_player(hxSGEngine* eng,int id,hxSGPlayerView* view){
-    (void)eng;(void)id;memset(view,0,sizeof(*view));view->health=100;return 1;
+    (void)eng;(void)id;memset(view,0,sizeof(*view));view->health=100;
+    if(anim_case==26 || anim_case==28)view->origin[0]=380.f;
+    return 1;
 }
 static int clear_trace(hxSGEngine* eng,float x,float y,float z,float tx,float ty,float tz,
                        float ax,float ay,float az,float bx,float by,float bz,int mask,
@@ -305,6 +632,7 @@ static int clear_trace(hxSGEngine* eng,float x,float y,float z,float tx,float ty
     (void)eng;(void)x;(void)y;(void)z;(void)tx;(void)ty;(void)tz;
     (void)ax;(void)ay;(void)az;(void)bx;(void)by;(void)bz;(void)mask;
     *fraction=1;*nx=*ny=*nz=0;
+    if((anim_case==26 || anim_case==28) && mask==49)monsterclip_mask_seen=1;
     if(anim_case==16 && x==168 && z>12 && tz<12){
         *fraction=(z-12)/(z-tz);*nz=1;
     }
@@ -345,6 +673,18 @@ static int query_tag(hxSGEngine* eng,int id,const char* tag,float* pos,float* ax
 static int query_ray(hxSGEngine* eng,const float* start,const float* end,const float* mins,
                      const float* maxs,int mask,int ignore,hxSGTrace* hit){
     (void)eng;(void)mins;(void)maxs;(void)mask;
+    if(anim_case==26 || anim_case==28){
+        hit->entity=-1;
+        hit->startsolid=(ignore==-1035)?1:0;
+        hit->fraction=hit->startsolid?0.f:1.f;
+        return 1;
+    }
+    if(anim_case==27){
+        hit->entity=-1;
+        hit->startsolid=(ignore==-1035 && start[0]>=50.f)?1:0;
+        hit->fraction=hit->startsolid?0.f:1.f;
+        return 1;
+    }
     if(anim_case==12){
         hit->fraction=1.f;hit->entity=-1;
         ++rays;return 1;
@@ -411,7 +751,7 @@ static int weapon_op(hxSGEngine* eng,int client,int op,int slot,const char* name
 }
 static void run(const char* mode,int bad,int reject){
     hxSGImports imp={0};hxServerGame* game=helix_sgame_create();
-    profile=mode;invalid_fixture=bad;reject_update=reject;writes=complete=errors=0;
+    profile=mode;invalid_fixture=bad;reject_update=reject;writes=complete=errors=dropped=0;
     memset(position,0,sizeof(position));memset(rotation,0,sizeof(rotation));
     imp.api_version=HELIX_SGAME_API_VERSION;imp.fs_read=read_file;imp.fs_free=release;
     imp.cvar_string=cvar;imp.cvar_set=set_cvar;imp.print=log_message;
@@ -458,10 +798,58 @@ static void run(const char* mode,int bad,int reject){
     if(anim_case==16){
         imp.entity_key=brush_key;imp.entity_tag_transform=query_tag;imp.trace=clear_trace;
     }
-    if(anim_case==15)imp.entity_key=brush_key;
+    if(anim_case==15 || anim_case==20)imp.entity_key=brush_key;
+    if(anim_case==24 || anim_case==25){
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+    }
+    if(anim_case==26 || anim_case==28){
+        memset(phase3_actor_pos,0,sizeof(phase3_actor_pos));
+        monsterclip_mask_seen=0;
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+        imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
+    }
+    if(anim_case==27){
+        memset(phase4_veh_pos,0,sizeof(phase4_veh_pos));
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+        imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
+    }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==17){
+    if(anim_case==27){
+        game->client_begin(game,0);
+        for(int t=0;t<=1200;t+=100)game->run_frame(game,t);
+        check(complete && !errors && fabsf(phase4_veh_pos[1]-200.f)<1.f,"Phase 4: setSwitchNode reaches detour node and VEHICLE trigger fires");
+    }
+    else if(anim_case==26 || anim_case==28){
+        game->client_begin(game,0);
+        for(int t=0;t<=1000;t+=100)game->run_frame(game,t);
+        check(!errors && monsterclip_mask_seen && phase3_actor_pos[0]>20.f,"Phase 3: multi-start + branching friendlychain reaches far node in both orders and uses monsterclip mask 49");
+    }
+    else if(anim_case==25){
+        check(complete && !errors,"Phase 2: spawner missing/zero/consumed count and script_hillgroup integer array indexing");
+    }
+    else if(anim_case==24){
+        check(complete && !errors,"Phase 1: per-actor animscripts/init.gsc on 2 AIs + deleted/struct entity isAlive/isDefined");
+    }
+    else if(anim_case==23){
+        check(complete && !errors && dropped==1,"Sprint 4C (P3+P4) doDamage notify/pos, spawn flags/radius, playLoopedFX, setSoundBlend, aimAtPos, dropWeapon vel, animScripted 5-arg, missionSuccess persistent");
+    }
+    else if(anim_case==22){
+        check(complete && !errors,"Sprint 4B (3D) earthquake, viewKick, precacheShellShock, lean/push/linkto");
+    }
+    else if(anim_case==21){
+        check(complete && !errors && played>=1,"Sprint 4A (2B) 13 animscripts prediction/combat natives");
+    }
+    else if(anim_case==20){
+        check(complete && !errors,"numeric BSP keys (script_exploder/vehiclegroup/firefxdelay) and Sprint 3 vehicle/turret natives");
+    }
+    else if(anim_case==19){
+        check(complete && !errors && played>=2,"Sprint 2 SP natives and anim restarts");
+    }
+    else if(anim_case==18){
+        check(complete && !errors,"orientMode 1/2-arg, prone updateProne and player/actor normalHealth");
+    }
+    else if(anim_case==17){
         check(vector_lines==7 && !errors,"println direct and concatenated vectors");
     }
     else if(anim_case==16){
@@ -565,5 +953,16 @@ int main(void){
     anim_case=15;run("legacy",0,0);run("linked",0,0);
     anim_case=16;run("legacy",0,0);run("linked",0,0);
     anim_case=17;run("legacy",0,0);run("linked",0,0);
+    anim_case=18;run("legacy",0,0);run("linked",0,0);
+    anim_case=19;run("legacy",0,0);run("linked",0,0);
+    anim_case=20;run("legacy",0,0);run("linked",0,0);
+    anim_case=21;run("legacy",0,0);run("linked",0,0);
+    anim_case=22;run("legacy",0,0);run("linked",0,0);
+    anim_case=23;run("legacy",0,0);run("linked",0,0);
+    anim_case=24;run("legacy",0,0);run("linked",0,0);
+    anim_case=25;run("legacy",0,0);run("linked",0,0);
+    anim_case=26;run("legacy",0,0);run("linked",0,0);
+    anim_case=27;run("legacy",0,0);run("linked",0,0);
+    anim_case=28;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

@@ -12,7 +12,7 @@
 #include "savegame.h"
 
 #define SP_PAYLOAD_MAGIC   0x4C505053u /* "SPPL" */
-#define SP_PAYLOAD_VERSION 1u
+#define SP_PAYLOAD_VERSION 2u
 
 typedef struct SpWBuf {
     unsigned char* data;
@@ -234,6 +234,9 @@ static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* 
     spw_str(&b, g->sp_pending_music);
     spw_str(&b, g->sp_next_map);
     spw_i32(&b, g->friendly_chain_node);
+    spw_i32(&b, g->friendly_chain_start_count);
+    for (i = 0; i < g->friendly_chain_start_count && i < 8; ++i)
+        spw_i32(&b, g->friendly_chain_starts[i]);
     for (i = 0; i < 5; ++i) spw_f32(&b, g->fog_from[i]);
     for (i = 0; i < 5; ++i) spw_f32(&b, g->fog_target[i]);
     spw_i32(&b, g->fog_start);
@@ -402,6 +405,11 @@ static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* 
         spw_vec3(&b, vp->to);
         spw_vec3(&b, vp->angles);
         spw_vec3(&b, vp->angle_delta);
+        spw_i32(&b, vp->switch_from);
+        spw_i32(&b, vp->switch_to);
+        spw_i32(&b, vp->wait_speed_armed);
+        spw_f32(&b, vp->speed_mph);
+        spw_f32(&b, vp->wait_speed_mph);
     }
 
     /* 10. Entity links */
@@ -565,7 +573,7 @@ static int sp_apply_pending_load(CodGame* g) {
 
     magic = spr_u32(&b);
     ver = spr_u32(&b);
-    if (b.err || magic != SP_PAYLOAD_MAGIC || ver != SP_PAYLOAD_VERSION) {
+    if (b.err || magic != SP_PAYLOAD_MAGIC || (ver != 1u && ver != SP_PAYLOAD_VERSION)) {
         free(payload);
         sp_hud_notify(g, "Incompatible savegame format.");
         return 0;
@@ -606,6 +614,18 @@ static int sp_apply_pending_load(CodGame* g) {
     spr_str(&b, g->sp_pending_music, sizeof(g->sp_pending_music));
     spr_str(&b, g->sp_next_map, sizeof(g->sp_next_map));
     g->friendly_chain_node = spr_i32(&b);
+    g->friendly_chain_start_count = 0;
+    if (ver >= 2u) {
+        int fsc = spr_i32(&b);
+        if (fsc < 0 || fsc > 8) { b.err = 1; }
+        else {
+            g->friendly_chain_start_count = fsc;
+            for (i = 0; i < fsc; ++i) g->friendly_chain_starts[i] = spr_i32(&b);
+        }
+    } else if (g->friendly_chain_node >= 0) {
+        g->friendly_chain_starts[0] = g->friendly_chain_node;
+        g->friendly_chain_start_count = 1;
+    }
     for (i = 0; i < 5; ++i) g->fog_from[i] = spr_f32(&b);
     for (i = 0; i < 5; ++i) g->fog_target[i] = spr_f32(&b);
     g->fog_start = spr_i32(&b) + delta;
@@ -824,6 +844,19 @@ static int sp_apply_pending_load(CodGame* g) {
         spr_vec3(&b, vp->to);
         spr_vec3(&b, vp->angles);
         spr_vec3(&b, vp->angle_delta);
+        if (ver >= 2u) {
+            vp->switch_from = spr_i32(&b);
+            vp->switch_to = spr_i32(&b);
+            vp->wait_speed_armed = spr_i32(&b);
+            vp->speed_mph = spr_f32(&b);
+            vp->wait_speed_mph = spr_f32(&b);
+        } else {
+            vp->switch_from = -1;
+            vp->switch_to = -1;
+            vp->wait_speed_armed = 0;
+            vp->speed_mph = 0.f;
+            vp->wait_speed_mph = 0.f;
+        }
     }
 
     /* 10. Entity links */
