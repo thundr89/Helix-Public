@@ -1330,8 +1330,7 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                             }
                             sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(a->stance, 0));
                             a->has_goal = 0;
-                            if (!a->investigating && dist <= fmaxf(arrive_rad, 96.f))
-                                gsc_runtime_notify(g->runtime, a->entity, "goal", NULL, 0);
+                            /* Only the unobstructed arrival branch may signal goal. */
                             a->has_final_goal = 0;
                             a->route_waypoint = 0;
                             a->investigating = 0;
@@ -4255,6 +4254,48 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         out->integer = 1;
         return 1;
     }
+    if (receiver && g->singleplayer && entity >= 0) {
+        if (native_name(name, "enterCriticalSection") || native_name(name, "leaveCriticalSection") ||
+            native_name(name, "isInCriticalSection")) {
+            GscArgument flag = {0};
+            const int enter = native_name(name, "enterCriticalSection");
+            if (argc != (enter ? 1 : 0) || (enter && args[0].kind != GSC_NATIVE_STRING)) return -1;
+            /* Keep this per receiver, including across waits and VM saves. */
+            if (native_name(name, "isInCriticalSection")) {
+                out->kind = GSC_NATIVE_INT;
+                out->integer = gsc_runtime_get_entity_value(g->runtime, entity, "@critical", NULL, &flag)
+                               && flag.kind == GSC_NATIVE_INT && flag.integer;
+                return 1;
+            }
+            flag.kind = GSC_NATIVE_INT;
+            flag.integer = enter;
+            return gsc_runtime_set_entity_value(g->runtime, entity, "@critical", NULL, &flag) ? 1 : -1;
+        }
+        if (native_name(name, "trackScriptState")) {
+            if (argc != 2 || args[0].kind != GSC_NATIVE_STRING || args[1].kind != GSC_NATIVE_STRING)
+                return -1;
+            scene_trace(g, args[1].text, args[0].text, entity);
+            return 1;
+        }
+    }
+    if (!receiver && g->singleplayer && native_name(name, "getEntByNum")) {
+        int id;
+        const char *cls;
+        if (argc != 1 || args[0].kind != GSC_NATIVE_INT) return -1;
+        id = args[0].integer;
+        out->kind = GSC_NATIVE_UNDEFINED;
+        if (id < 0) return 1;
+        if (id < COD_CLIENTS && g->players[id].active) id = -3 - id;
+        else {
+            cls = host_key(g, id, "classname");
+            if (!cls || !*cls) return 1;
+            const char *deleted = host_key(g, id, "_hx_deleted");
+            if (deleted && atoi(deleted)) return 1;
+        }
+        out->kind = GSC_NATIVE_ENTITY;
+        out->integer = id;
+        return 1;
+    }
     if(receiver && native_name(name,"getEntNum")) {
         out->kind = GSC_NATIVE_INT;
         out->integer = (entity <= -3) ? (-3 - entity) : entity;
@@ -6148,12 +6189,10 @@ COD_STATE(unlinkFromWorld,-1,0) COD_STATE(linkIntoWorld,-1,1)
 static GscRuntime* create_linked_runtime(CodGame* g,const GscHost* host){
     GscNativeBinding entries[]={
 #define COD_NATIVE(name, flags) {#name,flags,bound_##name,NULL},
+#define COD_SPECIAL COD_NATIVE
 #include "gsc/cod1_natives.inc"
+#undef COD_SPECIAL
 #undef COD_NATIVE
-        {"placeSpawnpoint",GSC_BIND_METHOD,bound_placeSpawnpoint,NULL},
-        {"hide",GSC_BIND_METHOD,bound_hide,NULL},{"show",GSC_BIND_METHOD,bound_show,NULL},
-        {"notSolid",GSC_BIND_METHOD,bound_notSolid,NULL},{"solid",GSC_BIND_METHOD,bound_solid,NULL},
-        {"unlinkFromWorld",GSC_BIND_METHOD,bound_unlinkFromWorld,NULL},{"linkIntoWorld",GSC_BIND_METHOD,bound_linkIntoWorld,NULL}
     };
     int i;for(i=0;i<(int)(sizeof(entries)/sizeof(*entries));++i)entries[i].user=g;
     return gsc_runtime_create_linked(host,entries,(int)(sizeof(entries)/sizeof(*entries)));

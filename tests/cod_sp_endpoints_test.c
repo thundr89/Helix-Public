@@ -53,9 +53,16 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
     if(anim_case==2)text=
         "#using_animtree(\"fixture\");main(){e=spawn(\"script_origin\",(0,0,0));"
         "e useAnimTree(#animtree);e animScripted(\"note\",(10,20,30),(0,0,0),%probe);}";
+    if(anim_case==5)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));"
+        "if(e isInCriticalSection())return;e enterCriticalSection(\"pose\");"
+        "if(!(e isInCriticalSection()))return;e leaveCriticalSection();"
+        "if(e isInCriticalSection())return;level.n=0;thread duplicate(3,5,3,7);"
+        "if(level.n==15 && !isdefined(getEntByNum(-1)))setcvar(\"fixture_complete\",1);}"
+        "duplicate(a,b,a,d){level.n=a+b+d;}";
     if(anim_case==4)text=
         "#using_animtree(\"fixture\");main(){e=spawn(\"script_origin\",(0,0,0));"
-        "e setGoalPos((100,0,0));e enterProne(1);"
+        "e setGoalPos((60,0,0));e enterProne(1);"
         "if(e getStance()!=\"prone\")setcvar(\"wrong\",1);"
         "e orientMode(\"face default\");e exitProne(1);e updateProne(%probe,%probe,1,.1,1);"
         "if(e getStance()==\"stand\")setcvar(\"fixture_complete\",1);"
@@ -111,7 +118,8 @@ static int clear_trace(hxSGEngine* eng,float x,float y,float z,float tx,float ty
     (void)eng;(void)x;(void)y;(void)z;(void)tx;(void)ty;(void)tz;
     (void)ax;(void)ay;(void)az;(void)bx;(void)by;(void)bz;(void)mask;
     *fraction=1;*nx=*ny=*nz=0;
-    if(anim_case==4 && tx>x && bx>=14){*fraction=0;*nx=-1;}
+    /* A wall blocks every forward hull, independently of stance or width. */
+    if(anim_case==4 && tx>x && bx>0){*fraction=0;*nx=-1;}
     return 0;
 }
 static void run(const char* mode,int bad,int reject){
@@ -126,7 +134,10 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_remove=remove_entity;played=wrong=removed=0;}
     check(game!=NULL,"SP module factory");if(!game)return;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==2){
+    if(anim_case==5){
+        check(complete && !errors,"duplicate positional slots and negative entity sentinel");
+    }
+    else if(anim_case==2){
         check(played==1 && !errors,"scripted pose reached SDK");
         check(position[0]==11 && position[1]==22 && position[2]==33,"first root sample offsets scene origin");
         game->run_frame(game,0);game->run_frame(game,1000);
@@ -139,7 +150,8 @@ static void run(const char* mode,int bad,int reject){
     else if(anim_case==4){
         check(complete && !wrong && !errors,"scripted prone exit restores stance");
         game->run_frame(game,0);game->run_frame(game,50);game->run_frame(game,100);
-        check(!wrong && position[0]==0 && !errors,"wall contact does not signal goal");
+        check(position[0]==0,"wall blocks forward movement");
+        check(!wrong && !errors,"wall contact does not signal goal");
     }
     else if(anim_case==3){
         check(played==3 && !wrong && !errors,"facial layer preserves body rate and playback");
@@ -168,5 +180,6 @@ int main(void){
     anim_case=2;run("legacy",0,0);run("linked",0,0);
     anim_case=3;run("legacy",0,0);run("linked",0,0);
     anim_case=4;run("legacy",0,0);run("linked",0,0);
+    anim_case=5;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

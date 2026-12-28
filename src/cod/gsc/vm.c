@@ -1445,6 +1445,11 @@ struct GscRuntime {
 static void rt_error(GscRuntime* r, const char* message) {
     if(r->errors<INT_MAX)r->errors++;
     if(r->host.error && message) {
+#ifdef GSC_OFFLINE_PROBE
+        /* The corpus report needs every call site, without the game log cap. */
+        r->host.error(r->host.user, message);
+        return;
+#endif
         static char seen[32][128];
         static int seen_n = 0;
         static GscRuntime* seen_rt = NULL;
@@ -1463,13 +1468,18 @@ static GscVal rt_string(GscRuntime* r, const char* text) {
     if(n>=0) { v.kind=V_STR; v.s=n; } else rt_error(r,"GSC string allocation failed");
     return v;
 }
-static GscVal rt_entity(GscRuntime* r,int id) {
-    GscVal v=make_undef(); int i; GscObj* o;
+static GscObj* rt_existing_entity(GscRuntime* r,int id) {
+    int i; GscObj* o;
     for(i=0;i<r->arena.n;i++) if(r->arena.kinds[i]==1) {
         o=(GscObj*)r->arena.items[i];
-        if(o->is_entity && !o->deleted && o->entity_id==id) { v.kind=V_OBJECT;v.p=o;return v; }
+        if(o->is_entity && !o->deleted && o->entity_id==id) return o;
     }
-    o=arena_new_obj(&r->arena);
+    return NULL;
+}
+static GscVal rt_entity(GscRuntime* r,int id) {
+    GscVal v=make_undef();
+    GscObj* o=rt_existing_entity(r,id);
+    if (!o) o=arena_new_obj(&r->arena);
     if(o) {o->is_entity=1;o->entity_id=id;v.kind=V_OBJECT;v.p=o;}
     return v;
 }
@@ -2045,8 +2055,10 @@ static int rt_find_entities(GscRuntime* r,const char* key,const char* value,int*
     if(r->host.entity_find)n=r->host.entity_find(r->host.user,key,value,native,8192);
     if(n<0)n=0;if(n>8192)n=8192;
     for(i=0;i<n && count<capacity;i++){
-        GscVal object=rt_entity(r,native[i]);GscObj* o=(GscObj*)object.p;
-        int field=key[0]?obj_find(o,key):-1;
+        /* Enumerating nodes or actors must not allocate a VM object for
+         * every unrelated BSP entity. Only existing overrides can shadow a key. */
+        GscObj* o=key[0]?rt_existing_entity(r,native[i]):NULL;
+        int field=o?obj_find(o,key):-1;
         if(field>=0){GscVal current=o->fields[field].val;if(current.kind!=V_STR || strcmp(str_at(&r->prog,current.s),value))continue;}
         ids[count++]=native[i];
     }
@@ -2461,7 +2473,7 @@ static int rt_extended(GscRuntime *r, RtThread *t, const GscIns *ins) {
         }else status=rt_native(r,rt_intrinsics[ins->a],0,0,args,argc,&out);
         if(status<=0){
             char message[256];const char* name=ins->op==GSC_NATIVE_SLOT?r->bindings[ins->a].name:rt_intrinsics[ins->a];
-            snprintf(message,sizeof(message),"GSC bound native/intrinsic rejected: %s",name);
+            snprintf(message,sizeof(message),"GSC bound native/intrinsic rejected: %s (args %d, line %u)",name,argc,ins->line);
             rt_error(r,message);t->state=3;return 1;
         }
         stack[(*depth)++]=out;return 1;
@@ -3148,7 +3160,13 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                     int want_vehicle = (id == GSC_BU_GETVEHICLENODE || id == GSC_BU_GETVEHICLENODEARRAY);
                     int want_entity = (id == GSC_BU_GETENT || id == GSC_BU_GETENTARRAY);
                     int want_ai = (id == GSC_BU_GETAIARRAY || id == GSC_BU_GETSPAWNERARRAY);
-                    const char *team_filter = (want_ai && argc && args[0].kind == V_STR) ? str_at(prog, args[0].s) : NULL;
+                    int teams[GSC_ARGUMENT_MAX], nteams = 0;
+                    if (want_ai) {
+                        /* Keep intern IDs: rt_get can grow and relocate the string table. */
+                        for (int j = 0; j < argc; ++j)
+                            if (args[j].kind == V_STR && *str_at(prog, args[j].s))
+                                teams[nteams++] = args[j].s;
+                    }
                     GscArr *a = NULL;
                     if (is_array) {
                         out.kind = V_ARRAY;
@@ -3159,7 +3177,7 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                             break;
                         }
                     }
-                    if ((want_ai || (id == GSC_BU_GETNODEARRAY && argc == 0)) && r->host.entity_find) {
+                    if (want_ai && r->host.entity_find) {
                         count = rt_find_entities(r, "", "", ids, 8192);
                     } else if (argc && args[0].kind == V_STR && str_at(prog, args[0].s)[0] && r->host.entity_find) {
                         count = rt_find_entities(
@@ -3189,10 +3207,8 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                             const char *flags;
                             int spawner;
                             if (!cls || strncmp(cls, "actor_", 6) != 0) continue;
-                            if (team_filter && team_filter[0]) {
-                                if (name_equal(team_filter, "allies") && strncmp(cls, "actor_ally_", 11) != 0) continue;
-                                if (name_equal(team_filter, "axis") && strncmp(cls, "actor_axis_", 11) != 0) continue;
-                            }
+                            const char *fallback = !strncmp(cls, "actor_ally_", 11) ? "allies" :
+                                                   !strncmp(cls, "actor_axis_", 11) ? "axis" : "";
                             flags = r->host.entity_key(r->host.user, ids[i], "spawnflags");
                             spawner = flags && (atoi(flags) & 1);
                             if (spawner != (id == GSC_BU_GETSPAWNERARRAY)) continue;
@@ -3200,9 +3216,22 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                                 const char *dead = r->host.entity_key(r->host.user, ids[i], "_hx_dead");
                                 if (dead && atoi(dead)) continue;
                             }
+                            if (nteams) {
+                                /* Scripts can reassign an actor (including to neutral)
+                                 * after spawning. Use the same field as actor.team. */
+                                GscVal actor = rt_entity(r, ids[i]);
+                                if (!actor.p) { rt_error(r, "GSC actor allocation limit"); break; }
+                                GscVal team = rt_get(r, (GscObj *)actor.p, "team");
+                                const char *actual = team.kind == V_STR ? str_at(prog, team.s) : fallback;
+                                int j;
+                                for (j = 0; j < nteams; ++j)
+                                    if (name_equal(str_at(prog, teams[j]), actual)) break;
+                                if (j == nteams) continue;
+                            }
                         }
                         {
                             GscVal e = rt_entity(r, ids[i]);
+                            if (!e.p) { rt_error(r, "GSC entity allocation limit"); break; }
                             if (a)
                                 arr_set(a, out_idx++, e);
                             else {

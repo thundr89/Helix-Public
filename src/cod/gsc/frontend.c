@@ -501,6 +501,7 @@ static int builtin(Front *c, int name) {
                  {"getallnodes", GSC_BU_GETNODEARRAY},
                  {"getvehiclenode", GSC_BU_GETVEHICLENODE},
                  {"getvehiclenodearray", GSC_BU_GETVEHICLENODEARRAY},
+                 {"getallvehiclenodes", GSC_BU_GETVEHICLENODEARRAY},
                  {"getaiarray", GSC_BU_GETAIARRAY},    {"getspawnerarray", GSC_BU_GETSPAWNERARRAY},
                  {"getspawnerteamarray", GSC_BU_GETSPAWNERARRAY},
                  {"getcvar", GSC_BU_GETCVAR},          {"getcvarint", GSC_BU_GETCVARINT},
@@ -1507,13 +1508,16 @@ int gsc_compile_runtime_options(const char *source, size_t size, GscProg *prog,
             }
             local(&c, id);
             if (previous == c.nlocals) {
-                /* Retail IW3 contains empty helpers such as f(name,val,val,val).
-                 * Their unused arguments still occupy distinct positional slots.
-                 * Keep ambiguous references in nonempty bodies an error. */
-                if (sig->body == sig->end)
-                    temporary(&c);
-                else
+                /* CoD1 SP passes the same expression twice in redsquare.gsc.
+                 * Preserve argument positions and the first visible binding.
+                 * Other profiles only permit duplicates in empty helpers. */
+#ifndef COD_SINGLEPLAYER
+                if (sig->body != sig->end) {
                     fail(&c, "duplicate parameter name");
+                    break;
+                }
+#endif
+                temporary(&c);
             }
             c.pos++;
             if (!accept(&c, ','))

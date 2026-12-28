@@ -971,3 +971,12 @@ add_executable(hxfs_cache_test
 target_include_directories(hxfs_cache_test PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
 add_test(NAME hxfs_cache_test COMMAND hxfs_cache_test)
+
+# Offline SP source inspection. No retail data is linked or installed.
+add_executable(gsc_sp_probe EXCLUDE_FROM_ALL tests/gsc_sp_probe.c
+    src/cod/gsc/frontend.c src/cod/gsc/compile.c src/cod/gsc/vm.c)
+target_compile_definitions(gsc_sp_probe PRIVATE COD_SINGLEPLAYER=1 GSC_OFFLINE_PROBE=1)
+target_include_directories(gsc_sp_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cod")
+if(UNIX)
+    target_link_libraries(gsc_sp_probe PRIVATE m)
+endif()

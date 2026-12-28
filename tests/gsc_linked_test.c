@@ -318,4 +318,91 @@ static void shared_target_names(void) {
     gsc_runtime_destroy(runtime);
 }
 
-int main(void){event_order(0);event_order(1);spatial_math();rejects_before_execution();dynamic_gameplay();registry_ownership();rejection_and_event_ownership();required_roots();dynamic_entity_lookup();delayed_shared_state();retired_cleanup();dvar_aliases();callback_queues_loaded_actor();shared_target_names();printf("linked GSC: %d checks, %d failures\n",checks,failures);return failures?1:0;}
+static int all_ids(void *user, const char *key, const char *value, int *ids, int cap) {
+    (void)user;
+    if (*key || *value || cap < 6) return 0;
+    for (int i=0; i<6; i++) ids[i] = i+1;
+    return 6;
+}
+
+static const char *corpus_key(void *user, int id, const char *key) {
+    static const char *classes[] = {"", "actor_axis_one", "actor_ally_two", "actor_axis_three",
+                                    "node_scripted", "info_vehicle_node", "info_vehicle_node_rotate"};
+    (void)user;
+    if (id < 1 || id > 6) return "";
+    if (!strcmp(key, "classname")) return classes[id];
+    if (!strcmp(key, "spawnflags") && id == 3) return "1";
+    return "";
+}
+
+static int arities[3];
+static int optional_args(void *user, int method, int receiver, const GscNativeValue *args,
+                         int argc, GscNativeValue *out) {
+    (void)user;
+    CHECK(method && receiver == 42 && argc >= 0 && argc <= 2);
+    if (argc < 0 || argc > 2) return -1;
+    arities[argc]++;
+    if (argc) CHECK(args[0].kind == GSC_NATIVE_INT && args[0].integer == 1);
+    if (argc == 2) CHECK(args[1].kind == GSC_NATIVE_VECTOR && args[1].vector[2] == 3);
+    out->kind = GSC_NATIVE_UNDEFINED;
+    return 1;
+}
+static int optional_legacy(void *u, const char *name, int method, int id,
+                           const GscNativeValue *args, int argc, GscNativeValue *out) {
+    CHECK(!strcmp(name, "shoot"));
+    return optional_args(u,method,id,args,argc,out);
+}
+static void corpus_forms(int linked) {
+    const char *src =
+        "main(){a=getAIArray();b=getAIArray(\"axis\");both=getAIArray(\"axis\",\"allies\");"
+        "b[0].team=\"neutral\";"
+        "level.ok=a.size==2 && b.size==1 && getAIArray(\"axis\").size==0 && "
+        "getAIArray(\"neutral\").size==1 && getAIArray(\"allies\").size==1 && "
+        "both.size==2 && getAIArray(\"axis\",\"allies\").size==1 && "
+        "getAIArray(\"neutral\",\"allies\").size==2 && getAIArray(\"allies\",\"allies\").size==1 && "
+        "getSpawnerTeamArray(\"axis\").size==1 && getAllNodes().size==1 && "
+        "getAllVehicleNodes().size==2 && optional()==0 && optional(3)==3 && optional(3,4)==7;"
+        "self shoot();self shoot(1);self shoot(1,(1,2,3));}"
+        "optional(a,b){if(!isdefined(a))return 0;if(!isdefined(b))return a;return a+b;}";
+    GscHost h={0};
+    GscNativeBinding entry={"shoot",GSC_BIND_METHOD,optional_args,NULL};
+    int ok=0;
+    h.entity_find=all_ids; h.entity_key=corpus_key; h.native_call=optional_legacy;
+    GscRuntime *r=linked?gsc_runtime_create_linked(&h,&entry,1):gsc_runtime_create(&h);
+    CHECK(r);
+    if (!r) return;
+    memset(arities,0,sizeof(arities));
+    if (linked) {
+        CHECK(gsc_runtime_add_source(r,"forms.gsc",src,strlen(src)));
+        CHECK(gsc_runtime_link(r));
+    }
+    CHECK(gsc_runtime_start(r,"forms.gsc",linked?NULL:src,linked?0:strlen(src),"main",42));
+    gsc_runtime_tick(r,0,20000);
+    CHECK(!gsc_runtime_errors(r));
+    CHECK(gsc_runtime_level_int(r,"ok",&ok) && ok);
+    CHECK(arities[0]==1 && arities[1]==1 && arities[2]==1);
+    gsc_runtime_destroy(r);
+}
+
+/* The host can return a full page of entities even if just one node matches. */
+static int full_page(void *user,const char *key,const char *value,int *ids,int cap) {
+    (void)user;(void)key;(void)value;
+    for(int i=0;i<cap;++i)ids[i]=i+1;
+    return cap;
+}
+static void sparse_nodes(void) {
+    GscHost h={0};
+    h.entity_find=full_page; h.entity_key=corpus_key;
+    const char *src="main(){level.count=getAllNodes().size+getAllVehicleNodes().size;}";
+    GscRuntime *r=gsc_runtime_create(&h);
+    int count=0;
+    CHECK(r);
+    if(!r)return;
+    CHECK(gsc_runtime_start(r,"sparse.gsc",src,strlen(src),"main",-1));
+    gsc_runtime_tick(r,0,20000);
+    CHECK(!gsc_runtime_errors(r));
+    CHECK(gsc_runtime_level_int(r,"count",&count) && count==3);
+    gsc_runtime_destroy(r);
+}
+
+int main(void){sparse_nodes();corpus_forms(0);corpus_forms(1);event_order(0);event_order(1);spatial_math();rejects_before_execution();dynamic_gameplay();registry_ownership();rejection_and_event_ownership();required_roots();dynamic_entity_lookup();delayed_shared_state();retired_cleanup();dvar_aliases();callback_queues_loaded_actor();shared_target_names();printf("linked GSC: %d checks, %d failures\n",checks,failures);return failures?1:0;}

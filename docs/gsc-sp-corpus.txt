@@ -1,0 +1,139 @@
+SP scripts inspected: 748
+builtin getaiarray argc:sites 0:28 1:166 2:3
+builtin getnodearray argc:sites 0:3 2:61
+builtin getspawnerarray argc:sites 0:30 1:22
+builtin getvehiclenodearray argc:sites 0:1 2:18
+method allowedstances argc:sites 1:80 2:18 3:9
+method animscripted argc:sites 4:167 5:3
+method attach argc:sites 1:1172 2:64 3:174
+method dospawn argc:sites 0:90 1:15
+method joltbody argc:sites 2:5 4:1
+method linkto argc:sites 1:52 2:23 4:40
+method moveto argc:sites 2:8 3:4 4:19
+method movex argc:sites 2:1 4:2
+method notify argc:sites 1:1052 2:50
+method orientmode argc:sites 1:42 2:41
+method playerlinkto argc:sites 1:5 3:10 4:1
+method playloopsound argc:sites 1:25 2:1
+method playsound argc:sites 1:328 2:110 3:15
+method rotateto argc:sites 2:5 4:2
+method rotatevelocity argc:sites 2:1 4:2
+method rotateyaw argc:sites 2:5 4:69
+method setanim argc:sites 1:12 2:2 3:17 4:23
+method setanimknob argc:sites 1:15 3:4 4:28
+method setanimknoball argc:sites 4:35 5:22
+method setanimknobrestart argc:sites 1:33 2:1 4:15
+method setflaggedanimknob argc:sites 2:10 4:10 5:72
+method setflaggedanimknoball argc:sites 3:1 5:3 6:71
+method setflaggedanimknobrestart argc:sites 2:6 3:1 5:25
+method setflaggedanimrestart argc:sites 2:4 3:2 5:2
+method setlookat argc:sites 1:2 2:1
+method shoot argc:sites 0:26 1:5 2:6
+method stalingradspawn argc:sites 0:33 1:7
+method stoploopsound argc:sites 0:6 1:10
+method teleport argc:sites 1:24 2:7
+named iprintlnbold argc:sites 1:34 2:2
+named line argc:sites 3:1 4:17 5:1
+named musicstop argc:sites 0:2 1:3
+named objective_add argc:sites 3:8 4:120
+named objective_string argc:sites 2:4 3:36
+named playfx argc:sites 2:132 3:9
+named playloopedfx argc:sites 4:1 5:1
+named print3d argc:sites 4:21 5:7
+named println argc:sites 1:466 2:202 3:54 4:20 5:2 6:3 7:6 8:1 9:1 10:1 11:1 12:1 13:1 14:3
+named spawn argc:sites 2:205 3:2
+airfield BSP/MAP selected entities 1759 1759 BSP-only/MAP-only signatures 0 0
+allied_start BSP/MAP selected entities 0 0 BSP-only/MAP-only signatures 0 0
+berlin BSP/MAP selected entities 1454 1454 BSP-only/MAP-only signatures 0 0
+brecourt BSP/MAP selected entities 1502 1502 BSP-only/MAP-only signatures 0 0
+burnville BSP/MAP selected entities 1888 1888 BSP-only/MAP-only signatures 0 0
+carride BSP/MAP selected entities 1293 1293 BSP-only/MAP-only signatures 0 0
+chateau BSP/MAP selected entities 1396 1396 BSP-only/MAP-only signatures 0 0
+credits BSP/MAP selected entities 826 479 BSP-only/MAP-only signatures 517 170
+dam BSP/MAP selected entities 1340 1340 BSP-only/MAP-only signatures 0 0
+dawnville BSP/MAP selected entities 1807 1807 BSP-only/MAP-only signatures 0 0
+factory BSP/MAP selected entities 1551 1551 BSP-only/MAP-only signatures 0 0
+hurtgen BSP/MAP selected entities 1798 1798 BSP-only/MAP-only signatures 0 0
+pathfinder BSP/MAP selected entities 1453 1453 BSP-only/MAP-only signatures 0 0
+pavlov BSP/MAP selected entities 1420 1420 BSP-only/MAP-only signatures 0 0
+pegasusday BSP/MAP selected entities 2242 2242 BSP-only/MAP-only signatures 0 0
+pegasusnight BSP/MAP selected entities 1127 1127 BSP-only/MAP-only signatures 0 0
+powcamp BSP/MAP selected entities 978 978 BSP-only/MAP-only signatures 0 0
+railyard BSP/MAP selected entities 765 765 BSP-only/MAP-only signatures 0 0
+redsquare BSP/MAP selected entities 1558 1558 BSP-only/MAP-only signatures 0 0
+rocket BSP/MAP selected entities 2268 2268 BSP-only/MAP-only signatures 0 0
+ru_stalingrad BSP/MAP selected entities 0 0 BSP-only/MAP-only signatures 0 0
+sewer BSP/MAP selected entities 754 754 BSP-only/MAP-only signatures 0 0
+ship BSP/MAP selected entities 1236 1236 BSP-only/MAP-only signatures 0 0
+stalingrad BSP/MAP selected entities 1309 1309 BSP-only/MAP-only signatures 0 0
+tankdrivecountry BSP/MAP selected entities 1731 1731 BSP-only/MAP-only signatures 0 0
+tankdrivetown BSP/MAP selected entities 929 929 BSP-only/MAP-only signatures 0 0
+training BSP/MAP selected entities 249 249 BSP-only/MAP-only signatures 0 0
+trainstation BSP/MAP selected entities 1326 1326 BSP-only/MAP-only signatures 0 0
+truckride BSP/MAP selected entities 2157 2157 BSP-only/MAP-only signatures 0 0
+uk_6ab BSP/MAP selected entities 0 0 BSP-only/MAP-only signatures 0 0
+uk_sas BSP/MAP selected entities 0 0 BSP-only/MAP-only signatures 0 0
+us_intro BSP/MAP selected entities 0 0 BSP-only/MAP-only signatures 0 0
+us_mid BSP/MAP selected entities 0 0 BSP-only/MAP-only signatures 0 0
+MAP pairs: 33/33. Strict linked roots: 6/33.
+Unresolved names by call kind: 60
+call/reference bullettracer 2 brecourt,stalingrad
+call/reference cinematic 1 berlin
+call/reference drawcompassfriendlies 1 stalingrad
+call/reference getmovedelta 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+call/reference getpartname 1 brecourt
+call/reference setculldist 1 pegasusnight
+call/reference spawnturret 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method addvehicletocompass 4 credits,railyard,tankdrivecountry,tankdrivetown
+method aimatpos 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method allowcrouch 15 brecourt,burnville,carride,credits,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,railyard,redsquare,stalingrad,tankdrivetown
+method allowprone 17 brecourt,burnville,carride,credits,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,sewer,stalingrad,tankdrivetown
+method allowstand 13 brecourt,burnville,credits,dawnville,factory,hurtgen,pavlov,pegasusday,pegasusnight,railyard,redsquare,stalingrad,tankdrivetown
+method animcustom 17 airfield,berlin,carride,chateau,credits,dam,factory,pathfinder,pavlov,powcamp,railyard,redsquare,rocket,stalingrad,tankdrivecountry,tankdrivetown,truckride
+method animmode 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method approxpathdist 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method cansee 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method canshoot 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method cantattackfromcover 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method checkgrenadethrow 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method checkprone 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method connectpaths 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method disablegrenadebounce 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method disconnectpaths 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method dropweapon 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method dumphistory 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method enablegrenadetouchdamage 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method getanimtime 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method getclosestenemysqdist 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method geteye 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method getmotionangle 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method getnormalhealth 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method getspeedmph 15 airfield,berlin,carride,chateau,credits,dam,factory,pathfinder,pavlov,powcamp,railyard,rocket,tankdrivecountry,tankdrivetown,truckride
+method getstandingnode 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method getturrettarget 2 pegasusday,pegasusnight
+method getvehicleowner 6 brecourt,hurtgen,pegasusday,pegasusnight,tankdrivecountry,tankdrivetown
+method getwheelsurface 20 airfield,berlin,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,tankdrivecountry,tankdrivetown,truckride
+method interruptpoint 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method issuppressed 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method isturretready 4 credits,railyard,tankdrivecountry,tankdrivetown
+method locklightvis 1 stalingrad
+method magicgrenademanual 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method makefakeai 2 redsquare,stalingrad
+method maketurretunusable 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method maymovetopoint 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method melee 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setaimanims 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setanimknob 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setautopickup 4 airfield,dam,tankdrivetown,truckride
+method setlookat 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setlookatanimnodes 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setlookatyawlimits 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setproneanimnodes 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setreverb 1 sewer
+method setturretteam 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method setvelocity 1 stalingrad
+method shoot 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method stopenginesound 2 chateau,pathfinder
+method stoplookat 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method throwgrenade 27 airfield,berlin,brecourt,burnville,carride,chateau,credits,dam,dawnville,factory,hurtgen,pathfinder,pavlov,pegasusday,pegasusnight,powcamp,railyard,redsquare,rocket,sewer,ship,stalingrad,tankdrivecountry,tankdrivetown,training,trainstation,truckride
+method useby 4 credits,railyard,tankdrivecountry,tankdrivetown
