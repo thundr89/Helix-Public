@@ -3159,7 +3159,7 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                             break;
                         }
                     }
-                    if (want_ai && r->host.entity_find) {
+                    if ((want_ai || (id == GSC_BU_GETNODEARRAY && argc == 0)) && r->host.entity_find) {
                         count = rt_find_entities(r, "", "", ids, 8192);
                     } else if (argc && args[0].kind == V_STR && str_at(prog, args[0].s)[0] && r->host.entity_find) {
                         count = rt_find_entities(
@@ -3196,6 +3196,10 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                             flags = r->host.entity_key(r->host.user, ids[i], "spawnflags");
                             spawner = flags && (atoi(flags) & 1);
                             if (spawner != (id == GSC_BU_GETSPAWNERARRAY)) continue;
+                            if (id == GSC_BU_GETAIARRAY) {
+                                const char *dead = r->host.entity_key(r->host.user, ids[i], "_hx_dead");
+                                if (dead && atoi(dead)) continue;
+                            }
                         }
                         {
                             GscVal e = rt_entity(r, ids[i]);

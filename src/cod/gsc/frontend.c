@@ -498,6 +498,7 @@ static int builtin(Front *c, int name) {
                  {"setcvar", GSC_BU_SET_CVAR},         {"getent", GSC_BU_GETENT},
                  {"getentarray", GSC_BU_GETENTARRAY},  {"isdefined", GSC_BU_DEFINED},
                  {"getnode", GSC_BU_GETNODE},          {"getnodearray", GSC_BU_GETNODEARRAY},
+                 {"getallnodes", GSC_BU_GETNODEARRAY},
                  {"getvehiclenode", GSC_BU_GETVEHICLENODE},
                  {"getvehiclenodearray", GSC_BU_GETVEHICLENODEARRAY},
                  {"getaiarray", GSC_BU_GETAIARRAY},    {"getspawnerarray", GSC_BU_GETSPAWNERARRAY},
