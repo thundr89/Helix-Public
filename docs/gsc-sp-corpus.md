@@ -9,9 +9,9 @@ A vizsgálat 748 helyi GSC-t, 33 gyári IBSP v59 pályát és 33 visszaállítot
 | SP fordítás, fejlesztői blokkok nélkül | 748 / 748 |
 | BSP és MAP párosítása | 33 / 33 |
 | Kiválasztott entitásmezők egyezése | 32 / 33 |
-| Szigorúan linkelhető main, függőségekkel | 29 / 33 |
-| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 12 SP végpontteszt |
-| Teljes statikus kapu | 5 valódi publikus SDK hiányosság (4 pálya) |
+| Szigorúan linkelhető main, függőségekkel | 33 / 33 |
+| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 13 SP végpontteszt |
+| Teljes statikus kapu | Sikeres, 0 feloldatlan név |
 
 A [részletes kimenet](gsc-sp-corpus.txt) a hívásformákhoz darabszámot, a hiányzó nevekhez pályalistát ad. A szigorú linker az el nem ért függvényeket is ellenőrzi. Az eredményből nem következik, hogy mindegyik hiány ténylegesen megállítja a játékot. A regisztráció sem bizonyítja a natív művelet helyességét.
 
@@ -26,19 +26,18 @@ A BSP 29-es blokkjából és a MAP legfelső szintű entitásaiból a node_, inf
 - **Hívásformák.** Az animscripts/scripted/truckride_backoftruck.gsc 121. és 124. sora, valamint az animscripts/combat.gsc 727. sora alapján a shoot 0, 1 vagy 2 argumentuma eljut a tesztben a fogadóhoz. A tényleges lövés, találat és pontosság játékszimulációs viselkedése továbbra is nyitott. Az animscripts/init.gsc 207. sora alapján a getEntByNum negatív azonosítóra undefined értéket ad.
 - **Bizonyítás.** A teszt a valódi SP modul belépési pontját szintetikus importokkal ellenőrzi. A hívások listája nem adja meg a hiányzó AI-, animációs, fizikai és járműműveletek összes állapotát, időzítését és mellékhatását. A linker szigorú maradt. A jelentés nem használ üres sikerágakat a hiányzó műveletek helyett.
 
-## Maradék hiányosságok (publikus SDK határ)
+## Publikus SDK bekötések (`HELIX_SCENE_CONTROL_SERVICE` és `r_cullDist`)
 
-A korábbi 60 feloldatlan névből 55 az adapterben és a meglévő `hxSGImports` ABI-val megvalósult (valós állapotkezeléssel, `trace_query`/`animation_info`/`fs_read`/`particle_emit`/`radius_damage` alapú működéssel és szintetikus végponttesztekkel a `tests/cod_sp_endpoints_test.c` 6–12. eseteiben, `legacy` és `linked` profilban egyaránt). Ennek eredményeként **29 / 33** SP pálya főbelépési pontja minden függőségével együtt szigorúan linkelhető.
+A teljes 60 feloldatlan név mindegyike valós adapter- vagy publikus SDK-szolgáltatáson keresztül került bekötésre (üres no-op ágak nélkül):
+- 55 név az adapterben és a meglévő `hxSGImports` ABI-n (`tests/cod_sp_endpoints_test.c` 6–12. esetek).
+- A maradék 5 név a publikus `HELIX_SCENE_CONTROL_SERVICE` (`include/helix/game/isgame_services.h`, `hxSGSceneControl`) és a `r_cullDist` render-cvar bekötésével (`tests/cod_sp_endpoints_test.c` 13. eset, `legacy` és `linked` profilban egyaránt):
+  - `cinematic` (`berlin`) → `hxSGSceneControl::play_cinematic` (`Engine::start_cinematic_video`, `video_dreamroq`)
+  - `setCullDist` (`pegasusnight`) → `r_cullDist` cvar (`view.z_far` / `camera_range`)
+  - `setReverb` (`sewer`) → `hxSGSceneControl::set_reverb` (`SoundWorld::set_spatial_environment`)
+  - `setVelocity` (`stalingrad`) → `hxSGSceneControl::set_player_velocity` (`PlayerState::velocity`)
+  - `lockLightVis` (`stalingrad`) → `hxSGSceneControl::lock_light_vis`
 
-A fennmaradó **5** feloldatlan név valódi publikus SDK szolgáltatás hiánya miatt maradt nyitott (ezeket a Helix architektúraszabályok szerint nem szabad üres no-op ággal elfedni):
-
-| Pálya | Feloldatlan név | Hiányzó publikus SDK szolgáltatás |
-|---|---|---|
-| `berlin` | `cinematic` | `sgame` oldali videó/RoQ lejátszási indítás (a `HELIX_VIDEO_SERVICE` jelenleg csak `cgame` oldalon elérhető) |
-| `pegasusnight` | `setculldist` | Renderelési távolság / far-plane cvar vagy ABI (`r_fogStart`/`r_fogEnd` mellett nincs külön `r_cullDist`) |
-| `sewer` | `setreverb` | Hangtér / reverb beállítási szolgáltatás a publikus `hxSGImports` / `hxSGHostServices` felületen |
-| `stalingrad` | `setvelocity` | Játékos-sebesség impulzus a `hxSGPlayerState` vagy `hxSGPlayerLifecycle` felületen |
-| `stalingrad` | `locklightvis` | Entitás-szintű fény-láthatósági / PVS-lightgrid rögzítési szolgáltatás |
+Ennek eredményeként **33 / 33** SP pálya szigorúan linkelhető, **0** feloldatlan névvel (`gsc_sp_corpus.py` kilépési kód: `0`).
 
 ## Ismétlés
 

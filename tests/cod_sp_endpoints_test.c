@@ -9,6 +9,43 @@ extern hxServerGame* helix_sgame_create(void);
 static int failures, errors, complete, writes, reject_update, invalid_fixture;
 static const char* profile;
 static int anim_case, played, wrong, removed, particles, explosions, dropped;
+static int cinematics, reverbs, velocities, light_locks;
+static char cull_dist_cvar[32];
+static int sc_play_cinematic(void* ctx,const char* path){
+    (void)ctx;
+    if(!path || strcmp(path,"cod_end.roq"))return 0;
+    ++cinematics;return 1;
+}
+static int sc_set_reverb(void* ctx,int client,const char* room,float dry,float wet,float fade){
+    (void)ctx;
+    if(client!=0 || !room || strcmp(room,"stoneroom"))return 0;
+    if(fabsf(dry-0.7f)>0.01f || fabsf(wet-0.3f)>0.01f || fabsf(fade-3.0f)>0.01f)return 0;
+    ++reverbs;return 1;
+}
+static int sc_set_velocity(void* ctx,int client,const float vel[3]){
+    (void)ctx;
+    if(client!=0 || !vel || vel[0]!=-400.f || vel[1]!=0.f || vel[2]!=100.f)return 0;
+    ++velocities;return 1;
+}
+static int sc_lock_light_vis(void* ctx,int entity,int locked){
+    (void)ctx;
+    if(entity!=100 || !locked)return 0;
+    ++light_locks;return 1;
+}
+static const hxSGSceneControl mock_scene_control={
+    HELIX_SCENE_CONTROL_VERSION,sizeof(hxSGSceneControl),NULL,
+    sc_play_cinematic,sc_set_reverb,sc_set_velocity,sc_lock_light_vis
+};
+static const void* mock_service_query(void* ctx,const char* name,uint32_t version,uint32_t min_size){
+    (void)ctx;
+    if(name && !strcmp(name,HELIX_SCENE_CONTROL_SERVICE) &&
+       version==HELIX_SCENE_CONTROL_VERSION && min_size<=sizeof(hxSGSceneControl))
+        return &mock_scene_control;
+    return NULL;
+}
+static const hxSGHostServices mock_host_services={
+    HELIX_SGAME_SERVICES_VERSION,sizeof(hxSGHostServices),NULL,mock_service_query
+};
 static int emit_particles(hxSGEngine* eng,const float* origin,const float* forward,
                           const hxSGParticle* list,int count){
     (void)eng;(void)origin;(void)forward;(void)list;
@@ -72,6 +109,12 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==13)text=
+        "main(){e=spawn(\"script_origin\",(0,0,0));"
+        "setCullDist(7200);cinematic(\"cod_end.roq\");"
+        "level.player setReverb(\"stoneroom\",.7,3);"
+        "level.player setVelocity((-400,0,100));"
+        "e lockLightVis();setcvar(\"fixture_complete\",1);}";
     if(anim_case==12)text=
         "#using_animtree(\"fixture\");main(){e=spawn(\"script_origin\",(0,0,0));"
         "t=spawn(\"script_origin\",(200,0,0));e.enemy=t;"
@@ -189,6 +232,7 @@ static void set_cvar(hxSGEngine* eng,const char* name,const char* value){
     if(!strcmp(name,"wrong"))wrong=1;
     if(!strcmp(name,"g_gsc_threads") && anim_case && removed)check(!atoi(value),"deleted receiver has no waiters");
     if(!strcmp(name,"fixture_complete"))complete=atoi(value);
+    if(!strcmp(name,"r_cullDist"))snprintf(cull_dist_cvar,sizeof(cull_dist_cvar),"%s",value);
 }
 static int history_lines;
 static void log_message(hxSGEngine* eng,const char* text){
@@ -331,6 +375,11 @@ static void run(const char* mode,int bad,int reject){
     if(anim_case==11){
         particles=rays=0;imp.particle_emit=emit_particles;imp.trace_query=query_ray;
     }
+    if(anim_case==13){
+        cinematics=reverbs=velocities=light_locks=0;
+        cull_dist_cvar[0]=0;
+        imp.services=&mock_host_services;
+    }
     if(anim_case==12){
         particles=explosions=dropped=rays=0;
         imp.particle_emit=emit_particles;imp.trace_query=query_ray;
@@ -349,7 +398,11 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_remove=remove_entity;played=wrong=removed=0;}
     check(game!=NULL,"SP module factory");if(!game)return;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==12){
+    if(anim_case==13){
+        check(complete && !errors && cinematics==1 && reverbs==1 && velocities==1 && light_locks==1 &&
+              !strcmp(cull_dist_cvar,"7200"),"scene control SDK services and r_cullDist");
+    }
+    else if(anim_case==12){
         game->run_frame(game,0);game->run_frame(game,500);game->run_frame(game,1000);
         check(complete && !errors && dropped==1 && explosions==1 && particles>=1,"anim time, suppression, aim/lookat, dropWeapon and grenade simulation");
     }
@@ -426,5 +479,6 @@ int main(void){
     anim_case=10;run("legacy",0,0);run("linked",0,0);
     anim_case=11;run("legacy",0,0);run("linked",0,0);
     anim_case=12;run("legacy",0,0);run("linked",0,0);
+    anim_case=13;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

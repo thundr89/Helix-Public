@@ -300,6 +300,11 @@ COD_NATIVE(enableGrenadeTouchDamage, GSC_BIND_METHOD)
 COD_NATIVE(checkGrenadeThrow, GSC_BIND_METHOD)
 COD_NATIVE(throwGrenade, GSC_BIND_METHOD)
 COD_NATIVE(magicGrenadeManual, GSC_BIND_METHOD)
+COD_NATIVE(cinematic, GSC_BIND_FUNCTION)
+COD_NATIVE(setCullDist, GSC_BIND_FUNCTION)
+COD_NATIVE(setReverb, GSC_BIND_METHOD)
+COD_NATIVE(setVelocity, GSC_BIND_METHOD)
+COD_NATIVE(lockLightVis, GSC_BIND_METHOD)
 #endif
 
 /* Special wrappers are defined separately from the generic host dispatcher. */

@@ -137,6 +137,18 @@ static int sp_stance_bit(const GscNativeValue *arg) {
     return 0;
 }
 
+static const hxSGSceneControl *sp_scene_control(CodGame *g) {
+    if (!g || !g->imp || g->imp->api_version < 20 || !g->imp->services || !g->imp->services->query)
+        return NULL;
+    const hxSGSceneControl *sc = (const hxSGSceneControl *)g->imp->services->query(
+        g->imp->services->context, HELIX_SCENE_CONTROL_SERVICE,
+        HELIX_SCENE_CONTROL_VERSION, sizeof(hxSGSceneControl));
+    if (!sc || sc->api_version != HELIX_SCENE_CONTROL_VERSION ||
+        sc->struct_size < sizeof(hxSGSceneControl))
+        return NULL;
+    return sc;
+}
+
 static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
                            const GscNativeValue *args, int argc, GscNativeValue *out) {
     hxSGImports *imp = g->imp;
@@ -235,6 +247,21 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         }
         return 1;
     }
+    if (!receiver && native_name(name, "cinematic")) {
+        const hxSGSceneControl *sc = sp_scene_control(g);
+        if (argc != 1 || args[0].kind != GSC_NATIVE_STRING || !args[0].text[0] ||
+            !sc || !sc->play_cinematic) return -1;
+        return sc->play_cinematic(sc->context, args[0].text) ? 1 : -1;
+    }
+    if (!receiver && native_name(name, "setCullDist")) {
+        double dist;
+        char text[48];
+        if (argc != 1 || !presentation_number(args, &dist) || dist < 0.0 || dist > 1e8 ||
+            !imp->cvar_set) return -1;
+        snprintf(text, sizeof(text), "%.9g", dist);
+        imp->cvar_set(g->eng, "r_cullDist", text);
+        return 1;
+    }
     if (!receiver) return 0;
     if (native_name(name, "getEye")) {
         if (argc || !sp_entity_eye(g, id, start)) return -1;
@@ -283,6 +310,34 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         else
             out->integer = 1;
         return 1;
+    }
+    if (native_name(name, "setReverb")) {
+        const hxSGSceneControl *sc = sp_scene_control(g);
+        double dry = 1.0, wet = 0.0, fade = 0.0;
+        int client = (id <= -3 && id >= -2 - COD_CLIENTS) ? (-3 - id) : -1;
+        if (argc < 2 || argc > 4 || args[0].kind != GSC_NATIVE_STRING ||
+            !presentation_number(args + 1, &dry) || dry < 0.0 || dry > 1.0 ||
+            !sc || !sc->set_reverb) return -1;
+        if (argc == 2) {
+            wet = 1.0 - dry;
+        } else if (argc == 3) {
+            double v2;
+            if (!presentation_number(args + 2, &v2) || v2 < 0.0) return -1;
+            if (v2 > 1.0) { wet = 1.0 - dry; fade = v2; }
+            else { wet = v2; }
+        } else {
+            if (!presentation_number(args + 2, &wet) || wet < 0.0 || wet > 1.0 ||
+                !presentation_number(args + 3, &fade) || fade < 0.0) return -1;
+        }
+        return sc->set_reverb(sc->context, client, args[0].text,
+                              (float)dry, (float)wet, (float)fade) ? 1 : -1;
+    }
+    if (native_name(name, "setVelocity")) {
+        const hxSGSceneControl *sc = sp_scene_control(g);
+        int client = (id <= -3 && id >= -2 - COD_CLIENTS) ? (-3 - id) : -1;
+        if (argc != 1 || client < 0 || !scene_vec(args, start) ||
+            !sc || !sc->set_player_velocity) return -1;
+        return sc->set_player_velocity(sc->context, client, start) ? 1 : -1;
     }
     if (id < 0) return 0;
     if (native_name(name,"animMode")) {
@@ -806,6 +861,11 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
             !presentation_number(args+2, &delay) || delay < 0.0) return -1;
         (void)sp_grenade_spawn(g, id, start, end, (float)delay);
         return 1;
+    }
+    if (native_name(name, "lockLightVis")) {
+        const hxSGSceneControl *sc = sp_scene_control(g);
+        if (argc || !sc || !sc->lock_light_vis) return -1;
+        return sc->lock_light_vis(sc->context, id, 1) ? 1 : -1;
     }
     return 0;
 }
