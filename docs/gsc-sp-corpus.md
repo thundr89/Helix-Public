@@ -9,9 +9,9 @@ A vizsgálat 748 helyi GSC-t, 33 gyári IBSP v59 pályát és 33 visszaállítot
 | SP fordítás, fejlesztői blokkok nélkül | 748 / 748 |
 | BSP és MAP párosítása | 33 / 33 |
 | Kiválasztott entitásmezők egyezése | 32 / 33 |
-| Szigorúan linkelhető main, függőségekkel | 6 / 33 |
-| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés |
-| Teljes statikus kapu | Sikertelen, 60 feloldatlan név |
+| Szigorúan linkelhető main, függőségekkel | 29 / 33 |
+| Szintetikus és modulpróbák | 6 / 6, köztük 258 VM-ellenőrzés és 12 SP végpontteszt |
+| Teljes statikus kapu | 5 valódi publikus SDK hiányosság (4 pálya) |
 
 A [részletes kimenet](gsc-sp-corpus.txt) a hívásformákhoz darabszámot, a hiányzó nevekhez pályalistát ad. A szigorú linker az el nem ért függvényeket is ellenőrzi. Az eredményből nem következik, hogy mindegyik hiány ténylegesen megállítja a játékot. A regisztráció sem bizonyítja a natív művelet helyességét.
 
@@ -26,47 +26,19 @@ A BSP 29-es blokkjából és a MAP legfelső szintű entitásaiból a node_, inf
 - **Hívásformák.** Az animscripts/scripted/truckride_backoftruck.gsc 121. és 124. sora, valamint az animscripts/combat.gsc 727. sora alapján a shoot 0, 1 vagy 2 argumentuma eljut a tesztben a fogadóhoz. A tényleges lövés, találat és pontosság játékszimulációs viselkedése továbbra is nyitott. Az animscripts/init.gsc 207. sora alapján a getEntByNum negatív azonosítóra undefined értéket ad.
 - **Bizonyítás.** A teszt a valódi SP modul belépési pontját szintetikus importokkal ellenőrzi. A hívások listája nem adja meg a hiányzó AI-, animációs, fizikai és járműműveletek összes állapotát, időzítését és mellékhatását. A linker szigorú maradt. A jelentés nem használ üres sikerágakat a hiányzó műveletek helyett.
 
-## Közös hiányok és pályánkénti eltérések
+## Maradék hiányosságok (publikus SDK határ)
 
-Mind a 27 sikertelen gyökérben ugyanaz a 38 név is hiányzik. Ezeket érdemes együtt vizsgálni.
+A korábbi 60 feloldatlan névből 55 az adapterben és a meglévő `hxSGImports` ABI-val megvalósult (valós állapotkezeléssel, `trace_query`/`animation_info`/`fs_read`/`particle_emit`/`radius_damage` alapú működéssel és szintetikus végponttesztekkel a `tests/cod_sp_endpoints_test.c` 6–12. eseteiben, `legacy` és `linked` profilban egyaránt). Ennek eredményeként **29 / 33** SP pálya főbelépési pontja minden függőségével együtt szigorúan linkelhető.
 
-`aimatpos`, `animmode`, `approxpathdist`, `cansee`, `canshoot`, `cantattackfromcover`, `checkgrenadethrow`, `checkprone`, `connectpaths`, `disablegrenadebounce`, `disconnectpaths`, `dropweapon`, `dumphistory`, `enablegrenadetouchdamage`, `getanimtime`, `getclosestenemysqdist`, `geteye`, `getmotionangle`, `getmovedelta`, `getnormalhealth`, `getstandingnode`, `interruptpoint`, `issuppressed`, `magicgrenademanual`, `maketurretunusable`, `maymovetopoint`, `melee`, `setaimanims`, `setanimknob`, `setlookat`, `setlookatanimnodes`, `setlookatyawlimits`, `setproneanimnodes`, `setturretteam`, `shoot`, `spawnturret`, `stoplookat`, `throwgrenade`
+A fennmaradó **5** feloldatlan név valódi publikus SDK szolgáltatás hiánya miatt maradt nyitott (ezeket a Helix architektúraszabályok szerint nem szabad üres no-op ággal elfedni):
 
-| Pálya | Feloldatlan nevek | A közös listán felül |
-|---|---:|---|
-| `airfield` | 42 | `animcustom`, `getspeedmph`, `getwheelsurface`, `setautopickup` |
-| `allied_start` | 0 | – |
-| `berlin` | 42 | `animcustom`, `cinematic`, `getspeedmph`, `getwheelsurface` |
-| `brecourt` | 44 | `allowcrouch`, `allowprone`, `allowstand`, `bullettracer`, `getpartname`, `getvehicleowner` |
-| `burnville` | 41 | `allowcrouch`, `allowprone`, `allowstand` |
-| `carride` | 43 | `allowcrouch`, `allowprone`, `animcustom`, `getspeedmph`, `getwheelsurface` |
-| `chateau` | 42 | `animcustom`, `getspeedmph`, `getwheelsurface`, `stopenginesound` |
-| `credits` | 47 | `addvehicletocompass`, `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `getspeedmph`, `getwheelsurface`, `isturretready`, `useby` |
-| `dam` | 42 | `animcustom`, `getspeedmph`, `getwheelsurface`, `setautopickup` |
-| `dawnville` | 42 | `allowcrouch`, `allowprone`, `allowstand`, `getwheelsurface` |
-| `factory` | 44 | `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `getspeedmph`, `getwheelsurface` |
-| `hurtgen` | 43 | `allowcrouch`, `allowprone`, `allowstand`, `getvehicleowner`, `getwheelsurface` |
-| `pathfinder` | 44 | `allowcrouch`, `allowprone`, `animcustom`, `getspeedmph`, `getwheelsurface`, `stopenginesound` |
-| `pavlov` | 44 | `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `getspeedmph`, `getwheelsurface` |
-| `pegasusday` | 44 | `allowcrouch`, `allowprone`, `allowstand`, `getturrettarget`, `getvehicleowner`, `getwheelsurface` |
-| `pegasusnight` | 45 | `allowcrouch`, `allowprone`, `allowstand`, `getturrettarget`, `getvehicleowner`, `getwheelsurface`, `setculldist` |
-| `powcamp` | 42 | `allowprone`, `animcustom`, `getspeedmph`, `getwheelsurface` |
-| `railyard` | 47 | `addvehicletocompass`, `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `getspeedmph`, `getwheelsurface`, `isturretready`, `useby` |
-| `redsquare` | 44 | `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `getwheelsurface`, `makefakeai` |
-| `rocket` | 41 | `animcustom`, `getspeedmph`, `getwheelsurface` |
-| `ru_stalingrad` | 0 | – |
-| `sewer` | 40 | `allowprone`, `setreverb` |
-| `ship` | 38 | – |
-| `stalingrad` | 47 | `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `bullettracer`, `drawcompassfriendlies`, `locklightvis`, `makefakeai`, `setvelocity` |
-| `tankdrivecountry` | 45 | `addvehicletocompass`, `animcustom`, `getspeedmph`, `getvehicleowner`, `getwheelsurface`, `isturretready`, `useby` |
-| `tankdrivetown` | 49 | `addvehicletocompass`, `allowcrouch`, `allowprone`, `allowstand`, `animcustom`, `getspeedmph`, `getvehicleowner`, `getwheelsurface`, `isturretready`, `setautopickup`, `useby` |
-| `training` | 38 | – |
-| `trainstation` | 38 | – |
-| `truckride` | 42 | `animcustom`, `getspeedmph`, `getwheelsurface`, `setautopickup` |
-| `uk_6ab` | 0 | – |
-| `uk_sas` | 0 | – |
-| `us_intro` | 0 | – |
-| `us_mid` | 0 | – |
+| Pálya | Feloldatlan név | Hiányzó publikus SDK szolgáltatás |
+|---|---|---|
+| `berlin` | `cinematic` | `sgame` oldali videó/RoQ lejátszási indítás (a `HELIX_VIDEO_SERVICE` jelenleg csak `cgame` oldalon elérhető) |
+| `pegasusnight` | `setculldist` | Renderelési távolság / far-plane cvar vagy ABI (`r_fogStart`/`r_fogEnd` mellett nincs külön `r_cullDist`) |
+| `sewer` | `setreverb` | Hangtér / reverb beállítási szolgáltatás a publikus `hxSGImports` / `hxSGHostServices` felületen |
+| `stalingrad` | `setvelocity` | Játékos-sebesség impulzus a `hxSGPlayerState` vagy `hxSGPlayerLifecycle` felületen |
+| `stalingrad` | `locklightvis` | Entitás-szintű fény-láthatósági / PVS-lightgrid rögzítési szolgáltatás |
 
 ## Ismétlés
 

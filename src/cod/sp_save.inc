@@ -888,6 +888,14 @@ static int sp_apply_pending_load(CodGame* g) {
         return 0;
     }
     gsc_runtime_rebase_time(g->runtime, g->scene_now);
+    sp_paths_restore(g);
+    for (i=0; i<COD_MAX_ACTORS; ++i)
+        if (g->actors[i].active) {
+            g->actors[i].anim_mode = sp_flag(g,g->actors[i].entity,"@animMode");
+            g->actors[i].fake_ai = sp_flag(g,g->actors[i].entity,"@fakeAI");
+            g->actors[i].cant_attack_from_cover = sp_flag(g,g->actors[i].entity,"@cantAttackFromCover");
+        }
+    g->history_size = g->history_next = 0;
     free(payload);
 
     /* Apply player vitals, position, angles, weapons, and HUD/objectives to engine. */

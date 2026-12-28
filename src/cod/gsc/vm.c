@@ -1778,6 +1778,22 @@ static void rt_link(GscRuntime *r) {
                 continue;
             memset(visited, 0, sizeof(visited));
             fn = rt_resolve(r, target, name, visited);
+#ifdef COD_SINGLEPLAYER
+            /* CoD1 maps pass a script function, not a string or animation handle.
+             * The stack already contains [receiver, function]. Schedule it like
+             * an entity thread so wait/endon operate on its own frame. */
+            if (fn == -1 && in->op == GSC_METHOD && name_equal(name,"animcustom")) {
+                if (argc != 1) {
+                    rt_error(r,"animCustom expects one function reference");
+                    continue;
+                }
+                in->op = GSC_INDIRECT;
+                in->a = 3; /* explicit receiver and threaded */
+                in->b = 0;
+                in->str = -1;
+                continue;
+            }
+#endif
             if (fn < 0)
                 continue;
             in->op = (unsigned char)(ref           ? GSC_FUNC_REF
