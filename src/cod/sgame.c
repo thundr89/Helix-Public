@@ -1178,19 +1178,32 @@ static int sp_route_step(CodGame* g,const float* cur,const float* goal,int stanc
 }
 
 static int sp_chain_destination(CodGame* g,CodActor* a,const float* player,float* target) {
-    float points[64][3], nearest=FLT_MAX;
-    int id=g->friendly_chain_node, count=0, front=0, offset=(int)(a-g->actors)%4;
+    float points[128][3], nearest=FLT_MAX;
+    int ids[128], head=0, count=0, front=0, offset=(int)(a-g->actors)%4;
     GscArgument v;
-    while(count<64 && id>=0) {
-        int next;
-        const char* name;
-        if(!g->imp->entity_transform(g->eng,id,NULL,NULL,points[count],NULL)) break;
-        float d=sp_dist_sq(player,points[count]);
-        if(d<nearest){nearest=d;front=count;}
-        ++count;
-        name=host_key(g,id,"target");
-        if(!name || !*name || host_find(g,"targetname",name,&next,1)<1 || next==id) break;
-        id=next;
+    if (g->friendly_chain_node < 0) return 0;
+    ids[0] = g->friendly_chain_node;
+    if (!g->imp->entity_transform(g->eng, ids[0], NULL, NULL, points[0], NULL)) return 0;
+    nearest = sp_dist_sq(player, points[0]);
+    count = 1;
+    /* CoD1 friendly chains can branch via shared targetname (e.g. a cover dead-end
+     * and a continuation node sharing auto1445/auto1516 in pathfinder.map). Traverse
+     * all matching targets in BFS order so dead-end cover nodes never truncate the chain. */
+    while (head < count && count < 128) {
+        int cur_id = ids[head++];
+        const char* name = host_key(g, cur_id, "target");
+        int next_ids[16], nn, ni, k;
+        if (!name || !*name) continue;
+        nn = host_find(g, "targetname", name, next_ids, 16);
+        for (ni = 0; ni < nn && count < 128; ++ni) {
+            int nid = next_ids[ni], seen = 0;
+            for (k = 0; k < count; ++k) if (ids[k] == nid) { seen = 1; break; }
+            if (seen) continue;
+            if (!g->imp->entity_transform(g->eng, nid, NULL, NULL, points[count], NULL)) continue;
+            float d = sp_dist_sq(player, points[count]);
+            if (d < nearest) { nearest = d; front = count; }
+            ids[count++] = nid;
+        }
     }
     if(!count)return 0;
     if(gsc_runtime_get_entity_value(g->runtime,a->entity,"followmin",NULL,&v) &&
