@@ -100,12 +100,15 @@ typedef struct GscThreadDiag {
     int wait_until_ms;  /* valid when state==1 */
     int wait_since_ms;  /* runtime clock when thread entered wait state */
     int wait_age_ms;    /* runtime now - wait_since_ms */
+    unsigned wait_id;   /* unique monotonic id for this wait instance */
+    int wait_mismatch_count; /* mismatches received by THIS wait instance */
     int ip;
     int line;
     char file[96];
     char function[64];
     char wait_event[64];
     char wait_match[64];
+    char wait_last_mismatch_arg[64];
     char endon_events[128];
 } GscThreadDiag;
 /* Inspect live threads (state != 3). Pass filter_entity == INT_MIN for all, or a
@@ -113,6 +116,7 @@ typedef struct GscThreadDiag {
 int gsc_runtime_inspect_threads(const GscRuntime* runtime, int filter_entity,
                                 GscThreadDiag* out, int cap, int* total_out);
 typedef struct GscNotifyDiag {
+    unsigned seq;
     int time_ms;
     int entity;         /* receiver entity id, -1=level, -2=game, <=-3=player, INT_MIN=other */
     int woken;          /* threads woken by waittill/waittillmatch */

@@ -60,6 +60,8 @@ typedef struct CodActor {
     int last_tick_ms;
     float diag_last_pos[3];
     int diag_pos_valid, diag_last_move_ms;
+    float diag_goal_init_dist, diag_goal_last_dist;
+    int diag_goal_set_ms, diag_goal_progress_ms, diag_nav_blocked;
     char anim_tree[64];
     /* Transient SDK playback state, reconstructed when gameplay resumes. */
     char body_clip[192], face_clip[192];
@@ -118,6 +120,23 @@ typedef struct CodPendingNotify {
 } CodPendingNotify;
 enum { COD_PATH_BLOCKERS=256, COD_HISTORY=128 };
 enum { COD_CORPSE_LIFETIME_MS = 5000, COD_MAX_ACTORS = 128, COD_PENDING_NOTIFIES_INIT = 256, COD_PENDING_NOTIFIES_MAX = 4096 };
+typedef struct CodDiagActorSnap {
+    int entity, has_goal;
+    float pos[3], goal_dist;
+    const char* state;
+} CodDiagActorSnap;
+typedef struct CodDiagTrigSnap {
+    int entity, fires, rejects;
+} CodDiagTrigSnap;
+typedef struct CodDiagSnapshot {
+    int valid, time_ms, frame, thread_count, noop_total;
+    CodDiagActorSnap actors[COD_MAX_ACTORS];
+    int actor_count;
+    CodDiagTrigSnap triggers[512];
+    int trigger_count;
+    unsigned wait_ids[512];
+    int wait_id_count;
+} CodDiagSnapshot;
 typedef struct CodCorpse {
     int entity;
     int64_t expires_ms;
@@ -149,7 +168,7 @@ typedef struct CodGame {
     struct {int active,team,linked,link_entity,state,maxhealth;char weapon[64],sessionteam[16],body[256],viewmodel[256],current_menu[128],headicon[256],statusicon[256],headiconteam[16];int attach_count;struct{char model[256],tag[96];int ignore;} attachments[16];} players[COD_CLIENTS];
     struct {int id,visible,picked;char allow[96],weapon[64];float origin[3];} placed[256];
     int placed_count,placed_poll;
-    struct {int id,model,is_use,fired,next_fire_ms;char hint[256];} triggers[512];
+    struct {int id,model,is_use,fired,next_fire_ms;char hint[256];int diag_fires,diag_last_act,diag_last_fire_ms,diag_rejects;const char* diag_last_rej;} triggers[512];
     int trigger_count,trig_use_buttons[COD_CLIENTS],trig_damage_next[COD_CLIENTS],trig_use_available;
     int friendly_chain_node;
     int friendly_chain_starts[8];
@@ -200,8 +219,11 @@ typedef struct CodGame {
     char sp_next_map[64];
     char sp_pending_load[64];
     int diag_frames, diag_dumped;
+    int diag_times_parsed, diag_times_count, diag_times_next;
+    int diag_times_ms[16];
     CodDiagNoop diag_noops[64];
     int diag_noop_count, diag_noop_total;
+    CodDiagSnapshot diag_prev;
 } CodGame;
 
 static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* desc_override);
@@ -1357,6 +1379,11 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
         dy = a->goal_pos[1] - cur[1];
         dz = a->goal_pos[2] - cur[2];
         dist = is_ladder ? sqrtf(dx * dx + dy * dy + dz * dz) : sqrtf(dx * dx + dy * dy);
+        if (dist + 1.0f < a->diag_goal_last_dist) {
+            a->diag_goal_last_dist = dist;
+            a->diag_goal_progress_ms = now;
+            a->diag_nav_blocked = 0;
+        }
         step = (is_ladder ? 95.f : a->speed) * dt;
         float arrive_rad = 12.f;
         if (!is_ladder && a->traverse_mode == 0 && !a->route_waypoint && g->runtime &&
@@ -2450,19 +2477,30 @@ static void trigger_apply_wait(CodGame* g, int idx) {
     }
 }
 
+static void trigger_diag_fire(CodGame* g, int idx, int activator) {
+    if (!g || idx < 0 || idx >= g->trigger_count) return;
+    g->triggers[idx].diag_fires++;
+    g->triggers[idx].diag_last_act = activator;
+    g->triggers[idx].diag_last_fire_ms = g->scene_now;
+}
+static void trigger_diag_reject(CodGame* g, int idx, const char* reason) {
+    if (!g || idx < 0 || idx >= g->trigger_count || !reason) return;
+    g->triggers[idx].diag_rejects++;
+    g->triggers[idx].diag_last_rej = reason;
+}
 static void triggers_frame(CodGame* g) {
     int i,c;
     if(!g->runtime || !g->imp || g->imp->api_version<6 || !g->imp->player_view)return;
     for(i=0;i<g->trigger_count;i++) {
         int sf;
         if(g->triggers[i].is_use==1 || g->triggers[i].is_use==3 || g->triggers[i].model<=0)continue;
-        if(g->triggers[i].fired)continue;
-        if(g->triggers[i].next_fire_ms && g->scene_now < g->triggers[i].next_fire_ms)continue;
-        if(atoi(host_key(g,g->triggers[i].id,"_hx_deleted")))continue;
+        if(g->triggers[i].fired){g->triggers[i].diag_last_rej="ALREADY_FIRED";continue;}
+        if(g->triggers[i].next_fire_ms && g->scene_now < g->triggers[i].next_fire_ms){g->triggers[i].diag_last_rej="COOLDOWN";continue;}
+        if(atoi(host_key(g,g->triggers[i].id,"_hx_deleted"))){g->triggers[i].diag_last_rej="DELETED";continue;}
         sf=atoi(host_key(g,g->triggers[i].id,"spawnflags"));
         /* CoD1 cod.def (#32): trigger_hurt (dmg default 5, 1=START_OFF, 16=SLOW, 32=ONCE). */
         if (g->triggers[i].is_use == 6) {
-            if (sf & 1) continue;
+            if (sf & 1) { g->triggers[i].diag_last_rej = "START_OFF"; continue; }
             for (c = 0; c < COD_CLIENTS; ++c) {
                 hxSGPlayerView v;
                 if (!g->players[c].active || g->players[c].team < 0) continue;
@@ -2470,6 +2508,7 @@ static void triggers_frame(CodGame* g) {
                 if (entity_player_touching(g, g->triggers[i].id, g->triggers[i].model, &v)) {
                     const char* ds = host_key(g, g->triggers[i].id, "dmg");
                     int dmg = (ds && ds[0]) ? atoi(ds) : 5;
+                    trigger_diag_fire(g, i, -3 - c);
                     if (dmg > 0 && g->imp->api_version >= 12 && g->imp->player_finish_damage)
                         g->imp->player_finish_damage(g->eng, c, -1, dmg);
                     if (sf & 32) g->triggers[i].fired = 1;
@@ -2477,6 +2516,9 @@ static void triggers_frame(CodGame* g) {
                 }
             }
             continue;
+        }
+        if ((sf & 8) && g->triggers[i].is_use != 2 && g->triggers[i].is_use != 5) {
+            g->triggers[i].diag_last_rej = "NOTPLAYER_MASK";
         }
         if(!(sf & 8) || g->triggers[i].is_use==2 || g->triggers[i].is_use==5) {
             for(c=0;c<COD_CLIENTS;c++) {
@@ -2487,6 +2529,7 @@ static void triggers_frame(CodGame* g) {
                    entity_player_touching(g,g->triggers[i].id,g->triggers[i].model,&v)) {
                     GscArgument actor;memset(&actor,0,sizeof(actor));
                     actor.kind=4;actor.integer=-3-c;
+                    trigger_diag_fire(g, i, -3 - c);
                     if(g->triggers[i].is_use==4) g->triggers[i].fired=1;
                     else if(g->triggers[i].is_use==0 && g->singleplayer) trigger_apply_wait(g, i);
                     if(g->triggers[i].is_use==5 && g->singleplayer) {
@@ -2540,6 +2583,7 @@ static void triggers_frame(CodGame* g) {
                     memset(&actor, 0, sizeof(actor));
                     actor.kind = GSC_NATIVE_ENTITY;
                     actor.integer = a->entity;
+                    trigger_diag_fire(g, i, a->entity);
                     if (g->triggers[i].is_use == 4) g->triggers[i].fired = 1;
                     else trigger_apply_wait(g, i);
                     gsc_runtime_notify(g->runtime, g->triggers[i].id, "trigger", &actor, 1);
@@ -2563,6 +2607,7 @@ static void triggers_frame(CodGame* g) {
                     memset(&veh, 0, sizeof(veh));
                     veh.kind = GSC_NATIVE_ENTITY;
                     veh.integer = vids[vi];
+                    trigger_diag_fire(g, i, vids[vi]);
                     if (g->triggers[i].is_use == 4) g->triggers[i].fired = 1;
                     else trigger_apply_wait(g, i);
                     gsc_runtime_notify(g->runtime, g->triggers[i].id, "trigger", &veh, 1);
@@ -5692,6 +5737,11 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                 a->scripted_anim_end_ms = 0;
                 a->has_goal = 1;
                 a->last_tick_ms = g->scene_now;
+                a->diag_goal_init_dist = sqrtf(dx*dx + dy*dy);
+                a->diag_goal_last_dist = a->diag_goal_init_dist;
+                a->diag_goal_set_ms = g->scene_now;
+                a->diag_goal_progress_ms = g->scene_now;
+                a->diag_nav_blocked = 0;
                 if (a->traverse_mode == 1) move_clip = "cod/animations/jump_over_low_wall.hxa";
                 else if (a->traverse_mode == 2) move_clip = "cod/animations/ladder_climbup.hxa";
                 else if (a->traverse_mode == 3) move_clip = "cod/animations/ladder_climbdown.hxa";
@@ -7014,9 +7064,13 @@ static void scene_reset(CodGame* g) {
     g->sp_next_map[0] = '\0';
     g->diag_frames = 0;
     g->diag_dumped = 0;
+    g->diag_times_parsed = 0;
+    g->diag_times_count = 0;
+    g->diag_times_next = 0;
     memset(g->diag_noops, 0, sizeof(g->diag_noops));
     g->diag_noop_count = 0;
     g->diag_noop_total = 0;
+    memset(&g->diag_prev, 0, sizeof(g->diag_prev));
     if (g->imp && g->imp->cvar_set) g->imp->cvar_set(g->eng, "ui_flash_text", "");
     for(id=0;id<COD_CLIENTS;id++){g->client_announcement_id[id]=-1;g->client_announcement_end[id]=0;}
 }
@@ -7746,15 +7800,40 @@ static void sg_frame(hxServerGame* self, int time_ms) {
     for(i=0;i<COD_CLIENTS;i++)pump_player_event(g,i);
     gsc_runtime_tick(g->runtime,time_ms-g->clock_origin,20000);
     g->diag_frames++;
-    if (!g->diag_dumped && g->imp && g->imp->cvar_string && g->imp->print) {
-        const char* df = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_frame");
-        const char* dm = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_ms");
-        int dump_frame = (df && df[0]) ? atoi(df) : 0;
-        int dump_ms = (dm && dm[0]) ? atoi(dm) : 0;
-        if ((dump_frame > 0 && g->diag_frames >= dump_frame) ||
-            (dump_ms > 0 && g->scene_now >= dump_ms)) {
-            g->diag_dumped = 1;
+    if (g->imp && g->imp->cvar_string && g->imp->print) {
+        if (!g->diag_times_parsed) {
+            const char* dt = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_times");
+            g->diag_times_parsed = 1;
+            g->diag_times_count = 0;
+            g->diag_times_next = 0;
+            if (dt && dt[0]) {
+                const char* p = dt;
+                while (*p && g->diag_times_count < 16) {
+                    char* end = NULL;
+                    long v = strtol(p, &end, 10);
+                    if (end == p) { ++p; continue; }
+                    if (v >= 0) g->diag_times_ms[g->diag_times_count++] = (int)v;
+                    p = end;
+                    while (*p == ',' || *p == ' ' || *p == ';') ++p;
+                }
+            }
+        }
+        if (g->diag_times_next < g->diag_times_count &&
+            g->scene_now >= g->diag_times_ms[g->diag_times_next]) {
+            while (g->diag_times_next < g->diag_times_count &&
+                   g->scene_now >= g->diag_times_ms[g->diag_times_next])
+                g->diag_times_next++;
             sp_diag_dump(g, "all", INT_MIN);
+        } else if (!g->diag_dumped) {
+            const char* df = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_frame");
+            const char* dm = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_ms");
+            int dump_frame = (df && df[0]) ? atoi(df) : 0;
+            int dump_ms = (dm && dm[0]) ? atoi(dm) : 0;
+            if ((dump_frame > 0 && g->diag_frames >= dump_frame) ||
+                (dump_ms > 0 && g->scene_now >= dump_ms)) {
+                g->diag_dumped = 1;
+                sp_diag_dump(g, "all", INT_MIN);
+            }
         }
     }
     if (g->singleplayer && g->imp->player_weapon_name) {
@@ -7924,13 +8003,90 @@ static void sp_diag_entity_tag(CodGame* g, int ent, char* buf, size_t cap) {
     }
 }
 
+static const char* sp_diag_actor_state(CodGame* g, const CodActor* a, const float pos[3], float dist) {
+    int stall_ms, prog_ms;
+    if (!a) return "UNKNOWN";
+    if (a->scripted_anim && g->scene_now < a->scripted_anim_end_ms) return "SCRIPTED_ANIM";
+    if (sp_ent_link_find(g, a->entity) != NULL) return "LINKED";
+    if (!a->has_goal) return "IDLE_INTENTIONAL";
+    if (a->anim_mode >= SP_ANIM_NO_PHYSICS) return "BLOCKED_ANIM_MODE";
+    if (dist >= 0.f && dist < 12.f) return "GOAL_WAITING";
+    stall_ms = a->diag_pos_valid ? (g->scene_now - a->diag_last_move_ms) : 0;
+    prog_ms = g->scene_now - a->diag_goal_progress_ms;
+    if (stall_ms < 500 || prog_ms < 500) return "MOVING";
+    if (g->imp && g->imp->trace && a->traverse_mode == 0) {
+        float tgt[3] = { a->goal_pos[0], a->goal_pos[1], pos[2] };
+        if (!sp_walk_clear(g, pos, tgt, a->stance)) {
+            float wp[3];
+            if (sp_route_step(g, pos, a->goal_pos, a->stance, wp)) return "NAV_BLOCKED";
+            return "GOAL_UNREACHABLE";
+        }
+    }
+    return "STALLED_GOAL";
+}
+
+static int sp_diag_state_is_abnormal(const char* st) {
+    return !strcmp(st, "NAV_BLOCKED") || !strcmp(st, "GOAL_UNREACHABLE") || !strcmp(st, "STALLED_GOAL");
+}
+
+static void sp_diag_emit_delta(CodGame* g, const CodDiagSnapshot* cur) {
+    const CodDiagSnapshot* prev = &g->diag_prev;
+    int i, j, moved = 0, st_chg = 0, goal_chg = 0;
+    int w_new = 0, w_res = 0, w_pers = 0;
+    int t_fired = 0, t_rej = 0;
+    char line[512];
+    if (!g || !prev->valid || !cur || !g->imp || !g->imp->print) return;
+    for (i = 0; i < cur->actor_count; ++i) {
+        const CodDiagActorSnap* ca = &cur->actors[i];
+        for (j = 0; j < prev->actor_count; ++j) {
+            const CodDiagActorSnap* pa = &prev->actors[j];
+            if (pa->entity != ca->entity) continue;
+            {
+                float dx = ca->pos[0] - pa->pos[0], dy = ca->pos[1] - pa->pos[1], dz = ca->pos[2] - pa->pos[2];
+                if (dx*dx + dy*dy + dz*dz > 0.25f) ++moved;
+            }
+            if (strcmp(ca->state, pa->state) != 0) ++st_chg;
+            if (ca->has_goal != pa->has_goal || fabsf(ca->goal_dist - pa->goal_dist) > 1.f) ++goal_chg;
+            break;
+        }
+    }
+    for (i = 0; i < cur->wait_id_count; ++i) {
+        int found = 0;
+        for (j = 0; j < prev->wait_id_count; ++j)
+            if (prev->wait_ids[j] == cur->wait_ids[i]) { found = 1; break; }
+        if (found) ++w_pers;
+        else ++w_new;
+    }
+    for (i = 0; i < prev->wait_id_count; ++i) {
+        int found = 0;
+        for (j = 0; j < cur->wait_id_count; ++j)
+            if (cur->wait_ids[j] == prev->wait_ids[i]) { found = 1; break; }
+        if (!found) ++w_res;
+    }
+    for (i = 0; i < cur->trigger_count; ++i) {
+        for (j = 0; j < prev->trigger_count; ++j) {
+            if (prev->triggers[j].entity != cur->triggers[i].entity) continue;
+            if (cur->triggers[i].fires > prev->triggers[j].fires) t_fired += cur->triggers[i].fires - prev->triggers[j].fires;
+            if (cur->triggers[i].rejects > prev->triggers[j].rejects) t_rej += cur->triggers[i].rejects - prev->triggers[j].rejects;
+            break;
+        }
+    }
+    snprintf(line, sizeof(line),
+             "GSC_DIAG DELTA from=%dms to=%dms dt=%dms actors_moved=%d state_changed=%d goals_changed=%d waits_new=%d waits_resolved=%d waits_persisted=%d triggers_fired=%d triggers_rejected=%d noops_delta=%d",
+             prev->time_ms, cur->time_ms, cur->time_ms - prev->time_ms,
+             moved, st_chg, goal_chg, w_new, w_res, w_pers, t_fired, t_rej,
+             cur->noop_total - prev->noop_total);
+    g->imp->print(g->eng, line);
+}
+
 static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
-    int show_summary, show_actors, show_threads, show_events, show_missed, show_noops;
+    int show_summary, show_actors, show_threads, show_events, show_missed, show_noops, show_triggers, show_delta;
     int total_threads = 0, fetched = 0, i;
     int run_cnt = 0, wait_t_cnt = 0, wait_ev_cnt = 0, stuck_cnt = 0;
-    int actor_cnt = 0, goal_cnt = 0, stalled_goal_cnt = 0, scripted_cnt = 0;
+    int actor_cnt = 0, goal_cnt = 0, stalled_cnt = 0, scripted_cnt = 0;
     int active_notifies = 0, total_unmatched_ev = 0;
     GscThreadDiag* tbuf = NULL;
+    CodDiagSnapshot* snap = NULL;
     char line[512];
     if (!g || !g->imp || !g->imp->print) return;
     if (!mode || !mode[0]) mode = "summary";
@@ -7940,6 +8096,18 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
     show_events = !strcmp(mode, "events");
     show_missed = !strcmp(mode, "missed") || !strcmp(mode, "all");
     show_noops = !strcmp(mode, "noops") || !strcmp(mode, "all");
+    show_triggers = !strcmp(mode, "triggers");
+    show_delta = !strcmp(mode, "delta") || !strcmp(mode, "all");
+
+    if (show_delta && filter_ent == INT_MIN) {
+        snap = (CodDiagSnapshot*)calloc(1, sizeof(CodDiagSnapshot));
+        if (snap) {
+            snap->valid = 1;
+            snap->time_ms = g->scene_now;
+            snap->frame = g->diag_frames;
+            snap->noop_total = g->diag_noop_total;
+        }
+    }
 
     if (g->runtime) {
         gsc_runtime_inspect_threads(g->runtime, filter_ent, NULL, 0, &total_threads);
@@ -7954,43 +8122,72 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             else if (tbuf[i].state == 2) {
                 ++wait_ev_cnt;
                 if (tbuf[i].wait_age_ms >= 1000) ++stuck_cnt;
+                if (snap && tbuf[i].wait_id && snap->wait_id_count < 512)
+                    snap->wait_ids[snap->wait_id_count++] = tbuf[i].wait_id;
             }
         }
+        if (snap) snap->thread_count = total_threads;
         gsc_runtime_inspect_notifies(g->runtime, filter_ent, 1, NULL, 0, &total_unmatched_ev);
     }
     active_notifies = sp_diag_count_notifies(g, filter_ent);
     for (i = 0; i < COD_MAX_ACTORS; ++i) {
         const CodActor* a = &g->actors[i];
+        float pos[3] = {0, 0, 0}, dist = -1.f;
+        const char* ast;
         if (!a->active || a->dead) continue;
         if (filter_ent != INT_MIN && a->entity != filter_ent) continue;
         ++actor_cnt;
+        if (g->imp->entity_transform)
+            g->imp->entity_transform(g->eng, a->entity, NULL, NULL, pos, NULL);
         if (a->has_goal) {
+            float dx = a->goal_pos[0] - pos[0], dy = a->goal_pos[1] - pos[1];
+            dist = sqrtf(dx*dx + dy*dy);
             ++goal_cnt;
-            if (a->diag_pos_valid && (g->scene_now - a->diag_last_move_ms) >= 500)
-                ++stalled_goal_cnt;
         }
-        if (a->scripted_anim && g->scene_now < a->scripted_anim_end_ms) ++scripted_cnt;
+        ast = sp_diag_actor_state(g, a, pos, dist);
+        if (sp_diag_state_is_abnormal(ast)) ++stalled_cnt;
+        if (!strcmp(ast, "SCRIPTED_ANIM")) ++scripted_cnt;
+        if (snap && snap->actor_count < COD_MAX_ACTORS) {
+            CodDiagActorSnap* as = &snap->actors[snap->actor_count++];
+            as->entity = a->entity;
+            as->has_goal = a->has_goal;
+            memcpy(as->pos, pos, sizeof(pos));
+            as->goal_dist = dist;
+            as->state = ast;
+        }
+    }
+    if (snap) {
+        for (i = 0; i < g->trigger_count && snap->trigger_count < 512; ++i) {
+            CodDiagTrigSnap* ts = &snap->triggers[snap->trigger_count++];
+            ts->entity = g->triggers[i].id;
+            ts->fires = g->triggers[i].diag_fires;
+            ts->rejects = g->triggers[i].diag_rejects;
+        }
     }
 
     if (show_summary) {
         snprintf(line, sizeof(line),
-                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) notifies=%d/%d unmatched_ev=%d noops=%d(uniq=%d) errors=%d",
+                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) notifies=%d/%d unmatched_ev=%d noops=%d(uniq=%d) triggers=%d errors=%d",
                  g->scene_now, g->diag_frames,
                  g->linked_mode ? "linked" : "legacy",
                  total_threads, run_cnt, wait_t_cnt, wait_ev_cnt, stuck_cnt,
-                 actor_cnt, goal_cnt, stalled_goal_cnt, scripted_cnt,
+                 actor_cnt, goal_cnt, stalled_cnt, scripted_cnt,
                  active_notifies, g->pending_notify_cap,
                  total_unmatched_ev, g->diag_noop_total, g->diag_noop_count,
+                 g->trigger_count,
                  g->runtime ? gsc_runtime_errors(g->runtime) : 0);
         g->imp->print(g->eng, line);
     }
+    if (show_delta && snap && g->diag_prev.valid)
+        sp_diag_emit_delta(g, snap);
     if (show_actors) {
         for (i = 0; i < COD_MAX_ACTORS; ++i) {
             CodActor* a = &g->actors[i];
-            float pos[3] = {0, 0, 0}, dist = -1.f;
+            float pos[3] = {0, 0, 0}, dist = -1.f, delta_d = 0.f;
             int stall_ms, scr_rem, pnot, link_parent = -1;
             const CodEntLink* el;
             const char* tn;
+            const char* ast;
             if (!a->active || a->dead) continue;
             if (filter_ent != INT_MIN && a->entity != filter_ent) continue;
             if (g->imp->entity_transform)
@@ -7998,7 +8195,9 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             if (a->has_goal) {
                 float dx = a->goal_pos[0] - pos[0], dy = a->goal_pos[1] - pos[1];
                 dist = sqrtf(dx*dx + dy*dy);
+                delta_d = dist - a->diag_goal_init_dist;
             }
+            ast = sp_diag_actor_state(g, a, pos, dist);
             stall_ms = a->diag_pos_valid ? (g->scene_now - a->diag_last_move_ms) : 0;
             if (stall_ms < 0) stall_ms = 0;
             scr_rem = (a->scripted_anim && a->scripted_anim_end_ms > g->scene_now)
@@ -8008,9 +8207,9 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             pnot = sp_diag_count_notifies(g, a->entity);
             tn = host_key(g, a->entity, "targetname");
             snprintf(line, sizeof(line),
-                     "GSC_DIAG ACTOR ent=%d cls=%s tn=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
+                     "GSC_DIAG ACTOR ent=%d cls=%s tn=%s state=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f,delta=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
                      a->entity, a->classname[0] ? a->classname : "?", (tn && tn[0]) ? tn : "-",
-                     pos[0], pos[1], pos[2], a->stance, a->has_goal, a->goal_node, a->goal_entity, dist,
+                     ast, pos[0], pos[1], pos[2], a->stance, a->has_goal, a->goal_node, a->goal_entity, dist, delta_d,
                      stall_ms, a->scripted_anim, scr_rem, a->anim_mode, a->traverse_mode, link_parent,
                      a->body_clip[0] ? a->body_clip : "-", a->face_clip[0] ? a->face_clip : "-", pnot);
             g->imp->print(g->eng, line);
@@ -8029,9 +8228,9 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             } else if (d->state == 2) {
                 sp_diag_entity_tag(g, d->event_entity, ev_tag, sizeof(ev_tag));
                 if (d->wait_match[0])
-                    snprintf(wait_desc, sizeof(wait_desc), "%s[match=%s]@%s", d->wait_event, d->wait_match, ev_tag);
+                    snprintf(wait_desc, sizeof(wait_desc), "%s[match=%s]@%s(wid=%u)", d->wait_event, d->wait_match, ev_tag, d->wait_id);
                 else
-                    snprintf(wait_desc, sizeof(wait_desc), "%s@%s", d->wait_event, ev_tag);
+                    snprintf(wait_desc, sizeof(wait_desc), "%s@%s(wid=%u)", d->wait_event, ev_tag, d->wait_id);
             } else {
                 snprintf(wait_desc, sizeof(wait_desc), "-");
             }
@@ -8058,41 +8257,98 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
         for (i = 0; i < nlimit; ++i) {
             const GscNotifyDiag* nd = &nbuf[i];
             char etag[96];
+            const char* nkind = "DELIVERED";
+            if (nd->woken == 0) {
+                if (nd->mismatched > 0) nkind = "MISMATCHED_ARG";
+                else if (nd->ended > 0) nkind = "ENDED_THREAD";
+                else {
+                    int k;
+                    nkind = "NO_LISTENER";
+                    if (tbuf) {
+                        for (k = 0; k < fetched; ++k) {
+                            if (tbuf[k].state == 2 && tbuf[k].event_entity == nd->entity &&
+                                native_name(tbuf[k].wait_event, nd->event) &&
+                                tbuf[k].wait_since_ms > nd->time_ms) {
+                                nkind = "TOO_EARLY";
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             sp_diag_entity_tag(g, nd->entity, etag, sizeof(etag));
             snprintf(line, sizeof(line),
-                     "GSC_DIAG %s t=%d ent=%s ev=%s%s%s%s woken=%d ended=%d mismatch=%d",
+                     "GSC_DIAG %s seq=%u t=%d ent=%s ev=%s%s%s%s kind=%s woken=%d ended=%d mismatch=%d",
                      show_events ? "NOTIFY" : "MISSED_NOTIFY",
-                     nd->time_ms, etag, nd->event,
+                     nd->seq, nd->time_ms, etag, nd->event,
                      nd->arg0[0] ? "(" : "", nd->arg0, nd->arg0[0] ? ")" : "",
-                     nd->woken, nd->ended, nd->mismatched);
+                     nkind, nd->woken, nd->ended, nd->mismatched);
             g->imp->print(g->eng, line);
         }
         if (show_missed && tbuf) {
             int printed = 0;
             for (i = 0; i < fetched && printed < 32; ++i) {
                 const GscThreadDiag* d = &tbuf[i];
-                int k, saw_mismatch = 0;
-                if (d->state != 2 || !d->wait_match[0]) continue;
-                for (k = 0; k < ncount; ++k) {
-                    if (nbuf[k].entity == d->event_entity &&
-                        native_name(nbuf[k].event, d->wait_event) &&
-                        nbuf[k].mismatched > 0) {
-                        saw_mismatch = 1;
-                        break;
-                    }
-                }
-                if (saw_mismatch) {
-                    char stag[96], etag[96];
+                char stag[96], etag[96];
+                if (d->state != 2) continue;
+                if (d->wait_mismatch_count > 0) {
                     sp_diag_entity_tag(g, d->self_entity, stag, sizeof(stag));
                     sp_diag_entity_tag(g, d->event_entity, etag, sizeof(etag));
                     snprintf(line, sizeof(line),
-                             "GSC_DIAG UNSATISFIED_WAIT tid=%d self=%s wait=%s[match=%s]@%s age=%dms reason=MISMATCHED_ARG loc=%s:%s:%d",
-                             d->index, stag, d->wait_event, d->wait_match, etag, d->wait_age_ms,
-                             d->file, d->function, d->line);
+                             "GSC_DIAG UNSATISFIED_WAIT wid=%u tid=%d self=%s wait=%s[match=%s]@%s since=%dms age=%dms reason=MISMATCHED_ARG(got=%s,cnt=%d) loc=%s:%s:%d",
+                             d->wait_id, d->index, stag, d->wait_event, d->wait_match, etag,
+                             d->wait_since_ms, d->wait_age_ms,
+                             d->wait_last_mismatch_arg[0] ? d->wait_last_mismatch_arg : "-",
+                             d->wait_mismatch_count, d->file, d->function, d->line);
                     g->imp->print(g->eng, line);
                     printed++;
+                } else {
+                    int k, early_t = -1;
+                    for (k = 0; k < ncount; ++k) {
+                        if (nbuf[k].entity == d->event_entity &&
+                            native_name(nbuf[k].event, d->wait_event) &&
+                            nbuf[k].woken == 0 && nbuf[k].ended == 0 && nbuf[k].mismatched == 0 &&
+                            nbuf[k].time_ms < d->wait_since_ms) {
+                            early_t = nbuf[k].time_ms;
+                            break;
+                        }
+                    }
+                    if (early_t >= 0) {
+                        sp_diag_entity_tag(g, d->self_entity, stag, sizeof(stag));
+                        sp_diag_entity_tag(g, d->event_entity, etag, sizeof(etag));
+                        snprintf(line, sizeof(line),
+                                 "GSC_DIAG UNSATISFIED_WAIT wid=%u tid=%d self=%s wait=%s@%s since=%dms age=%dms reason=TOO_EARLY_NOTIFY(at=%dms) loc=%s:%s:%d",
+                                 d->wait_id, d->index, stag, d->wait_event, etag,
+                                 d->wait_since_ms, d->wait_age_ms, early_t, d->file, d->function, d->line);
+                        g->imp->print(g->eng, line);
+                        printed++;
+                    }
                 }
             }
+        }
+    }
+    if (show_triggers) {
+        int printed = 0;
+        for (i = 0; i < g->trigger_count; ++i) {
+            int tid = g->triggers[i].id;
+            const char* cls;
+            const char* tn;
+            int sf;
+            char act_tag[96];
+            if (filter_ent != INT_MIN && tid != filter_ent) continue;
+            cls = host_key(g, tid, "classname");
+            tn = host_key(g, tid, "targetname");
+            sf = atoi(host_key(g, tid, "spawnflags"));
+            sp_diag_entity_tag(g, g->triggers[i].diag_fires > 0 ? g->triggers[i].diag_last_act : INT_MIN,
+                               act_tag, sizeof(act_tag));
+            snprintf(line, sizeof(line),
+                     "GSC_DIAG TRIGGER ent=%d cls=%s tn=%s sf=%d fires=%d last_act=%s last_t=%d rejects=%d last_rej=%s",
+                     tid, (cls && cls[0]) ? cls : "?", (tn && tn[0]) ? tn : "-",
+                     sf, g->triggers[i].diag_fires, act_tag, g->triggers[i].diag_last_fire_ms,
+                     g->triggers[i].diag_rejects,
+                     g->triggers[i].diag_last_rej ? g->triggers[i].diag_last_rej : "NONE");
+            g->imp->print(g->eng, line);
+            if (++printed >= 128 && filter_ent == INT_MIN) break;
         }
     }
     if (show_noops) {
@@ -8106,6 +8362,10 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
                      n->name, n->reason, n->count, etag, n->last_ms);
             g->imp->print(g->eng, line);
         }
+    }
+    if (snap) {
+        g->diag_prev = *snap;
+        free(snap);
     }
     free(tbuf);
 }
@@ -8191,7 +8451,8 @@ static void sg_world_impact(hxServerGame* self, const hxSGWorldImpact* impact) {
             float center[3];
             if (g->triggers[i].is_use != 3 || g->triggers[i].model <= 0) continue;
             linked = host_key(g, g->triggers[i].id, "linked");
-            if (atoi(host_key(g, g->triggers[i].id, "_hx_deleted")) || (linked && *linked && !atoi(linked))) continue;
+            if (atoi(host_key(g, g->triggers[i].id, "_hx_deleted"))) { trigger_diag_reject(g, i, "DELETED"); continue; }
+            if (linked && *linked && !atoi(linked)) { trigger_diag_reject(g, i, "UNLINKED"); continue; }
             memset(&hit, 0, sizeof(hit));
             if (!g->imp->trace_query(g->eng, impact->origin, impact->origin, mins, maxs, 4|1, -1024 - g->triggers[i].model, &hit))
                 continue;
@@ -8204,10 +8465,13 @@ static void sg_world_impact(hxServerGame* self, const hxSGWorldImpact* impact) {
                 if (center_s && sscanf(center_s, "%f %f %f", &center[0], &center[1], &center[2]) == 3) {
                     memset(&wall, 0, sizeof(wall));
                     if (g->imp->trace_query(g->eng, impact->origin, center, zero, zero, 1, -1, &wall) &&
-                        !wall.startsolid && wall.fraction < 0.98f)
+                        !wall.startsolid && wall.fraction < 0.98f) {
+                        trigger_diag_reject(g, i, "OCCLUDED");
                         continue;
+                    }
                 }
             }
+            trigger_diag_fire(g, i, actor.kind ? actor.integer : INT_MIN);
             gsc_runtime_notify(g->runtime, g->triggers[i].id, "trigger", actor.kind ? &actor : NULL, actor.kind ? 1 : 0);
             gsc_runtime_notify(g->runtime, g->triggers[i].id, "damage", actor.kind ? &actor : NULL, actor.kind ? 1 : 0);
         }
@@ -8276,12 +8540,14 @@ static void sg_world_impact(hxServerGame* self, const hxSGWorldImpact* impact) {
             if (g->triggers[i].is_use != 3 || g->triggers[i].model <= 0) continue;
             /* CoD1 trigger_damage spawnflags bit 0/1 exclude bullet/pistol damage (e.g. grenade_target spawnflags=3). */
             sf = atoi(host_key(g, g->triggers[i].id, "spawnflags"));
-            if ((sf & 3) == 3 && impact->cause == 1) continue;
+            if ((sf & 3) == 3 && impact->cause == 1) { trigger_diag_reject(g, i, "SPAWNFLAGS_MASK"); continue; }
             linked = host_key(g, g->triggers[i].id, "linked");
-            if (atoi(host_key(g, g->triggers[i].id, "_hx_deleted")) || (linked && *linked && !atoi(linked))) continue;
+            if (atoi(host_key(g, g->triggers[i].id, "_hx_deleted"))) { trigger_diag_reject(g, i, "DELETED"); continue; }
+            if (linked && *linked && !atoi(linked)) { trigger_diag_reject(g, i, "UNLINKED"); continue; }
             memset(&hit, 0, sizeof(hit));
             if (g->imp->trace_query(g->eng, start, end, zero, zero, 4|1, -1024 - g->triggers[i].model, &hit) &&
                 (hit.startsolid || hit.fraction < 1.f)) {
+                trigger_diag_fire(g, i, actor.kind ? actor.integer : INT_MIN);
                 gsc_runtime_notify(g->runtime, g->triggers[i].id, "trigger", actor.kind ? &actor : NULL, actor.kind ? 1 : 0);
                 gsc_runtime_notify(g->runtime, g->triggers[i].id, "damage", actor.kind ? &actor : NULL, actor.kind ? 1 : 0);
                 break;

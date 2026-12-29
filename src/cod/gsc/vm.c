@@ -1428,6 +1428,9 @@ typedef struct RtThread {
     GscVal event_receiver;
     int64_t wake;
     int wait_since_ms;
+    unsigned wait_id;
+    int wait_mismatch_count;
+    char wait_last_mismatch_arg[64];
     unsigned epoch, frame_end_epoch;
     RtEvent endon[RT_EVENTS]; int nendon;
 } RtThread;
@@ -1448,6 +1451,7 @@ struct GscRuntime {
 #define RT_NOTIFY_RING 256
     GscNotifyDiag notify_ring[RT_NOTIFY_RING];
     int notify_ring_head, notify_ring_count;
+    unsigned next_wait_id, next_notify_seq;
     unsigned char marks[8192];
     int mark_stack[8192], mark_count;
 };
@@ -1890,6 +1894,19 @@ static RtThread* rt_spawn(GscRuntime* r,int fn,GscVal* args,int argc,GscVal self
 }
 static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *args, int argc, RtThread* emitter) {
     int i, j, woken = 0, ended = 0, mismatched = 0;
+    char arg0_buf[64];
+    arg0_buf[0] = '\0';
+    if (argc > 0 && args) {
+        int aid = INT_MIN;
+        if (args[0].kind == V_STR || args[0].kind == V_ISTR)
+            snprintf(arg0_buf, sizeof(arg0_buf), "%s", str_at(&r->prog, args[0].s));
+        else if (args[0].kind == V_INT)
+            snprintf(arg0_buf, sizeof(arg0_buf), "%d", args[0].i);
+        else if (args[0].kind == V_FLOAT)
+            snprintf(arg0_buf, sizeof(arg0_buf), "%.6g", args[0].f);
+        else if (rt_id(args[0], &aid))
+            snprintf(arg0_buf, sizeof(arg0_buf), "ent#%d", aid);
+    }
     for (i = 0; i < RT_THREADS; i++) {
         RtThread *t = r->threads[i];
         if (!t || t->state == 3)
@@ -1906,6 +1923,9 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
         if (t->state == 2 && t->event_receiver.p == receiver.p && t->event_name == event) {
             if (argc < t->match_count) {
                 mismatched++;
+                t->wait_mismatch_count++;
+                snprintf(t->wait_last_mismatch_arg, sizeof(t->wait_last_mismatch_arg),
+                         "%s", arg0_buf[0] ? arg0_buf : "<missing>");
                 continue;
             }
             for (j = 0; j < t->match_count; j++)
@@ -1913,12 +1933,17 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
                     break;
             if (j < t->match_count) {
                 mismatched++;
+                t->wait_mismatch_count++;
+                snprintf(t->wait_last_mismatch_arg, sizeof(t->wait_last_mismatch_arg),
+                         "%s", arg0_buf[0] ? arg0_buf : "<undef>");
                 continue;
             }
             t->state = 0;
             t->epoch = r->epoch;
             t->payload_count = argc > GSC_ARGUMENT_MAX ? GSC_ARGUMENT_MAX : argc;
             t->match_count = 0;
+            t->wait_mismatch_count = 0;
+            t->wait_last_mismatch_arg[0] = '\0';
             for (j = 0; j < t->payload_count; j++)
                 t->payload[j] = args[j];
             r->event_ready = 1;
@@ -1929,6 +1954,7 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
         GscNotifyDiag* slot = &r->notify_ring[r->notify_ring_head];
         int eid = INT_MIN;
         memset(slot, 0, sizeof(*slot));
+        slot->seq = ++r->next_notify_seq;
         slot->time_ms = r->now;
         if (!rt_id(receiver, &eid)) eid = INT_MIN;
         slot->entity = eid;
@@ -1936,17 +1962,7 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
         slot->ended = ended;
         slot->mismatched = mismatched;
         snprintf(slot->event, sizeof(slot->event), "%s", str_at(&r->prog, event));
-        if (argc > 0 && args) {
-            int aid = INT_MIN;
-            if (args[0].kind == V_STR || args[0].kind == V_ISTR)
-                snprintf(slot->arg0, sizeof(slot->arg0), "%s", str_at(&r->prog, args[0].s));
-            else if (args[0].kind == V_INT)
-                snprintf(slot->arg0, sizeof(slot->arg0), "%d", args[0].i);
-            else if (args[0].kind == V_FLOAT)
-                snprintf(slot->arg0, sizeof(slot->arg0), "%.6g", args[0].f);
-            else if (rt_id(args[0], &aid))
-                snprintf(slot->arg0, sizeof(slot->arg0), "ent#%d", aid);
-        }
+        snprintf(slot->arg0, sizeof(slot->arg0), "%s", arg0_buf);
         r->notify_ring_head = (r->notify_ring_head + 1) % RT_NOTIFY_RING;
         if (r->notify_ring_count < RT_NOTIFY_RING) r->notify_ring_count++;
     }
@@ -2462,6 +2478,9 @@ static void rt_method(GscRuntime *r, RtThread *t, const char* method, GscVal rec
         else if (name_equal(method, "waittill") || name_equal(method, "waittillmatch")) {
             t->state = 2;
             t->wait_since_ms = r->now;
+            t->wait_id = ++r->next_wait_id;
+            t->wait_mismatch_count = 0;
+            t->wait_last_mismatch_arg[0] = '\0';
             t->event_receiver = receiver;
             t->event_name = args[0].s;
             t->match_count = name_equal(method, "waittillmatch") ? argc - 1 : 0;
@@ -3708,6 +3727,10 @@ int gsc_runtime_inspect_threads(const GscRuntime* r, int filter_entity,
         d.wait_since_ms = (t->state == 1 || t->state == 2) ? t->wait_since_ms : r->now;
         d.wait_age_ms = (t->state == 1 || t->state == 2) ? (r->now - t->wait_since_ms) : 0;
         if (d.wait_age_ms < 0) d.wait_age_ms = 0;
+        d.wait_id = (t->state == 2) ? t->wait_id : 0;
+        d.wait_mismatch_count = (t->state == 2) ? t->wait_mismatch_count : 0;
+        if (t->state == 2 && t->wait_last_mismatch_arg[0])
+            snprintf(d.wait_last_mismatch_arg, sizeof(d.wait_last_mismatch_arg), "%s", t->wait_last_mismatch_arg);
         d.ip = t->ip;
         d.line = (t->ip >= 0 && t->ip < r->prog.ncode) ? r->prog.code[t->ip].line : 0;
         snprintf(d.file, sizeof(d.file), "?");
