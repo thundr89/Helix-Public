@@ -60,15 +60,38 @@ static int boom_damage(hxSGEngine* eng,const float* origin,float radius,int maxi
     ++explosions;return 1;
 }
 static int clip_info(hxSGEngine* eng,const char* path,float* duration,int* loop,float* speed){
-    (void)eng;if(strcmp(path,"cod/animations/probe.hxa"))return 0;
-    *duration=2;*loop=0;*speed=0;return 1;
+    (void)eng;
+    if(!strcmp(path,"cod/animations/probe.hxa") ||
+       !strcmp(path,"cod/animations/probe_multi.hxa") ||
+       !strcmp(path,"cod/animations/probe_burst.hxa")){
+        *duration=2;*loop=0;*speed=0;return 1;
+    }
+    return 0;
 }
 static int clip_note(hxSGEngine* eng,const char* path,int index,hxSGAnimationNote* note){
-    (void)eng;(void)path;if(index==-1)return 1;if(index!=0)return 0;
+    (void)eng;
+    if(!strcmp(path,"cod/animations/probe_multi.hxa")){
+        if(index==-1)return 3;
+        if(index==0){note->time=.125f;strcpy(note->name,"step1");return 1;}
+        if(index==1){note->time=.25f;strcpy(note->name,"step2");return 1;}
+        if(index==2){note->time=.375f;strcpy(note->name,"open");return 1;}
+        return 0;
+    }
+    if(!strcmp(path,"cod/animations/probe_burst.hxa")){
+        if(index==-1)return 64;
+        if(index<0 || index>=64)return 0;
+        note->time=.5f + (float)index*0.005f;
+        snprintf(note->name,sizeof(note->name),"n%d",index);
+        return 1;
+    }
+    if(index==-1)return 1;if(index!=0)return 0;
     note->time=.25f;strcpy(note->name,"open");return 1;
 }
+static int p31_spawned;
 static int play(hxSGEngine* eng,int id,const hxSGAnimation* cmd){
-    (void)eng;if(id!=100 || !cmd || !cmd->clips[0])return 0;
+    (void)eng;
+    if((anim_case==31 || anim_case==32) && id>=300 && id<600){if(cmd && cmd->clips[0])++played;return 1;}
+    if(id!=100 || !cmd || !cmd->clips[0])return 0;
     if(anim_case==4 || anim_case==10 || anim_case==11 || anim_case==12 || anim_case==19 || anim_case==21 || anim_case==23){++played;return 1;}
     if(anim_case==3){
         ++played;
@@ -111,6 +134,62 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==32)text=
+        "#using_animtree(\"fixture\");"
+        "main(){"
+        "for(i=0;i<64;i++){"
+        "e=spawn(\"script_origin\",(0,0,0));"
+        "e setFlaggedAnimKnobRestart(\"body_act\",%probe_burst,1,0.1,1);"
+        "}"
+        "setcvar(\"fixture_complete\",1);"
+        "ov=spawn(\"script_origin\",(0,0,0));"
+        "ov setFlaggedAnimKnobRestart(\"body_act\",%probe,1,0.1,1);"
+        "setcvar(\"wrong\",1);}";
+    if(anim_case==31)text=
+        "#using_animtree(\"fixture\");"
+        "main(){"
+        "level.body_open=0;level.face_open=0;level.multi_steps=0;level.reenter_open=0;"
+        "ents=[];"
+        "for(i=0;i<128;i++){"
+        "e=spawn(\"script_origin\",(0,0,0));"
+        "ents[i]=e;"
+        "e thread watch_body(i);"
+        "e thread watch_face();"
+        "e setFlaggedAnimKnobRestart(\"body_act\",%probe,1,0.1,1);"
+        "e setFlaggedAnimKnobRestart(\"animscript faceanim\",%probe,1,0.1,1);"
+        "}"
+        "ents[0] stopUseAnimTree();"
+        "ents[1] setAnimKnobRestart(%probe,1,0.1,1);"
+        "ents[2] setFlaggedAnimKnobRestart(\"body_act\",%probe_multi,1,0.1,1);"
+        "ents[3] setFlaggedAnimKnobRestart(\"body_act\",%probe_multi,1,0.1,1);}"
+        "watch_body(idx){"
+        "if(idx==2 || idx==3){"
+        "self waittillmatch(\"body_act\",\"step1\");"
+        "level.multi_steps++;"
+        "if(idx==2){"
+        "for(k=0;k<60;k++){"
+        "x=spawn(\"script_origin\",(0,0,0));"
+        "x thread watch_reenter();"
+        "x setFlaggedAnimKnobRestart(\"body_act\",%probe_multi,1,0.1,1);"
+        "x setFlaggedAnimKnobRestart(\"animscript faceanim\",%probe_multi,1,0.1,1);"
+        "}}"
+        "self waittillmatch(\"body_act\",\"step2\");"
+        "level.multi_steps++;"
+        "}"
+        "self waittillmatch(\"body_act\",\"open\");"
+        "level.body_open++;"
+        "check_done();}"
+        "watch_face(){"
+        "self waittillmatch(\"animscript faceanim\",\"open\");"
+        "level.face_open++;"
+        "check_done();}"
+        "watch_reenter(){"
+        "self waittillmatch(\"body_act\",\"open\");"
+        "level.reenter_open++;"
+        "check_done();}"
+        "check_done(){"
+        "if(level.body_open==126 && level.face_open==127 && level.multi_steps==4 && level.reenter_open==60)"
+        "setcvar(\"fixture_complete\",1);}";
     if(anim_case==30)text=
         "main(){"
         "a1=getent(\"beal\",\"targetname\");"
@@ -644,6 +723,7 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
         if(!strcmp(type,"script_model"))return 104+explosions;
         if(!strcmp(type,"script_origin") && pos[0]==200)return 103;
     }
+    if((anim_case==31 || anim_case==32) && !strcmp(type,"script_origin"))return 300+(p31_spawned++);
     if(anim_case==30 && !strcmp(type,"script_model"))return 100;
     if(anim_case==25 && !strncmp(type,"actor_",6))return 215;
     if(anim_case==23){
@@ -915,6 +995,7 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==31 || anim_case==32){p31_spawned=0;}
     if(anim_case==30){
         particles=missing_model_warn=valid_model_set=pstate_origin_ok=pstate_angles_ok=0;
         imp.entity_find=phase_find;imp.entity_key=brush_key;
@@ -929,7 +1010,14 @@ static void run(const char* mode,int bad,int reject){
     }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==30){
+    if(anim_case==32){
+        check(complete && errors>0 && !wrong && played==64,"pending_notifies 4096 ceiling succeeds at 4096 and rejects 4097 without silent drop");
+    }
+    else if(anim_case==31){
+        for(int t=0;t<=1500;t+=50)game->run_frame(game,t);
+        check(complete && !errors && played==379,"pending_notifies 256->512->1024 growth, multi-notetrack, cancel, and realloc-triggering reentrancy");
+    }
+    else if(anim_case==30){
         check(complete && !errors && pstate_origin_ok && pstate_angles_ok && missing_model_warn && valid_model_set && particles>=1,
               "v2 batch: script_namenumber string, player origin/angles write, setModel missing warn + valid set, loadfx trailing space");
     }
@@ -1087,5 +1175,7 @@ int main(void){
     anim_case=28;run("legacy",0,0);run("linked",0,0);
     anim_case=29;run("legacy",0,0);run("linked",0,0);
     anim_case=30;run("legacy",0,0);run("linked",0,0);
+    anim_case=31;run("legacy",0,0);run("linked",0,0);
+    anim_case=32;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

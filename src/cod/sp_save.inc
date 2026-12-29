@@ -446,9 +446,9 @@ static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* 
 
     /* 12. Pending notifies */
     count = 0;
-    for (i = 0; i < COD_MAX_PENDING_NOTIFIES; ++i) if (g->pending_notifies[i].active) count++;
+    for (i = 0; i < g->pending_notify_cap; ++i) if (g->pending_notifies[i].active) count++;
     spw_i32(&b, count);
-    for (i = 0; i < COD_MAX_PENDING_NOTIFIES; ++i) {
+    for (i = 0; i < g->pending_notify_cap; ++i) {
         const CodPendingNotify* pn = &g->pending_notifies[i];
         if (!pn->active) continue;
         spw_i32(&b, i);
@@ -894,12 +894,14 @@ static int sp_apply_pending_load(CodGame* g) {
     }
 
     /* 12. Pending notifies */
-    memset(g->pending_notifies, 0, sizeof(g->pending_notifies));
+    if (g->pending_notifies && g->pending_notify_cap > 0)
+        memset(g->pending_notifies, 0, (size_t)g->pending_notify_cap * sizeof(CodPendingNotify));
     count = spr_i32(&b);
-    if (b.err || count < 0 || count > COD_MAX_PENDING_NOTIFIES) { free(payload); return 0; }
+    if (b.err || count < 0 || count > COD_PENDING_NOTIFIES_MAX) { free(payload); return 0; }
     for (i = 0; i < count && !b.err; ++i) {
         int idx = spr_i32(&b);
-        if (idx < 0 || idx >= COD_MAX_PENDING_NOTIFIES) { b.err = 1; break; }
+        if (idx < 0 || idx >= COD_PENDING_NOTIFIES_MAX) { b.err = 1; break; }
+        if (idx >= g->pending_notify_cap && !pending_notify_ensure_cap(g, idx + 1)) { b.err = 1; break; }
         CodPendingNotify* pn = &g->pending_notifies[idx];
         pn->active = 1;
         pn->entity = spr_i32(&b);

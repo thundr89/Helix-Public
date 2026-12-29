@@ -240,6 +240,27 @@ static int m_fs_read(hxSGEngine* e, const char* path, unsigned char** out, unsig
         *size = (unsigned int)(sizeof(map_gsc) - 1);
         return 1;
     }
+    if (strcmp(path, "rawgsc/maps/mock_notifies.gsc") == 0 || strcmp(path, "maps/mock_notifies.gsc") == 0) {
+        static const char nf_gsc[] =
+            "#using_animtree(\"fixture\");\n"
+            "watch_last() {\n"
+            "    self waittillmatch(\"body_act\", \"n63\");\n"
+            "    setcvar(\"notifies_reloaded\", \"1\");\n"
+            "}\n"
+            "main() {\n"
+            "    for (i = 0; i < 33; i++) {\n"
+            "        e = spawn(\"script_origin\", (0, 0, 0));\n"
+            "        if (i == 32) e thread watch_last();\n"
+            "        e setFlaggedAnimKnobRestart(\"body_act\", %probe_burst, 1, 0.1, 1);\n"
+            "    }\n"
+            "}\n";
+        unsigned char* copy = (unsigned char*)malloc(sizeof(nf_gsc));
+        if (!copy) return 0;
+        memcpy(copy, nf_gsc, sizeof(nf_gsc));
+        *out = copy;
+        *size = (unsigned int)(sizeof(nf_gsc) - 1);
+        return 1;
+    }
     if (strcmp(path, "rawgsc/maps/mock_switch.gsc") == 0 || strcmp(path, "maps/mock_switch.gsc") == 0) {
         static const char sw_gsc[] =
             "watch_detour(detour) {\n"
@@ -516,12 +537,94 @@ static void test_sgame_switch_node_save_reload(const char* dir) {
     cod_save_delete_file(dir, "quicksave");
 }
 
+static int g_nf_spawned;
+static int nf_spawn(hxSGEngine* e, const char* type, const float* pos) {
+    (void)e; (void)pos;
+    if (!strcmp(type, "script_origin")) return 500 + (g_nf_spawned++);
+    return -1;
+}
+static int nf_anim_info(hxSGEngine* e, const char* path, float* duration, int* loop, float* speed) {
+    (void)e;
+    if (!strcmp(path, "cod/animations/probe_burst.hxa")) {
+        *duration = 2.0f; *loop = 0; *speed = 0.0f;
+        return 1;
+    }
+    return 0;
+}
+static int nf_anim_note(hxSGEngine* e, const char* path, int index, hxSGAnimationNote* note) {
+    (void)e;
+    if (strcmp(path, "cod/animations/probe_burst.hxa") != 0) return 0;
+    if (index == -1) return 64;
+    if (index < 0 || index >= 64) return 0;
+    note->time = 0.5f + (float)index * 0.005f;
+    snprintf(note->name, sizeof(note->name), "n%d", index);
+    return 1;
+}
+static int nf_entity_anim(hxSGEngine* e, int id, const hxSGAnimation* cmd) {
+    (void)e; (void)cmd;
+    return id >= 500;
+}
+static void test_sgame_large_notifies_save_reload(const char* dir, const char* mode) {
+    MockEng eng; hxSGImports imp; hxServerGame *sg, *sg2;
+    memset(&eng, 0, sizeof(eng)); memset(&imp, 0, sizeof(imp));
+    g_nf_spawned = 0;
+    imp.api_version = HELIX_SGAME_API_VERSION;
+    imp.cvar_string = m_cvar_get; imp.cvar_set = m_cvar_set;
+    imp.fs_read = m_fs_read; imp.fs_free = m_fs_free;
+    imp.level_time_ms = m_time; imp.player_state = m_player_state;
+    imp.player_take_weapons = m_take_weapons; imp.player_give_weapon = m_give_weapon;
+    imp.player_weapon_name = m_weapon_name; imp.player_weapon = m_weapon_op;
+    imp.request_map = m_request_map; imp.player_ui = m_player_ui;
+    imp.entity_spawn = nf_spawn;
+    imp.animation_info = nf_anim_info; imp.animation_note = nf_anim_note;
+    imp.entity_animation = nf_entity_anim;
+    m_cvar_set((hxSGEngine*)&eng, "ui_sp_save_dir", dir);
+    m_cvar_set((hxSGEngine*)&eng, "g_gsc_runtime", mode);
+
+    sg = helix_sgame_create(); CHECK(sg != NULL);
+    eng.time_ms = 0;
+    sg->init(sg, (hxSGEngine*)&eng, &imp, "mock_notifies", 0);
+    sg->client_begin(sg, 0);
+    sg->run_frame(sg, 0);
+    /* 33 entities * 64 notes = 2112 active pending notifies (>= 2049, indices 0..2111) */
+    CHECK(g_nf_spawned == 33);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
+    eng.time_ms = 100;
+    sg->run_frame(sg, 100);
+    CHECK(sg->console_command(sg, "quicksave") == 1);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded"), "1") != 0);
+    sg->shutdown(sg, 0); sg->destroy(sg);
+
+    /* Reload into a brand-new sgame instance starting with pending_notify_cap == 0 */
+    sg2 = helix_sgame_create(); CHECK(sg2 != NULL);
+    g_nf_spawned = 0;
+    eng.time_ms = 0;
+    sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
+    CHECK(sg2->console_command(sg2, "quickload") == 1);
+    sg2->shutdown(sg2, 0);
+    g_nf_spawned = 0;
+    eng.time_ms = 50;
+    sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_notifies", 0);
+    sg2->client_begin(sg2, 0);
+    for (int t = 50; t <= 2500; t += 100) {
+        eng.time_ms = t;
+        sg2->run_frame(sg2, t);
+    }
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded"), "1") == 0);
+
+    sg2->shutdown(sg2, 0); sg2->destroy(sg2);
+    cod_save_delete_file(dir, "quicksave");
+}
+
 int main(void) {
     const char* test_dir = "cod_sp_savegame_test_tmp";
     test_sanitize_and_storage(test_dir);
     test_vm_serialization();
     test_sgame_quicksave_quickload(test_dir);
     test_sgame_switch_node_save_reload(test_dir);
+    test_sgame_large_notifies_save_reload(test_dir, "legacy");
+    test_sgame_large_notifies_save_reload(test_dir, "linked");
     printf("cod_sp_savegame_test: %d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }

@@ -108,7 +108,7 @@ typedef struct CodPendingNotify {
     char event[64], note[64];
 } CodPendingNotify;
 enum { COD_PATH_BLOCKERS=256, COD_HISTORY=128 };
-enum { COD_CORPSE_LIFETIME_MS = 5000, COD_MAX_ACTORS = 128, COD_MAX_PENDING_NOTIFIES = 128 };
+enum { COD_CORPSE_LIFETIME_MS = 5000, COD_MAX_ACTORS = 128, COD_PENDING_NOTIFIES_INIT = 256, COD_PENDING_NOTIFIES_MAX = 4096 };
 typedef struct CodCorpse {
     int entity;
     int64_t expires_ms;
@@ -168,7 +168,8 @@ typedef struct CodGame {
     CodSceneRootClip root_clips[2048];
     CodSceneRoot scene_roots[128];
     unsigned root_clip_count;
-    CodPendingNotify pending_notifies[COD_MAX_PENDING_NOTIFIES];
+    CodPendingNotify* pending_notifies;
+    int pending_notify_cap;
     CodSpTurretFire sp_turrets[16];
     CodSpGrenade sp_grenades[32];
     CodEntLink ent_links[128];
@@ -521,23 +522,59 @@ static void scene_trace(CodGame* g, const char* event, const char* detail, int v
     g->imp->print(g->eng, line);
 }
 
-static void schedule_notify_ex(CodGame* g, int entity, int delay_ms, const char* event, const char* note) {
+static void host_error(void* user, const char* message);
+
+static int pending_notify_ensure_cap(CodGame* g, int min_cap) {
+    int new_cap;
+    CodPendingNotify* grown;
+    if (!g || min_cap <= 0) return 1;
+    if (min_cap > COD_PENDING_NOTIFIES_MAX) return 0;
+    if (g->pending_notify_cap >= min_cap) return 1;
+    new_cap = g->pending_notify_cap ? g->pending_notify_cap : COD_PENDING_NOTIFIES_INIT;
+    while (new_cap < min_cap) {
+        new_cap *= 2;
+        if (new_cap > COD_PENDING_NOTIFIES_MAX) new_cap = COD_PENDING_NOTIFIES_MAX;
+    }
+    grown = (CodPendingNotify*)realloc(g->pending_notifies, (size_t)new_cap * sizeof(CodPendingNotify));
+    if (!grown) return 0;
+    memset(grown + g->pending_notify_cap, 0, (size_t)(new_cap - g->pending_notify_cap) * sizeof(CodPendingNotify));
+    g->pending_notifies = grown;
+    g->pending_notify_cap = new_cap;
+    return 1;
+}
+
+static int pending_notify_reserve_free(CodGame* g, int needed_free) {
+    int i, free_slots = 0;
+    if (!g || needed_free <= 0) return 1;
+    for (i = 0; i < g->pending_notify_cap; ++i)
+        if (!g->pending_notifies[i].active) ++free_slots;
+    if (free_slots >= needed_free) return 1;
+    return pending_notify_ensure_cap(g, g->pending_notify_cap + (needed_free - free_slots));
+}
+
+static int schedule_notify_ex(CodGame* g, int entity, int delay_ms, const char* event, const char* note) {
     int i;
-    if (!g || !event || !event[0]) return;
+    if (!g || !event || !event[0]) return 0;
     if (!note && delay_ms < 50) delay_ms = 50;
-    for (i = 0; i < COD_MAX_PENDING_NOTIFIES; ++i) {
+    if (!pending_notify_reserve_free(g, 1)) {
+        host_error(g, "GSC pending notify capacity exceeded");
+        return 0;
+    }
+    for (i = 0; i < g->pending_notify_cap; ++i) {
         if (!g->pending_notifies[i].active) {
             g->pending_notifies[i].active = 1;
             g->pending_notifies[i].entity = entity;
             g->pending_notifies[i].fire_ms = g->scene_now + delay_ms;
             snprintf(g->pending_notifies[i].note, sizeof(g->pending_notifies[i].note), "%s", note ? note : "");
             snprintf(g->pending_notifies[i].event, sizeof(g->pending_notifies[i].event), "%s", event);
-            return;
+            return 1;
         }
     }
+    host_error(g, "GSC pending notify capacity exceeded");
+    return 0;
 }
-static void schedule_notify(CodGame* g, int entity, int delay_ms, const char* event) {
-    schedule_notify_ex(g, entity, delay_ms, event, NULL);
+static int schedule_notify(CodGame* g, int entity, int delay_ms, const char* event) {
+    return schedule_notify_ex(g, entity, delay_ms, event, NULL);
 }
 
 static int sp_face_event(const char* event) {
@@ -546,7 +583,7 @@ static int sp_face_event(const char* event) {
 
 static void cancel_anim_channel(CodGame* g, int entity, int face) {
     int i;
-    for (i = 0; i < COD_MAX_PENDING_NOTIFIES; ++i) {
+    for (i = 0; i < g->pending_notify_cap; ++i) {
         CodPendingNotify* pending = &g->pending_notifies[i];
         if (pending->active && pending->entity == entity && pending->note[0] &&
             sp_face_event(pending->event) == face)
@@ -821,7 +858,7 @@ static void sp_actor_damage(CodGame* g, CodActor* a, int dmg) {
         for (ri = 0; ri < sizeof(g->scene_roots) / sizeof(*g->scene_roots); ++ri)
             if (g->scene_roots[ri].clip && g->scene_roots[ri].entity == a->entity)
                 g->scene_roots[ri].clip = NULL;
-        for (ri = 0; ri < COD_MAX_PENDING_NOTIFIES; ++ri)
+        for (ri = 0; ri < (unsigned)g->pending_notify_cap; ++ri)
             if (g->pending_notifies[ri].active && g->pending_notifies[ri].entity == a->entity)
                 g->pending_notifies[ri].active = 0;
         {
@@ -1257,14 +1294,15 @@ static void sp_resume_actor(CodGame* g, CodActor* a) {
 static void actors_and_notifies_tick(CodGame* g, int now) {
     int i;
     if (!g || !g->runtime) return;
-    for (i = 0; i < COD_MAX_PENDING_NOTIFIES; ++i) {
+    for (i = 0; i < g->pending_notify_cap; ++i) {
         if (g->pending_notifies[i].active && now >= g->pending_notifies[i].fire_ms) {
             int ent = g->pending_notifies[i].entity;
-            char ev[64];
+            char ev[64], note_buf[64];
             snprintf(ev, sizeof(ev), "%s", g->pending_notifies[i].event);
+            snprintf(note_buf, sizeof(note_buf), "%s", g->pending_notifies[i].note);
             g->pending_notifies[i].active = 0;
-            if (g->pending_notifies[i].note[0]) {
-                GscArgument note = {.kind = GSC_NATIVE_STRING, .text = g->pending_notifies[i].note};
+            if (note_buf[0]) {
+                GscArgument note = {.kind = GSC_NATIVE_STRING, .text = note_buf};
                 scene_trace(g, ev, note.text, ent);
                 gsc_runtime_notify(g->runtime, ent, ev, &note, 1);
             }
@@ -4304,11 +4342,12 @@ static int restart_flagged_clip(CodGame* g, int entity, const GscNativeValue* ar
                                 int argc, int all) {
     hxSGImports* imp = g->imp;
     hxSGAnimation command = {0};
-    hxSGAnimationNote notes[COD_MAX_PENDING_NOTIFIES];
+    hxSGAnimationNote notes_stack[64];
+    hxSGAnimationNote* notes = notes_stack;
     char path[192];
     double weight=1, fade=0, rate=1, ms;
     float duration, speed;
-    int i, loop, count, available=0, first=all?3:2;
+    int i, loop, count, needed, free_slots=0, reusable=0, needed_inactive, first=all?3:2;
     if (entity<0 || argc<first || argc>first+3 || imp->api_version<18 ||
         !imp->animation_info || !imp->animation_note || !imp->entity_animation ||
         args[0].kind!=GSC_NATIVE_STRING || !args[0].text[0] ||
@@ -4321,38 +4360,60 @@ static int restart_flagged_clip(CodGame* g, int entity, const GscNativeValue* ar
         (argc>first+2 && !presentation_number(args+first+2,&rate)) ||
         (!g->singleplayer && weight!=1) || (g->singleplayer && (weight<0 || weight>1.01)) ||
         fade<0 || fade>FLT_MAX || rate<=0 || rate>FLT_MAX) return -1;
+    int face = g->singleplayer && sp_face_event(args[0].text);
     if (strspn(args[1].text,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=strlen(args[1].text) ||
         snprintf(path,sizeof(path),"cod/animations/%s.hxa",args[1].text)>=(int)sizeof(path) ||
         !imp->animation_info(g->eng,path,&duration,&loop,&speed) || !isfinite(duration) || duration<=0) {
         if (g->singleplayer) {
-            schedule_notify_ex(g, entity, 100, args[0].text, "end");
-            return 1;
+            cancel_anim_channel(g, entity, face);
+            return schedule_notify_ex(g, entity, 100, args[0].text, "end") ? 1 : -1;
         }
         return -1;
     }
-    int face = g->singleplayer && sp_face_event(args[0].text);
     ms=duration*1000.0/rate;
     if (!isfinite(ms) || ms>INT_MAX-g->scene_now-250) return -1;
     count=imp->animation_note(g->eng,path,-1,NULL);
-    for(i=0;i<COD_MAX_PENDING_NOTIFIES;i++){
+    needed = count ? count : 1;
+    if (count < 0 || needed > COD_PENDING_NOTIFIES_MAX) return -1;
+    for(i=0;i<g->pending_notify_cap;i++){
         CodPendingNotify* p=&g->pending_notifies[i];
-        if(!p->active || (p->entity==entity && p->note[0] && sp_face_event(p->event)==face))++available;
+        if(!p->active) ++free_slots;
+        else if(p->entity==entity && p->note[0] && sp_face_event(p->event)==face) ++reusable;
     }
-    if(count<0 || (count?count:1)>available)return -1;
+    needed_inactive = needed - reusable;
+    if(needed_inactive > free_slots && !pending_notify_reserve_free(g, needed_inactive)) return -1;
+    if (count > (int)(sizeof(notes_stack) / sizeof(notes_stack[0]))) {
+        notes = (hxSGAnimationNote*)malloc((size_t)count * sizeof(hxSGAnimationNote));
+        if (!notes) return -1;
+    }
     for(i=0;i<count;i++){
         hxSGAnimationNote* n=notes+i;
         if(!imp->animation_note(g->eng,path,i,n) || !isfinite(n->time) ||
-           n->time<0 || n->time>1 || !n->name[0] || !memchr(n->name,0,sizeof(n->name)))return -1;
+           n->time<0 || n->time>1 || !n->name[0] || !memchr(n->name,0,sizeof(n->name))) {
+            if (notes != notes_stack) free(notes);
+            return -1;
+        }
     }
     command.clips[0]=path;command.rates[0]=(float)rate;command.fade_seconds=(float)fade;
     command.restart_mask=command.once_mask=1;
-    if(!sp_play_layer(g,entity,&command,face,g->scene_now+(int)ceil(ms)))return -1;
+    if(!sp_play_layer(g,entity,&command,face,g->scene_now+(int)ceil(ms))) {
+        if (notes != notes_stack) free(notes);
+        return -1;
+    }
     cancel_anim_channel(g,entity,face);
     CodActor* actor=actor_find(g,entity);
     if(actor && !face){actor->scripted_anim=1;actor->scripted_anim_end_ms=g->scene_now+(int)ceil(ms);}
-    for(i=0;i<count;i++)
-        schedule_notify_ex(g,entity,(int)ceil(notes[i].time*ms),args[0].text,notes[i].name);
-    if(!count)schedule_notify_ex(g,entity,(int)ceil(ms),args[0].text,"end");
+    for(i=0;i<count;i++) {
+        if (!schedule_notify_ex(g,entity,(int)ceil(notes[i].time*ms),args[0].text,notes[i].name)) {
+            if (notes != notes_stack) free(notes);
+            return -1;
+        }
+    }
+    if(!count && !schedule_notify_ex(g,entity,(int)ceil(ms),args[0].text,"end")) {
+        if (notes != notes_stack) free(notes);
+        return -1;
+    }
+    if (notes != notes_stack) free(notes);
     return 1;
 }
 
@@ -5281,11 +5342,13 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             hxSGAnimationNote note;
             if (imp->animation_note(g->eng, clip, i, &note)) {
                 if (native_name(note.name, "end")) has_end = 1;
-                schedule_notify_ex(g, entity, (int)ceilf(note.time * duration * 1000), args[0].text, note.name);
+                if (!schedule_notify_ex(g, entity, (int)ceilf(note.time * duration * 1000), args[0].text, note.name))
+                    return -1;
             }
         }
-        if (!notes || (g->singleplayer && !has_end))
-            schedule_notify_ex(g, entity, (int)ceilf(duration * 1000), args[0].text, "end");
+        if ((!notes || (g->singleplayer && !has_end)) &&
+            !schedule_notify_ex(g, entity, (int)ceilf(duration * 1000), args[0].text, "end"))
+            return -1;
         return 1;
     }
     if (receiver && native_name(name, "stopAnimScripted")) {
@@ -5311,6 +5374,7 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
     }
     if(receiver && (native_name(name,"setAnimKnobRestart") ||
                     native_name(name,"setAnimKnobAllRestart"))) {
+        cancel_anim_channel(g, entity, 0);
         if (argc >= 1 && (args[0].kind == GSC_NATIVE_ANIMATION || args[0].kind == GSC_NATIVE_STRING) &&
             args[0].text[0] && imp && imp->api_version >= 15 && imp->entity_animation) {
             char apath[192];
@@ -5888,7 +5952,7 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         }
         for (i = 0; i < (int)(sizeof(g->vehicle_paths) / sizeof(g->vehicle_paths[0])); ++i)
             if (g->vehicle_paths[i].entity == entity) g->vehicle_paths[i].active = 0;
-        for (i = 0; i < COD_MAX_PENDING_NOTIFIES; ++i)
+        for (i = 0; i < g->pending_notify_cap; ++i)
             if (g->pending_notifies[i].entity == entity) g->pending_notifies[i].active = 0;
         for (i = 0; i < 256; i++)
             if (g->motions[i].id == entity)
@@ -6894,7 +6958,9 @@ static void scene_reset(CodGame* g) {
         for(id=0;id<32;id++)if(g->objectives[id].active&&g->imp->objective_update)g->imp->objective_update(g->eng,id,NULL);
     }
     memset(g->hud,0,sizeof(g->hud));memset(g->objectives,0,sizeof(g->objectives));memset(g->motions,0,sizeof(g->motions));
-    memset(g->actors,0,sizeof(g->actors));memset(g->pending_notifies,0,sizeof(g->pending_notifies));
+    memset(g->actors,0,sizeof(g->actors));
+    if (g->pending_notifies && g->pending_notify_cap > 0)
+        memset(g->pending_notifies,0,(size_t)g->pending_notify_cap*sizeof(CodPendingNotify));
     memset(g->vehicle_paths, 0, sizeof(g->vehicle_paths));
     memset(g->ent_links, 0, sizeof(g->ent_links));
     memset(g->player_tag_links, 0, sizeof(g->player_tag_links));
@@ -7786,6 +7852,9 @@ static void sg_destroy(hxServerGame* self) {
         sp_roots_reset(g);
         sp_pairs_free(&g->sp_loc, &g->sp_loc_count);
         sp_pairs_free(&g->sp_subs, &g->sp_sub_count);
+        free(g->pending_notifies);
+        g->pending_notifies = NULL;
+        g->pending_notify_cap = 0;
         zbot_shutdown(&g->zbot);
         cod_animation_free(g->animations);
         gsc_runtime_destroy(g->runtime);

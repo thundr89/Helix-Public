@@ -615,6 +615,8 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
         CodActor *actor = actor_find(g, id);
         if (argc) return -1;
         if (actor) actor->anim_tree[0] = '\0';
+        cancel_anim_channel(g, id, 0);
+        cancel_anim_channel(g, id, 1);
         empty.kind = GSC_NATIVE_STRING;
         empty.text = "";
         gsc_runtime_set_entity_value(g->runtime, id, "@animTree", NULL, &empty);
