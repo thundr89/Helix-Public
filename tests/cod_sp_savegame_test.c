@@ -243,14 +243,16 @@ static int m_fs_read(hxSGEngine* e, const char* path, unsigned char** out, unsig
     if (strcmp(path, "rawgsc/maps/mock_notifies.gsc") == 0 || strcmp(path, "maps/mock_notifies.gsc") == 0) {
         static const char nf_gsc[] =
             "#using_animtree(\"fixture\");\n"
-            "watch_last() {\n"
+            "watch_last(tok) {\n"
             "    self waittillmatch(\"body_act\", \"n63\");\n"
-            "    setcvar(\"notifies_reloaded\", \"1\");\n"
+            "    setcvar(\"notifies_reloaded_token\", tok);\n"
             "}\n"
             "main() {\n"
+            "    tok = getcvar(\"test_save_token\");\n"
+            "    if (tok != \"SAVED_2049_OK\") return;\n"
             "    for (i = 0; i < 33; i++) {\n"
             "        e = spawn(\"script_origin\", (0, 0, 0));\n"
-            "        if (i == 32) e thread watch_last();\n"
+            "        if (i == 32) e thread watch_last(tok);\n"
             "        e setFlaggedAnimKnobRestart(\"body_act\", %probe_burst, 1, 0.1, 1);\n"
             "    }\n"
             "}\n";
@@ -565,7 +567,7 @@ static int nf_entity_anim(hxSGEngine* e, int id, const hxSGAnimation* cmd) {
     return id >= 500;
 }
 static void test_sgame_large_notifies_save_reload(const char* dir, const char* mode) {
-    MockEng eng; hxSGImports imp; hxServerGame *sg, *sg2;
+    MockEng eng; hxSGImports imp; hxServerGame *sg, *sg_neg, *sg2;
     memset(&eng, 0, sizeof(eng)); memset(&imp, 0, sizeof(imp));
     g_nf_spawned = 0;
     imp.api_version = HELIX_SGAME_API_VERSION;
@@ -580,6 +582,8 @@ static void test_sgame_large_notifies_save_reload(const char* dir, const char* m
     imp.entity_animation = nf_entity_anim;
     m_cvar_set((hxSGEngine*)&eng, "ui_sp_save_dir", dir);
     m_cvar_set((hxSGEngine*)&eng, "g_gsc_runtime", mode);
+    m_cvar_set((hxSGEngine*)&eng, "test_save_token", "SAVED_2049_OK");
+    m_cvar_set((hxSGEngine*)&eng, "notifies_reloaded_token", "");
 
     sg = helix_sgame_create(); CHECK(sg != NULL);
     eng.time_ms = 0;
@@ -592,10 +596,28 @@ static void test_sgame_large_notifies_save_reload(const char* dir, const char* m
     eng.time_ms = 100;
     sg->run_frame(sg, 100);
     CHECK(sg->console_command(sg, "quicksave") == 1);
-    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded"), "1") != 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded_token"), "SAVED_2049_OK") != 0);
     sg->shutdown(sg, 0); sg->destroy(sg);
 
-    /* Reload into a brand-new sgame instance starting with pending_notify_cap == 0 */
+    /* Switch token so a fresh map start cannot spawn entities or produce SAVED_2049_OK */
+    m_cvar_set((hxSGEngine*)&eng, "test_save_token", "FRESH_RUN");
+    m_cvar_set((hxSGEngine*)&eng, "notifies_reloaded_token", "");
+
+    /* Negative control: without quickload, fresh init MUST NOT trigger SAVED_2049_OK */
+    sg_neg = helix_sgame_create(); CHECK(sg_neg != NULL);
+    g_nf_spawned = 0;
+    eng.time_ms = 50;
+    sg_neg->init(sg_neg, (hxSGEngine*)&eng, &imp, "mock_notifies", 0);
+    sg_neg->client_begin(sg_neg, 0);
+    for (int t = 50; t <= 2500; t += 100) {
+        eng.time_ms = t;
+        sg_neg->run_frame(sg_neg, t);
+    }
+    CHECK(g_nf_spawned == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded_token"), "SAVED_2049_OK") != 0);
+    sg_neg->shutdown(sg_neg, 0); sg_neg->destroy(sg_neg);
+
+    /* Positive path: reload into a brand-new sgame instance starting with pending_notify_cap == 0 */
     sg2 = helix_sgame_create(); CHECK(sg2 != NULL);
     g_nf_spawned = 0;
     eng.time_ms = 0;
@@ -610,8 +632,9 @@ static void test_sgame_large_notifies_save_reload(const char* dir, const char* m
         eng.time_ms = t;
         sg2->run_frame(sg2, t);
     }
+    CHECK(g_nf_spawned == 0);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
-    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded"), "1") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "notifies_reloaded_token"), "SAVED_2049_OK") == 0);
 
     sg2->shutdown(sg2, 0); sg2->destroy(sg2);
     cod_save_delete_file(dir, "quicksave");
