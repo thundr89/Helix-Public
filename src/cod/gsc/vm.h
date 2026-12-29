@@ -142,6 +142,16 @@ typedef struct GscNotifyDiag {
  * If only_unmatched != 0, returns only notifies with woken==0 && ended==0 (or mismatched>0). */
 int gsc_runtime_inspect_notifies(const GscRuntime* runtime, int filter_entity,
                                  int only_unmatched, GscNotifyDiag* out, int cap, int* total_out);
+enum {
+    GSC_NOTIFY_MATCH_NO = 0,
+    GSC_NOTIFY_MATCH_YES = 1,
+    GSC_NOTIFY_MATCH_UNKNOWN = 2
+};
+/* Evaluate whether historical notify `notify_seq` would satisfy live waiting thread
+ * `thread_index` (matching `wait_id`) using exact VM val_eq() semantics across all
+ * match arguments. Returns GSC_NOTIFY_MATCH_NO / YES / UNKNOWN. */
+int gsc_runtime_notify_matches_wait(const GscRuntime* runtime, unsigned notify_seq,
+                                    int thread_index, unsigned wait_id);
 int gsc_runtime_errors(const GscRuntime* runtime);
 const char* gsc_runtime_level_function(const GscRuntime* runtime, const char* field);
 int gsc_runtime_start_dispatched(const GscRuntime* runtime);

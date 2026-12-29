@@ -148,6 +148,25 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==37)text=
+        "main(){"
+        "e_pre=spawn(\"script_origin\",(0,0,0));"
+        "e_post=spawn(\"script_origin\",(0,0,0));"
+        "e_pre notify(\"ev_multi\",\"same\",\"wrong\");"
+        "e_pre notify(\"ev_num\",1);"
+        "e_pre notify(\"ev_many\",1,2,3,4,5,6,7,8,9);"
+        "e_pre thread w_multi_pre();"
+        "e_pre thread w_num_pre();"
+        "e_pre thread w_many_pre();"
+        "e_post thread w_multi_post();"
+        "e_post thread w_num_post();"
+        "e_post notify(\"ev_multi\",\"same\",\"wrong\");"
+        "e_post notify(\"ev_num\",1);}"
+        "w_multi_pre(){self waittillmatch(\"ev_multi\",\"same\",\"right\");}"
+        "w_num_pre(){self waittillmatch(\"ev_num\",1.0);}"
+        "w_many_pre(){self waittillmatch(\"ev_many\",1,2,3,4,5,6,7,8,9);}"
+        "w_multi_post(){self waittillmatch(\"ev_multi\",\"same\",\"right\");setcvar(\"wrong\",1);}"
+        "w_num_post(){self waittillmatch(\"ev_num\",1.0);setcvar(\"fixture_complete\",1);}";
     if(anim_case==36)text=
         "main(){"
         "a_prog=getent(\"prog_guy\",\"targetname\");"
@@ -565,6 +584,8 @@ static int diag2_ghost_ok, diag2_real_ok, diag2_mismatch_ok, diag2_stub_ok, diag
 static int d35_sum_ok, d35_idle_ok, d35_scr_ok, d35_noroute_ok, d35_early_ok, d35_same_ms_ok, d35_mis_ok, d35_ended_ok;
 static int d35_false_mis, d35_false_early, d35_false_type_early, d35_stale_nolistener_ok;
 static int d36_once_ok, d36_fc_ok, d36_notp_ok, d36_dmg_rej_ok, d36_dmg_fire_ok, d36_delta_ok, d36_snap_cnt;
+static int d37_multi_nolist, d37_multi_false_early, d37_multi_post_mis, d37_num_pre_early, d37_num_post_deliv, d37_many_uncertain;
+static int d37_spawned;
 static float d36_prog_pos[3], d36_chg_pos[3];
 static const char* cvar(hxSGEngine* eng,const char* name){
     (void)eng;
@@ -592,6 +613,16 @@ static int p30_player_state(hxSGEngine* eng,int client,const hxSGPlayerState* in
 static int history_lines, vector_lines;
 static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
+    if(anim_case==37 && text){
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ent=280") && strstr(text,"ev=ev_multi(same)") && strstr(text,"kind=NO_LISTENER"))d37_multi_nolist=1;
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ent=280") && strstr(text,"ev=ev_multi") && strstr(text,"TOO_EARLY"))d37_multi_false_early=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=ev_multi@280") && strstr(text,"TOO_EARLY"))d37_multi_false_early=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=ev_multi[match=same]@281") && strstr(text,"reason=MISMATCHED_ARG"))d37_multi_post_mis=1;
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ent=280") && strstr(text,"ev=ev_num(1)") && strstr(text,"kind=TOO_EARLY "))d37_num_pre_early|=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=ev_num@280") && strstr(text,"reason=TOO_EARLY_NOTIFY"))d37_num_pre_early|=2;
+        if(strstr(text,"GSC_DIAG NOTIFY") && strstr(text,"ent=281") && strstr(text,"ev=ev_num(1)") && strstr(text,"kind=DELIVERED woken=1"))d37_num_post_deliv=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=ev_many@280") && strstr(text,"reason=TOO_EARLY_UNCERTAIN"))d37_many_uncertain=1;
+    }
     if(anim_case==36 && text){
         if(strstr(text,"GSC_DIAG SUMMARY"))++d36_snap_cnt;
         if(strstr(text,"GSC_DIAG DELTA from=200ms to=800ms dt=600ms") &&
@@ -911,6 +942,7 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
         if(!strcmp(type,"script_model"))return 104+explosions;
         if(!strcmp(type,"script_origin") && pos[0]==200)return 103;
     }
+    if(anim_case==37 && !strcmp(type,"script_origin"))return 280+(d37_spawned++);
     if((anim_case==31 || anim_case==32) && !strcmp(type,"script_origin"))return 300+(p31_spawned++);
     if(anim_case==30 && !strcmp(type,"script_model"))return 100;
     if(anim_case==25 && !strncmp(type,"actor_",6))return 215;
@@ -1200,6 +1232,9 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==37){
+        d37_multi_nolist=d37_multi_false_early=d37_multi_post_mis=d37_num_pre_early=d37_num_post_deliv=d37_many_uncertain=d37_spawned=0;
+    }
     if(anim_case==36){
         d36_once_ok=d36_fc_ok=d36_notp_ok=d36_dmg_rej_ok=d36_dmg_fire_ok=d36_delta_ok=d36_snap_cnt=0;
         memset(d36_prog_pos,0,sizeof(d36_prog_pos));memset(d36_chg_pos,0,sizeof(d36_chg_pos));
@@ -1233,7 +1268,15 @@ static void run(const char* mode,int bad,int reject){
     }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==36){
+    if(anim_case==37){
+        game->run_frame(game,0);
+        game->console_command(game,"gsc_diag missed");
+        game->console_command(game,"gsc_diag events");
+        check(!errors && complete && !wrong && d37_multi_nolist && !d37_multi_false_early &&
+              d37_multi_post_mis && d37_num_pre_early==3 && d37_num_post_deliv && d37_many_uncertain,
+              "GSC runtime diag VM val_eq parity: multi-arg mismatch, int==float (1 vs 1.0) before/after controls, and >8-arg TOO_EARLY_UNCERTAIN");
+    }
+    else if(anim_case==36){
         hxSGWorldImpact imp_bullet, imp_blast;
         game->client_begin(game,0);
         game->run_frame(game,0);
@@ -1451,5 +1494,6 @@ int main(void){
     anim_case=34;run("legacy",0,0);run("linked",0,0);
     anim_case=35;run("legacy",0,0);run("linked",0,0);
     anim_case=36;run("legacy",0,0);run("linked",0,0);
+    anim_case=37;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

@@ -1435,6 +1435,16 @@ typedef struct RtThread {
     unsigned epoch, frame_end_epoch;
     RtEvent endon[RT_EVENTS]; int nendon;
 } RtThread;
+#define RT_NOTIFY_RING 256
+#define RT_NOTIFY_DIAG_ARGS 8
+#define RT_WAIT_OUTCOME_RING 512
+typedef struct RtNotifyRecord {
+    GscNotifyDiag diag;
+    GscVal receiver;
+    int event_name;
+    GscVal args[RT_NOTIFY_DIAG_ARGS];
+    int stored_args;
+} RtNotifyRecord;
 struct GscRuntime {
     GscHost host; GscProg prog; GscArena arena;
     GscVal level, game, anim;
@@ -1449,9 +1459,7 @@ struct GscRuntime {
     int closed_link, sealed, link_failed;
     GscNativeBinding* bindings; int nbindings;
     int retire_serial;
-#define RT_NOTIFY_RING 256
-#define RT_WAIT_OUTCOME_RING 512
-    GscNotifyDiag notify_ring[RT_NOTIFY_RING];
+    RtNotifyRecord notify_ring[RT_NOTIFY_RING];
     int notify_ring_head, notify_ring_count;
     struct { unsigned wait_id; int outcome; } wait_outcomes[RT_WAIT_OUTCOME_RING];
     int wait_outcome_head, wait_outcome_count;
@@ -1978,9 +1986,14 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
         }
     }
     {
-        GscNotifyDiag* slot = &r->notify_ring[r->notify_ring_head];
-        int eid = INT_MIN;
-        memset(slot, 0, sizeof(*slot));
+        RtNotifyRecord* rec = &r->notify_ring[r->notify_ring_head];
+        GscNotifyDiag* slot = &rec->diag;
+        int eid = INT_MIN, k;
+        memset(rec, 0, sizeof(*rec));
+        rec->receiver = receiver;
+        rec->event_name = event;
+        rec->stored_args = argc > RT_NOTIFY_DIAG_ARGS ? RT_NOTIFY_DIAG_ARGS : argc;
+        for (k = 0; k < rec->stored_args; ++k) rec->args[k] = args[k];
         slot->seq = ++r->next_notify_seq;
         slot->time_ms = r->now;
         if (!rt_id(receiver, &eid)) eid = INT_MIN;
@@ -3834,7 +3847,7 @@ int gsc_runtime_inspect_notifies(const GscRuntime* r, int filter_entity,
     if (!r || r->notify_ring_count <= 0) return 0;
     for (i = 0; i < r->notify_ring_count; ++i) {
         int idx = (r->notify_ring_head - 1 - i + RT_NOTIFY_RING) % RT_NOTIFY_RING;
-        const GscNotifyDiag* d = &r->notify_ring[idx];
+        const GscNotifyDiag* d = &r->notify_ring[idx].diag;
         if (filter_entity != INT_MIN && d->entity != filter_entity) continue;
         if (only_unmatched && (d->woken > 0 || d->ended > 0) && d->mismatched == 0) continue;
         ++total;
@@ -3842,6 +3855,35 @@ int gsc_runtime_inspect_notifies(const GscRuntime* r, int filter_entity,
     }
     if (total_out) *total_out = total;
     return written;
+}
+int gsc_runtime_notify_matches_wait(const GscRuntime* r, unsigned notify_seq,
+                                    int thread_index, unsigned wait_id) {
+    const RtThread* t;
+    const RtNotifyRecord* rec = NULL;
+    int i, j;
+    if (!r || !notify_seq || !wait_id || thread_index < 0 || thread_index >= RT_THREADS)
+        return GSC_NOTIFY_MATCH_UNKNOWN;
+    t = r->threads[thread_index];
+    if (!t || t->state != 2 || t->wait_id != wait_id) return GSC_NOTIFY_MATCH_NO;
+    for (i = 0; i < r->notify_ring_count; ++i) {
+        int idx = (r->notify_ring_head - 1 - i + RT_NOTIFY_RING) % RT_NOTIFY_RING;
+        if (r->notify_ring[idx].diag.seq == notify_seq) {
+            rec = &r->notify_ring[idx];
+            break;
+        }
+    }
+    if (!rec) return GSC_NOTIFY_MATCH_UNKNOWN;
+    if (t->event_receiver.p != rec->receiver.p || t->event_name != rec->event_name)
+        return GSC_NOTIFY_MATCH_NO;
+    if (rec->diag.arg_count < t->match_count)
+        return GSC_NOTIFY_MATCH_NO;
+    for (j = 0; j < t->match_count && j < rec->stored_args; ++j) {
+        if (!val_eq(&t->match[j], &rec->args[j]))
+            return GSC_NOTIFY_MATCH_NO;
+    }
+    if (t->match_count > rec->stored_args)
+        return GSC_NOTIFY_MATCH_UNKNOWN;
+    return GSC_NOTIFY_MATCH_YES;
 }
 int gsc_runtime_errors(const GscRuntime* r){return r?r->errors:0;}
 const char* gsc_runtime_level_function(const GscRuntime* r,const char* field) {

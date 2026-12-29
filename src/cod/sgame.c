@@ -8006,13 +8006,9 @@ static void sp_diag_entity_tag(CodGame* g, int ent, char* buf, size_t cap) {
     }
 }
 
-static int sp_diag_notify_matches_wait(const GscNotifyDiag* nd, const GscThreadDiag* d) {
-    if (!nd || !d || d->state != 2) return 0;
-    if (nd->entity != d->event_entity || !native_name(nd->event, d->wait_event)) return 0;
-    if (d->wait_match_count <= 0) return 1;
-    if (nd->arg_count < d->wait_match_count) return 0;
-    if (nd->arg0_kind != d->wait_match_kind) return 0;
-    return strcmp(nd->arg0, d->wait_match) == 0;
+static int sp_diag_notify_matches_wait(const CodGame* g, const GscNotifyDiag* nd, const GscThreadDiag* d) {
+    if (!g || !g->runtime || !nd || !d || d->state != 2) return GSC_NOTIFY_MATCH_NO;
+    return gsc_runtime_notify_matches_wait(g->runtime, nd->seq, d->index, d->wait_id);
 }
 
 static const char* sp_diag_actor_state(CodGame* g, const CodActor* a, const float pos[3], float dist) {
@@ -8306,11 +8302,15 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
                     nkind = "NO_LISTENER";
                     if (tbuf) {
                         for (k = 0; k < fetched; ++k) {
-                            if (sp_diag_notify_matches_wait(nd, &tbuf[k]) &&
-                                nd->seq <= tbuf[k].wait_since_seq) {
+                            int mr;
+                            if (nd->seq > tbuf[k].wait_since_seq) continue;
+                            mr = sp_diag_notify_matches_wait(g, nd, &tbuf[k]);
+                            if (mr == GSC_NOTIFY_MATCH_YES) {
                                 nkind = "TOO_EARLY";
                                 break;
                             }
+                            if (mr == GSC_NOTIFY_MATCH_UNKNOWN)
+                                nkind = "TOO_EARLY_UNCERTAIN";
                         }
                     }
                 }
@@ -8342,22 +8342,29 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
                     g->imp->print(g->eng, line);
                     printed++;
                 } else {
-                    int k, early_t = -1;
+                    int k, early_t = -1, early_uncertain_t = -1;
                     for (k = 0; k < ncount; ++k) {
-                        if (nbuf[k].woken == 0 && nbuf[k].ended == 0 && nbuf[k].mismatched == 0 &&
-                            sp_diag_notify_matches_wait(&nbuf[k], d) &&
-                            nbuf[k].seq <= d->wait_since_seq) {
+                        int mr;
+                        if (nbuf[k].woken != 0 || nbuf[k].ended != 0 || nbuf[k].mismatched != 0) continue;
+                        if (nbuf[k].seq > d->wait_since_seq) continue;
+                        mr = sp_diag_notify_matches_wait(g, &nbuf[k], d);
+                        if (mr == GSC_NOTIFY_MATCH_YES) {
                             early_t = nbuf[k].time_ms;
                             break;
                         }
+                        if (mr == GSC_NOTIFY_MATCH_UNKNOWN && early_uncertain_t < 0)
+                            early_uncertain_t = nbuf[k].time_ms;
                     }
-                    if (early_t >= 0) {
+                    if (early_t >= 0 || early_uncertain_t >= 0) {
                         sp_diag_entity_tag(g, d->self_entity, stag, sizeof(stag));
                         sp_diag_entity_tag(g, d->event_entity, etag, sizeof(etag));
                         snprintf(line, sizeof(line),
-                                 "GSC_DIAG UNSATISFIED_WAIT wid=%u tid=%d self=%s wait=%s@%s since=%dms age=%dms reason=TOO_EARLY_NOTIFY(at=%dms) loc=%s:%s:%d",
+                                 "GSC_DIAG UNSATISFIED_WAIT wid=%u tid=%d self=%s wait=%s@%s since=%dms age=%dms reason=%s(at=%dms) loc=%s:%s:%d",
                                  d->wait_id, d->index, stag, d->wait_event, etag,
-                                 d->wait_since_ms, d->wait_age_ms, early_t, d->file, d->function, d->line);
+                                 d->wait_since_ms, d->wait_age_ms,
+                                 early_t >= 0 ? "TOO_EARLY_NOTIFY" : "TOO_EARLY_UNCERTAIN",
+                                 early_t >= 0 ? early_t : early_uncertain_t,
+                                 d->file, d->function, d->line);
                         g->imp->print(g->eng, line);
                         printed++;
                     }
