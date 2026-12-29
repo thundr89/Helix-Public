@@ -622,6 +622,7 @@ int gsc_runtime_deserialize(GscRuntime* r, const unsigned char* data, size_t siz
         t->wake = lb_i64(&b);
         t->wait_since_ms = r->now;
         t->wait_id = (t->state == 2) ? ++r->next_wait_id : 0;
+        t->wait_since_seq = r->next_notify_seq;
         t->wait_mismatch_count = 0;
         t->wait_last_mismatch_arg[0] = '\0';
         t->epoch = lb_u32(&b);

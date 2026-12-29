@@ -62,6 +62,7 @@ typedef struct CodActor {
     int diag_pos_valid, diag_last_move_ms;
     float diag_goal_init_dist, diag_goal_last_dist;
     int diag_goal_set_ms, diag_goal_progress_ms, diag_nav_blocked;
+    unsigned diag_goal_id;
     char anim_tree[64];
     /* Transient SDK playback state, reconstructed when gameplay resumes. */
     char body_clip[192], face_clip[192];
@@ -121,8 +122,9 @@ typedef struct CodPendingNotify {
 enum { COD_PATH_BLOCKERS=256, COD_HISTORY=128 };
 enum { COD_CORPSE_LIFETIME_MS = 5000, COD_MAX_ACTORS = 128, COD_PENDING_NOTIFIES_INIT = 256, COD_PENDING_NOTIFIES_MAX = 4096 };
 typedef struct CodDiagActorSnap {
-    int entity, has_goal;
-    float pos[3], goal_dist;
+    int entity, has_goal, goal_node, goal_entity, has_waypoint;
+    unsigned goal_id;
+    float pos[3], final_dist, wp_pos[3];
     const char* state;
 } CodDiagActorSnap;
 typedef struct CodDiagTrigSnap {
@@ -5737,6 +5739,7 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                 a->scripted_anim_end_ms = 0;
                 a->has_goal = 1;
                 a->last_tick_ms = g->scene_now;
+                a->diag_goal_id++;
                 a->diag_goal_init_dist = sqrtf(dx*dx + dy*dy);
                 a->diag_goal_last_dist = a->diag_goal_init_dist;
                 a->diag_goal_set_ms = g->scene_now;
@@ -8003,6 +8006,15 @@ static void sp_diag_entity_tag(CodGame* g, int ent, char* buf, size_t cap) {
     }
 }
 
+static int sp_diag_notify_matches_wait(const GscNotifyDiag* nd, const GscThreadDiag* d) {
+    if (!nd || !d || d->state != 2) return 0;
+    if (nd->entity != d->event_entity || !native_name(nd->event, d->wait_event)) return 0;
+    if (d->wait_match_count <= 0) return 1;
+    if (nd->arg_count < d->wait_match_count) return 0;
+    if (nd->arg0_kind != d->wait_match_kind) return 0;
+    return strcmp(nd->arg0, d->wait_match) == 0;
+}
+
 static const char* sp_diag_actor_state(CodGame* g, const CodActor* a, const float pos[3], float dist) {
     int stall_ms, prog_ms;
     if (!a) return "UNKNOWN";
@@ -8019,20 +8031,20 @@ static const char* sp_diag_actor_state(CodGame* g, const CodActor* a, const floa
         if (!sp_walk_clear(g, pos, tgt, a->stance)) {
             float wp[3];
             if (sp_route_step(g, pos, a->goal_pos, a->stance, wp)) return "NAV_BLOCKED";
-            return "GOAL_UNREACHABLE";
+            return "NO_ROUTE_FOUND";
         }
     }
     return "STALLED_GOAL";
 }
 
 static int sp_diag_state_is_abnormal(const char* st) {
-    return !strcmp(st, "NAV_BLOCKED") || !strcmp(st, "GOAL_UNREACHABLE") || !strcmp(st, "STALLED_GOAL");
+    return !strcmp(st, "NAV_BLOCKED") || !strcmp(st, "NO_ROUTE_FOUND") || !strcmp(st, "STALLED_GOAL");
 }
 
 static void sp_diag_emit_delta(CodGame* g, const CodDiagSnapshot* cur) {
     const CodDiagSnapshot* prev = &g->diag_prev;
-    int i, j, moved = 0, st_chg = 0, goal_chg = 0;
-    int w_new = 0, w_res = 0, w_pers = 0;
+    int i, j, moved = 0, st_chg = 0, goal_chg = 0, goal_prog = 0, goal_regr = 0, wp_chg = 0;
+    int w_new = 0, w_woken = 0, w_ended = 0, w_other = 0, w_pers = 0;
     int t_fired = 0, t_rej = 0;
     char line[512];
     if (!g || !prev->valid || !cur || !g->imp || !g->imp->print) return;
@@ -8046,7 +8058,19 @@ static void sp_diag_emit_delta(CodGame* g, const CodDiagSnapshot* cur) {
                 if (dx*dx + dy*dy + dz*dz > 0.25f) ++moved;
             }
             if (strcmp(ca->state, pa->state) != 0) ++st_chg;
-            if (ca->has_goal != pa->has_goal || fabsf(ca->goal_dist - pa->goal_dist) > 1.f) ++goal_chg;
+            if (ca->has_goal != pa->has_goal || ca->goal_id != pa->goal_id ||
+                ca->goal_node != pa->goal_node || ca->goal_entity != pa->goal_entity) {
+                ++goal_chg;
+            } else if (ca->has_goal && pa->has_goal) {
+                if (ca->final_dist + 1.f < pa->final_dist) ++goal_prog;
+                else if (ca->final_dist > pa->final_dist + 1.f) ++goal_regr;
+                if (ca->has_waypoint != pa->has_waypoint) {
+                    ++wp_chg;
+                } else if (ca->has_waypoint) {
+                    float wdx = ca->wp_pos[0] - pa->wp_pos[0], wdy = ca->wp_pos[1] - pa->wp_pos[1];
+                    if (wdx*wdx + wdy*wdy > 1.f) ++wp_chg;
+                }
+            }
             break;
         }
     }
@@ -8061,7 +8085,12 @@ static void sp_diag_emit_delta(CodGame* g, const CodDiagSnapshot* cur) {
         int found = 0;
         for (j = 0; j < cur->wait_id_count; ++j)
             if (cur->wait_ids[j] == prev->wait_ids[i]) { found = 1; break; }
-        if (!found) ++w_res;
+        if (!found) {
+            int outc = g->runtime ? gsc_runtime_wait_outcome(g->runtime, prev->wait_ids[i]) : GSC_WAIT_OUTCOME_NONE;
+            if (outc == GSC_WAIT_OUTCOME_WOKEN) ++w_woken;
+            else if (outc == GSC_WAIT_OUTCOME_ENDED) ++w_ended;
+            else ++w_other;
+        }
     }
     for (i = 0; i < cur->trigger_count; ++i) {
         for (j = 0; j < prev->trigger_count; ++j) {
@@ -8072,9 +8101,10 @@ static void sp_diag_emit_delta(CodGame* g, const CodDiagSnapshot* cur) {
         }
     }
     snprintf(line, sizeof(line),
-             "GSC_DIAG DELTA from=%dms to=%dms dt=%dms actors_moved=%d state_changed=%d goals_changed=%d waits_new=%d waits_resolved=%d waits_persisted=%d triggers_fired=%d triggers_rejected=%d noops_delta=%d",
+             "GSC_DIAG DELTA from=%dms to=%dms dt=%dms actors_moved=%d state_changed=%d goals_changed=%d goals_progressed=%d goals_regressed=%d waypoints_changed=%d waits_new=%d waits_woken=%d waits_ended=%d waits_other_gone=%d waits_persisted=%d triggers_fired=%d triggers_rejected=%d noops_delta=%d",
              prev->time_ms, cur->time_ms, cur->time_ms - prev->time_ms,
-             moved, st_chg, goal_chg, w_new, w_res, w_pers, t_fired, t_rej,
+             moved, st_chg, goal_chg, goal_prog, goal_regr, wp_chg,
+             w_new, w_woken, w_ended, w_other, w_pers, t_fired, t_rej,
              cur->noop_total - prev->noop_total);
     g->imp->print(g->eng, line);
 }
@@ -8149,10 +8179,20 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
         if (!strcmp(ast, "SCRIPTED_ANIM")) ++scripted_cnt;
         if (snap && snap->actor_count < COD_MAX_ACTORS) {
             CodDiagActorSnap* as = &snap->actors[snap->actor_count++];
+            float fdist = dist;
+            if (a->has_goal && a->has_final_goal) {
+                float fdx = a->final_goal_pos[0] - pos[0], fdy = a->final_goal_pos[1] - pos[1];
+                fdist = sqrtf(fdx*fdx + fdy*fdy);
+            }
             as->entity = a->entity;
             as->has_goal = a->has_goal;
+            as->goal_node = a->goal_node;
+            as->goal_entity = a->goal_entity;
+            as->goal_id = a->diag_goal_id;
+            as->has_waypoint = a->route_waypoint;
             memcpy(as->pos, pos, sizeof(pos));
-            as->goal_dist = dist;
+            memcpy(as->wp_pos, a->goal_pos, sizeof(as->wp_pos));
+            as->final_dist = fdist;
             as->state = ast;
         }
     }
@@ -8266,9 +8306,8 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
                     nkind = "NO_LISTENER";
                     if (tbuf) {
                         for (k = 0; k < fetched; ++k) {
-                            if (tbuf[k].state == 2 && tbuf[k].event_entity == nd->entity &&
-                                native_name(tbuf[k].wait_event, nd->event) &&
-                                tbuf[k].wait_since_ms > nd->time_ms) {
+                            if (sp_diag_notify_matches_wait(nd, &tbuf[k]) &&
+                                nd->seq <= tbuf[k].wait_since_seq) {
                                 nkind = "TOO_EARLY";
                                 break;
                             }
@@ -8305,10 +8344,9 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
                 } else {
                     int k, early_t = -1;
                     for (k = 0; k < ncount; ++k) {
-                        if (nbuf[k].entity == d->event_entity &&
-                            native_name(nbuf[k].event, d->wait_event) &&
-                            nbuf[k].woken == 0 && nbuf[k].ended == 0 && nbuf[k].mismatched == 0 &&
-                            nbuf[k].time_ms < d->wait_since_ms) {
+                        if (nbuf[k].woken == 0 && nbuf[k].ended == 0 && nbuf[k].mismatched == 0 &&
+                            sp_diag_notify_matches_wait(&nbuf[k], d) &&
+                            nbuf[k].seq <= d->wait_since_seq) {
                             early_t = nbuf[k].time_ms;
                             break;
                         }

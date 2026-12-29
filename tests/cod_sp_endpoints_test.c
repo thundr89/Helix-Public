@@ -150,10 +150,22 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
     }
     if(anim_case==36)text=
         "main(){"
+        "a_prog=getent(\"prog_guy\",\"targetname\");"
+        "a_chg=getent(\"chg_guy\",\"targetname\");"
+        "a_prog setGoalPos((200,0,0));"
+        "a_chg setGoalPos((100,0,0));"
+        "d=spawn(\"script_origin\",(0,0,0));"
         "level thread wait_resolve();"
+        "level thread wait_endon();"
+        "d thread wait_deleted();"
         "wait 0.4;"
-        "level notify(\"resolve_now\");}"
-        "wait_resolve(){level waittill(\"resolve_now\");}";
+        "level notify(\"resolve_now\");"
+        "level notify(\"stop_it\");"
+        "d delete();"
+        "a_chg setGoalPos((300,0,0));}"
+        "wait_resolve(){level waittill(\"resolve_now\");}"
+        "wait_endon(){level endon(\"stop_it\");level waittill(\"never_ev\");}"
+        "wait_deleted(){self waittill(\"never_ev\");}";
     if(anim_case==35)text=
         "#using_animtree(\"fixture\");"
         "main(){"
@@ -163,17 +175,22 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         "a1 setFlaggedAnimKnobRestart(\"body_act\",%probe,1,0.1,1);"
         "a2 setGoalPos((200,0,0));"
         "a0 notify(\"anim_ev\",\"stale_wrong\");"
+        "a0 notify(\"typed_early\",1);"
         "level notify(\"early_go\");"
+        "level notify(\"same_ms_early\");"
+        "level thread same_ms_waiter();"
         "a1 thread mismatch_waiter();"
         "a2 thread ended_waiter();"
         "a0 thread late_waiters();"
         "wait 0.5;"
         "a1 notify(\"anim_ev\",\"bad_arg\");"
         "a2 notify(\"cancel_me\");}"
+        "same_ms_waiter(){level waittill(\"same_ms_early\");}"
         "mismatch_waiter(){self waittillmatch(\"anim_ev\",\"want_ok\");}"
         "ended_waiter(){self endon(\"cancel_me\");self waittill(\"never_arrives\");}"
-        "late_waiters(){wait 0.5;self thread late_match();level thread late_early();}"
+        "late_waiters(){wait 0.5;self thread late_match();self thread late_typed();level thread late_early();}"
         "late_match(){self waittillmatch(\"anim_ev\",\"expected\");}"
+        "late_typed(){self waittillmatch(\"typed_early\",\"1\");}"
         "late_early(){level waittill(\"early_go\");}";
     if(anim_case==34)text=
         "#using_animtree(\"fixture\");"
@@ -545,8 +562,10 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
 static void release(hxSGEngine* eng,unsigned char* data){(void)eng;free(data);}
 static int diag_summary_ok, diag_actor_ok, diag_match_ok, diag_level_ok;
 static int diag2_ghost_ok, diag2_real_ok, diag2_mismatch_ok, diag2_stub_ok, diag2_missing_ok, diag2_goal_ok;
-static int d35_sum_ok, d35_idle_ok, d35_scr_ok, d35_unreach_ok, d35_early_ok, d35_mis_ok, d35_ended_ok, d35_false_mis;
+static int d35_sum_ok, d35_idle_ok, d35_scr_ok, d35_noroute_ok, d35_early_ok, d35_same_ms_ok, d35_mis_ok, d35_ended_ok;
+static int d35_false_mis, d35_false_early, d35_false_type_early, d35_stale_nolistener_ok;
 static int d36_once_ok, d36_fc_ok, d36_notp_ok, d36_dmg_rej_ok, d36_dmg_fire_ok, d36_delta_ok, d36_snap_cnt;
+static float d36_prog_pos[3], d36_chg_pos[3];
 static const char* cvar(hxSGEngine* eng,const char* name){
     (void)eng;
     if(anim_case==33 && !strcmp(name,"g_gsc_diag_dump_frame"))return "3";
@@ -575,7 +594,9 @@ static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
     if(anim_case==36 && text){
         if(strstr(text,"GSC_DIAG SUMMARY"))++d36_snap_cnt;
-        if(strstr(text,"GSC_DIAG DELTA from=200ms to=800ms dt=600ms") && strstr(text,"waits_resolved=1"))d36_delta_ok=1;
+        if(strstr(text,"GSC_DIAG DELTA from=200ms to=800ms dt=600ms") &&
+           strstr(text,"goals_changed=1 goals_progressed=1 goals_regressed=0") &&
+           strstr(text,"waits_woken=1 waits_ended=1 waits_other_gone=1"))d36_delta_ok=1;
         if(strstr(text,"GSC_DIAG TRIGGER ent=270") && strstr(text,"fires=1 last_act=player#0") && strstr(text,"last_rej=ALREADY_FIRED"))d36_once_ok=1;
         if(strstr(text,"GSC_DIAG TRIGGER ent=271") && strstr(text,"cls=trigger_friendlychain") && strstr(text,"last_act=player#0"))d36_fc_ok=1;
         if(strstr(text,"GSC_DIAG TRIGGER ent=272") && strstr(text,"fires=0") && strstr(text,"last_rej=NOTPLAYER_MASK"))d36_notp_ok=1;
@@ -586,11 +607,17 @@ static void log_message(hxSGEngine* eng,const char* text){
         if(strstr(text,"GSC_DIAG SUMMARY") && strstr(text,"actors=3(goal=1,stalled=1,scripted=1)"))d35_sum_ok=1;
         if(strstr(text,"GSC_DIAG ACTOR ent=260") && strstr(text,"state=IDLE_INTENTIONAL"))d35_idle_ok=1;
         if(strstr(text,"GSC_DIAG ACTOR ent=261") && strstr(text,"state=SCRIPTED_ANIM"))d35_scr_ok=1;
-        if(strstr(text,"GSC_DIAG ACTOR ent=262") && strstr(text,"state=GOAL_UNREACHABLE"))d35_unreach_ok=1;
+        if(strstr(text,"GSC_DIAG ACTOR ent=262") && strstr(text,"state=NO_ROUTE_FOUND"))d35_noroute_ok=1;
         if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=early_go@level") && strstr(text,"reason=TOO_EARLY_NOTIFY(at=0ms)"))d35_early_ok=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=same_ms_early@level") && strstr(text,"reason=TOO_EARLY_NOTIFY(at=0ms)"))d35_same_ms_ok=1;
         if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=anim_ev[match=want_ok]@261") && strstr(text,"reason=MISMATCHED_ARG(got=bad_arg,cnt=1)"))d35_mis_ok=1;
         if(strstr(text,"GSC_DIAG NOTIFY") && strstr(text,"ev=cancel_me") && strstr(text,"kind=ENDED_THREAD") && strstr(text,"ended=1"))d35_ended_ok=1;
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ev=anim_ev(stale_wrong)") && strstr(text,"kind=NO_LISTENER"))d35_stale_nolistener_ok=1;
         if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=anim_ev[match=expected]@260") && strstr(text,"MISMATCHED_ARG"))d35_false_mis=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=anim_ev[match=expected]@260") && strstr(text,"TOO_EARLY_NOTIFY"))d35_false_early=1;
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ev=anim_ev(stale_wrong)") && strstr(text,"kind=TOO_EARLY"))d35_false_early=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=typed_early") && strstr(text,"TOO_EARLY_NOTIFY"))d35_false_type_early=1;
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ev=typed_early(1)") && strstr(text,"kind=TOO_EARLY"))d35_false_type_early=1;
     }
     if(anim_case==34 && text){
         if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ev=ghost_event(payload)") && strstr(text,"woken=0 ended=0"))diag2_ghost_ok=1;
@@ -640,10 +667,16 @@ static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,i
     int n=0;
     (void)eng;
     if(anim_case==36){
+        if(!key[0]){int all[6]={270,271,272,273,274,275};for(int i=0;i<6 && n<cap;i++)ids[n++]=all[i];return n;}
         if(!strcmp(key,"classname") && !strcmp(val,"trigger_once")){if(n<cap)ids[n++]=270;return n;}
         if(!strcmp(key,"classname") && !strcmp(val,"trigger_friendlychain")){if(n<cap)ids[n++]=271;return n;}
         if(!strcmp(key,"classname") && !strcmp(val,"trigger_multiple")){if(n<cap)ids[n++]=272;return n;}
         if(!strcmp(key,"classname") && !strcmp(val,"trigger_damage")){if(n<cap)ids[n++]=273;return n;}
+        if(!strcmp(key,"classname") && !strcmp(val,"actor_ally_airborne_garand")){
+            int all[2]={274,275};for(int i=0;i<2 && n<cap;i++)ids[n++]=all[i];return n;
+        }
+        if(!strcmp(key,"targetname") && !strcmp(val,"prog_guy")){if(n<cap)ids[n++]=274;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"chg_guy")){if(n<cap)ids[n++]=275;return n;}
         return 0;
     }
     if(anim_case==35){
@@ -721,7 +754,13 @@ static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,i
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
-    if(anim_case==36 && id>=270 && id<=273){
+    if(anim_case==36 && id>=270 && id<=275){
+        if(id==274 || id==275){
+            if(!strcmp(key,"classname"))return "actor_ally_airborne_garand";
+            if(!strcmp(key,"targetname"))return id==274?"prog_guy":"chg_guy";
+            if(!strcmp(key,"origin"))return "0 0 0";
+            return "";
+        }
         if(!strcmp(key,"classname"))return id==270?"trigger_once":id==271?"trigger_friendlychain":id==272?"trigger_multiple":"trigger_damage";
         if(!strcmp(key,"targetname"))return id==270?"t_once":id==271?"t_fc":id==272?"t_notp":"t_dmg";
         if(!strcmp(key,"model"))return "*11";
@@ -886,6 +925,13 @@ static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,fl
     if((anim_case==12 || anim_case==15) && id==103){
         if(out_pos){out_pos[0]=200;out_pos[1]=0;out_pos[2]=0;}
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
+        return 1;
+    }
+    if(anim_case==36 && (id==274 || id==275)){
+        float* dst = (id==274) ? d36_prog_pos : d36_chg_pos;
+        if(pos && id==274)memcpy(dst,pos,sizeof(d36_prog_pos));
+        if(out_pos)memcpy(out_pos,dst,sizeof(d36_prog_pos));
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
         return 1;
     }
     if(anim_case==35 && id>=260 && id<=262){
@@ -1156,11 +1202,13 @@ static void run(const char* mode,int bad,int reject){
     }
     if(anim_case==36){
         d36_once_ok=d36_fc_ok=d36_notp_ok=d36_dmg_rej_ok=d36_dmg_fire_ok=d36_delta_ok=d36_snap_cnt=0;
+        memset(d36_prog_pos,0,sizeof(d36_prog_pos));memset(d36_chg_pos,0,sizeof(d36_chg_pos));
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace_query=d36_touch_ray;
     }
     if(anim_case==35){
-        d35_sum_ok=d35_idle_ok=d35_scr_ok=d35_unreach_ok=d35_early_ok=d35_mis_ok=d35_ended_ok=d35_false_mis=0;
+        d35_sum_ok=d35_idle_ok=d35_scr_ok=d35_noroute_ok=d35_early_ok=d35_same_ms_ok=d35_mis_ok=d35_ended_ok=0;
+        d35_false_mis=d35_false_early=d35_false_type_early=d35_stale_nolistener_ok=0;
         imp.entity_find=phase_find;imp.entity_key=brush_key;imp.trace=d35_blocked_trace;
     }
     if(anim_case==34){
@@ -1210,9 +1258,10 @@ static void run(const char* mode,int bad,int reject){
         game->run_frame(game,1200);
         game->console_command(game,"gsc_diag all");
         game->console_command(game,"gsc_diag events");
-        check(!errors && d35_sum_ok && d35_idle_ok && d35_scr_ok && d35_unreach_ok &&
-              d35_early_ok && d35_mis_ok && d35_ended_ok && !d35_false_mis,
-              "GSC runtime diag phase 3: semantic stall classification + exact wait_id attribution (pos+neg)");
+        check(!errors && d35_sum_ok && d35_idle_ok && d35_scr_ok && d35_noroute_ok &&
+              d35_early_ok && d35_same_ms_ok && d35_mis_ok && d35_ended_ok &&
+              d35_stale_nolistener_ok && !d35_false_mis && !d35_false_early && !d35_false_type_early,
+              "GSC runtime diag phase 3: NO_ROUTE_FOUND, type-safe TOO_EARLY, same-ms seq ordering, wait_id attribution");
     }
     else if(anim_case==34){
         check(!errors &&

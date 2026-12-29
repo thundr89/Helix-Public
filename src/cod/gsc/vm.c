@@ -1429,6 +1429,7 @@ typedef struct RtThread {
     int64_t wake;
     int wait_since_ms;
     unsigned wait_id;
+    unsigned wait_since_seq;
     int wait_mismatch_count;
     char wait_last_mismatch_arg[64];
     unsigned epoch, frame_end_epoch;
@@ -1449,8 +1450,11 @@ struct GscRuntime {
     GscNativeBinding* bindings; int nbindings;
     int retire_serial;
 #define RT_NOTIFY_RING 256
+#define RT_WAIT_OUTCOME_RING 512
     GscNotifyDiag notify_ring[RT_NOTIFY_RING];
     int notify_ring_head, notify_ring_count;
+    struct { unsigned wait_id; int outcome; } wait_outcomes[RT_WAIT_OUTCOME_RING];
+    int wait_outcome_head, wait_outcome_count;
     unsigned next_wait_id, next_notify_seq;
     unsigned char marks[8192];
     int mark_stack[8192], mark_count;
@@ -1892,12 +1896,31 @@ static RtThread* rt_spawn(GscRuntime* r,int fn,GscVal* args,int argc,GscVal self
     r->threads[i]=t;t->epoch=r->epoch;
     rt_enter(r,t,fn,args,argc,self);return t;
 }
+static int rt_val_diag_kind(GscVal v) {
+    int id = 0;
+    if (v.kind == V_INT) return GSC_NATIVE_INT;
+    if (v.kind == V_FLOAT) return GSC_NATIVE_FLOAT;
+    if (v.kind == V_STR || v.kind == V_ISTR) return GSC_NATIVE_STRING;
+    if (rt_id(v, &id)) return GSC_NATIVE_ENTITY;
+    if (v.kind == V_VECTOR) return GSC_NATIVE_VECTOR;
+    if (v.kind == V_ANIMATION) return GSC_NATIVE_ANIMATION;
+    if (v.kind == V_ANIMTREE) return GSC_NATIVE_ANIMTREE;
+    return GSC_NATIVE_UNDEFINED;
+}
+static void rt_record_wait_outcome(GscRuntime* r, unsigned wait_id, int outcome) {
+    if (!r || !wait_id) return;
+    r->wait_outcomes[r->wait_outcome_head].wait_id = wait_id;
+    r->wait_outcomes[r->wait_outcome_head].outcome = outcome;
+    r->wait_outcome_head = (r->wait_outcome_head + 1) % RT_WAIT_OUTCOME_RING;
+    if (r->wait_outcome_count < RT_WAIT_OUTCOME_RING) r->wait_outcome_count++;
+}
 static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *args, int argc, RtThread* emitter) {
-    int i, j, woken = 0, ended = 0, mismatched = 0;
+    int i, j, woken = 0, ended = 0, mismatched = 0, arg0_kind = 0;
     char arg0_buf[64];
     arg0_buf[0] = '\0';
     if (argc > 0 && args) {
         int aid = INT_MIN;
+        arg0_kind = rt_val_diag_kind(args[0]);
         if (args[0].kind == V_STR || args[0].kind == V_ISTR)
             snprintf(arg0_buf, sizeof(arg0_buf), "%s", str_at(&r->prog, args[0].s));
         else if (args[0].kind == V_INT)
@@ -1916,6 +1939,8 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
                 if(t==emitter){
                     memmove(t->endon+j,t->endon+j+1,(size_t)(t->nendon-j-1)*sizeof(t->endon[0]));t->nendon--;j--;continue;
                 }
+                if (t->state == 2 && t->wait_id)
+                    rt_record_wait_outcome(r, t->wait_id, GSC_WAIT_OUTCOME_ENDED);
                 t->state = 3;
                 ended++;
                 break;
@@ -1938,6 +1963,8 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
                          "%s", arg0_buf[0] ? arg0_buf : "<undef>");
                 continue;
             }
+            if (t->wait_id)
+                rt_record_wait_outcome(r, t->wait_id, GSC_WAIT_OUTCOME_WOKEN);
             t->state = 0;
             t->epoch = r->epoch;
             t->payload_count = argc > GSC_ARGUMENT_MAX ? GSC_ARGUMENT_MAX : argc;
@@ -1961,6 +1988,8 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
         slot->woken = woken;
         slot->ended = ended;
         slot->mismatched = mismatched;
+        slot->arg_count = argc;
+        slot->arg0_kind = arg0_kind;
         snprintf(slot->event, sizeof(slot->event), "%s", str_at(&r->prog, event));
         snprintf(slot->arg0, sizeof(slot->arg0), "%s", arg0_buf);
         r->notify_ring_head = (r->notify_ring_head + 1) % RT_NOTIFY_RING;
@@ -2438,10 +2467,13 @@ static void rt_forget_object(GscRuntime* r,GscVal object,const RtThread* current
     int i,j;
     for(i=0;i<RT_THREADS;i++) {
         RtThread* t=r->threads[i];
+        int was_waiting;
         if(!t || t->state==3 || t==current)continue;
+        was_waiting=(t->state==2 && t->wait_id);
         if(t->self.p==object.p || (t->state==2 && t->event_receiver.p==object.p))t->state=3;
         for(j=0;j<t->fp;j++)if(t->frames[j].saved_self.p==object.p)t->state=3;
         for(j=0;j<t->nendon;j++)if(t->endon[j].receiver.p==object.p)t->state=3;
+        if(was_waiting && t->state==3)rt_record_wait_outcome(r,t->wait_id,GSC_WAIT_OUTCOME_OTHER);
     }
     ((GscObj*)object.p)->deleted=1;
 }
@@ -2479,6 +2511,7 @@ static void rt_method(GscRuntime *r, RtThread *t, const char* method, GscVal rec
             t->state = 2;
             t->wait_since_ms = r->now;
             t->wait_id = ++r->next_wait_id;
+            t->wait_since_seq = r->next_notify_seq;
             t->wait_mismatch_count = 0;
             t->wait_last_mismatch_arg[0] = '\0';
             t->event_receiver = receiver;
@@ -3539,10 +3572,12 @@ int gsc_runtime_get_entity_value(GscRuntime* r,int entity,const char* field,cons
 void gsc_runtime_cancel_entity_threads(GscRuntime* r,int entity){
     int i,j;if(!r)return;
     for(i=0;i<RT_THREADS;i++){
-        RtThread* t=r->threads[i];if(!t || t->state==3)continue;
+        RtThread* t=r->threads[i];int was_waiting;if(!t || t->state==3)continue;
+        was_waiting=(t->state==2 && t->wait_id);
         if(t->self.kind==V_OBJECT && ((GscObj*)t->self.p)->entity_id==entity)t->state=3;
         if(t->state==2 && t->event_receiver.kind==V_OBJECT && ((GscObj*)t->event_receiver.p)->entity_id==entity)t->state=3;
         for(j=0;j<t->fp;j++)if(t->frames[j].saved_self.kind==V_OBJECT && ((GscObj*)t->frames[j].saved_self.p)->entity_id==entity)t->state=3;
+        if(was_waiting && t->state==3)rt_record_wait_outcome(r,t->wait_id,GSC_WAIT_OUTCOME_OTHER);
     }
 }
 int gsc_runtime_retire_entity(GscRuntime* r,int entity) {
@@ -3728,6 +3763,9 @@ int gsc_runtime_inspect_threads(const GscRuntime* r, int filter_entity,
         d.wait_age_ms = (t->state == 1 || t->state == 2) ? (r->now - t->wait_since_ms) : 0;
         if (d.wait_age_ms < 0) d.wait_age_ms = 0;
         d.wait_id = (t->state == 2) ? t->wait_id : 0;
+        d.wait_since_seq = (t->state == 2) ? t->wait_since_seq : 0;
+        d.wait_match_count = (t->state == 2) ? t->match_count : 0;
+        d.wait_match_kind = (t->state == 2 && t->match_count > 0) ? rt_val_diag_kind(t->match[0]) : 0;
         d.wait_mismatch_count = (t->state == 2) ? t->wait_mismatch_count : 0;
         if (t->state == 2 && t->wait_last_mismatch_arg[0])
             snprintf(d.wait_last_mismatch_arg, sizeof(d.wait_last_mismatch_arg), "%s", t->wait_last_mismatch_arg);
@@ -3778,6 +3816,16 @@ int gsc_runtime_inspect_threads(const GscRuntime* r, int filter_entity,
     }
     if (total_out) *total_out = total;
     return written;
+}
+int gsc_runtime_wait_outcome(const GscRuntime* r, unsigned wait_id) {
+    int i;
+    if (!r || !wait_id || r->wait_outcome_count <= 0) return GSC_WAIT_OUTCOME_NONE;
+    for (i = 0; i < r->wait_outcome_count; ++i) {
+        int idx = (r->wait_outcome_head - 1 - i + RT_WAIT_OUTCOME_RING) % RT_WAIT_OUTCOME_RING;
+        if (r->wait_outcomes[idx].wait_id == wait_id)
+            return r->wait_outcomes[idx].outcome;
+    }
+    return GSC_WAIT_OUTCOME_NONE;
 }
 int gsc_runtime_inspect_notifies(const GscRuntime* r, int filter_entity,
                                  int only_unmatched, GscNotifyDiag* out, int cap, int* total_out) {

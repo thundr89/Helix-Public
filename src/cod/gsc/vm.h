@@ -92,6 +92,12 @@ int gsc_runtime_notify(GscRuntime* runtime, int entity, const char* event, const
 int gsc_runtime_notify_anim_done(GscRuntime* runtime, int entity, const char* event);
 int gsc_runtime_threads(const GscRuntime* runtime);
 const char* gsc_runtime_main_status(const GscRuntime* runtime, char* buf, size_t cap);
+enum {
+    GSC_WAIT_OUTCOME_NONE = 0,
+    GSC_WAIT_OUTCOME_WOKEN = 1,
+    GSC_WAIT_OUTCOME_ENDED = 2,
+    GSC_WAIT_OUTCOME_OTHER = 3
+};
 typedef struct GscThreadDiag {
     int index;
     int state;          /* 0=ready/run, 1=wait_time, 2=wait_event */
@@ -101,6 +107,9 @@ typedef struct GscThreadDiag {
     int wait_since_ms;  /* runtime clock when thread entered wait state */
     int wait_age_ms;    /* runtime now - wait_since_ms */
     unsigned wait_id;   /* unique monotonic id for this wait instance */
+    unsigned wait_since_seq; /* notify sequence watermark when wait began */
+    int wait_match_count;
+    int wait_match_kind; /* GSC_NATIVE_* kind of match[0], or 0 */
     int wait_mismatch_count; /* mismatches received by THIS wait instance */
     int ip;
     int line;
@@ -115,6 +124,8 @@ typedef struct GscThreadDiag {
  * specific entity id (matches self_entity or event_entity). Returns count written. */
 int gsc_runtime_inspect_threads(const GscRuntime* runtime, int filter_entity,
                                 GscThreadDiag* out, int cap, int* total_out);
+/* Look up how a previously observed wait_id ended (GSC_WAIT_OUTCOME_*). */
+int gsc_runtime_wait_outcome(const GscRuntime* runtime, unsigned wait_id);
 typedef struct GscNotifyDiag {
     unsigned seq;
     int time_ms;
@@ -122,6 +133,8 @@ typedef struct GscNotifyDiag {
     int woken;          /* threads woken by waittill/waittillmatch */
     int ended;          /* threads terminated by endon */
     int mismatched;     /* waittillmatch listeners on same (entity,event) that did not match */
+    int arg_count;
+    int arg0_kind;      /* GSC_NATIVE_* kind of arg0, or 0 */
     char event[64];
     char arg0[64];
 } GscNotifyDiag;
