@@ -1445,6 +1445,9 @@ struct GscRuntime {
     int closed_link, sealed, link_failed;
     GscNativeBinding* bindings; int nbindings;
     int retire_serial;
+#define RT_NOTIFY_RING 256
+    GscNotifyDiag notify_ring[RT_NOTIFY_RING];
+    int notify_ring_head, notify_ring_count;
     unsigned char marks[8192];
     int mark_stack[8192], mark_count;
 };
@@ -1886,7 +1889,7 @@ static RtThread* rt_spawn(GscRuntime* r,int fn,GscVal* args,int argc,GscVal self
     rt_enter(r,t,fn,args,argc,self);return t;
 }
 static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *args, int argc, RtThread* emitter) {
-    int i, j, woken = 0;
+    int i, j, woken = 0, ended = 0, mismatched = 0;
     for (i = 0; i < RT_THREADS; i++) {
         RtThread *t = r->threads[i];
         if (!t || t->state == 3)
@@ -1897,16 +1900,21 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
                     memmove(t->endon+j,t->endon+j+1,(size_t)(t->nendon-j-1)*sizeof(t->endon[0]));t->nendon--;j--;continue;
                 }
                 t->state = 3;
+                ended++;
                 break;
             }
         if (t->state == 2 && t->event_receiver.p == receiver.p && t->event_name == event) {
-            if (argc < t->match_count)
+            if (argc < t->match_count) {
+                mismatched++;
                 continue;
+            }
             for (j = 0; j < t->match_count; j++)
                 if (!val_eq(&t->match[j], &args[j]))
                     break;
-            if (j < t->match_count)
+            if (j < t->match_count) {
+                mismatched++;
                 continue;
+            }
             t->state = 0;
             t->epoch = r->epoch;
             t->payload_count = argc > GSC_ARGUMENT_MAX ? GSC_ARGUMENT_MAX : argc;
@@ -1916,6 +1924,31 @@ static int rt_notify_values(GscRuntime *r, GscVal receiver, int event, GscVal *a
             r->event_ready = 1;
             woken++;
         }
+    }
+    {
+        GscNotifyDiag* slot = &r->notify_ring[r->notify_ring_head];
+        int eid = INT_MIN;
+        memset(slot, 0, sizeof(*slot));
+        slot->time_ms = r->now;
+        if (!rt_id(receiver, &eid)) eid = INT_MIN;
+        slot->entity = eid;
+        slot->woken = woken;
+        slot->ended = ended;
+        slot->mismatched = mismatched;
+        snprintf(slot->event, sizeof(slot->event), "%s", str_at(&r->prog, event));
+        if (argc > 0 && args) {
+            int aid = INT_MIN;
+            if (args[0].kind == V_STR || args[0].kind == V_ISTR)
+                snprintf(slot->arg0, sizeof(slot->arg0), "%s", str_at(&r->prog, args[0].s));
+            else if (args[0].kind == V_INT)
+                snprintf(slot->arg0, sizeof(slot->arg0), "%d", args[0].i);
+            else if (args[0].kind == V_FLOAT)
+                snprintf(slot->arg0, sizeof(slot->arg0), "%.6g", args[0].f);
+            else if (rt_id(args[0], &aid))
+                snprintf(slot->arg0, sizeof(slot->arg0), "ent#%d", aid);
+        }
+        r->notify_ring_head = (r->notify_ring_head + 1) % RT_NOTIFY_RING;
+        if (r->notify_ring_count < RT_NOTIFY_RING) r->notify_ring_count++;
     }
     return woken;
 }
@@ -3719,6 +3752,22 @@ int gsc_runtime_inspect_threads(const GscRuntime* r, int filter_entity,
             }
         }
         out[written++] = d;
+    }
+    if (total_out) *total_out = total;
+    return written;
+}
+int gsc_runtime_inspect_notifies(const GscRuntime* r, int filter_entity,
+                                 int only_unmatched, GscNotifyDiag* out, int cap, int* total_out) {
+    int i, written = 0, total = 0;
+    if (total_out) *total_out = 0;
+    if (!r || r->notify_ring_count <= 0) return 0;
+    for (i = 0; i < r->notify_ring_count; ++i) {
+        int idx = (r->notify_ring_head - 1 - i + RT_NOTIFY_RING) % RT_NOTIFY_RING;
+        const GscNotifyDiag* d = &r->notify_ring[idx];
+        if (filter_entity != INT_MIN && d->entity != filter_entity) continue;
+        if (only_unmatched && (d->woken > 0 || d->ended > 0) && d->mismatched == 0) continue;
+        ++total;
+        if (out && written < cap) out[written++] = *d;
     }
     if (total_out) *total_out = total;
     return written;

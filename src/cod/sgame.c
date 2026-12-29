@@ -105,6 +105,13 @@ typedef struct CodSceneRoot {
     float origin[3], angles[3];
 } CodSceneRoot;
 
+typedef struct CodDiagNoop {
+    char name[48];
+    char reason[32];
+    int count;
+    int last_entity;
+    int last_ms;
+} CodDiagNoop;
 typedef struct CodPendingNotify {
     int active, entity, fire_ms;
     char event[64], note[64];
@@ -193,10 +200,13 @@ typedef struct CodGame {
     char sp_next_map[64];
     char sp_pending_load[64];
     int diag_frames, diag_dumped;
+    CodDiagNoop diag_noops[64];
+    int diag_noop_count, diag_noop_total;
 } CodGame;
 
 static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* desc_override);
 static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent);
+static void sp_diag_record_noop(CodGame* g, const char* name, int entity, const char* reason);
 static void sp_notify_ai_shot_triggers(CodGame* g, int shooter_ent, const float start[3], const float end[3]);
 
 static void sp_pairs_free(CodSpPair** arr, int* count) {
@@ -4385,6 +4395,7 @@ static int restart_flagged_clip(CodGame* g, int entity, const GscNativeValue* ar
         snprintf(path,sizeof(path),"cod/animations/%s.hxa",args[1].text)>=(int)sizeof(path) ||
         !imp->animation_info(g->eng,path,&duration,&loop,&speed) || !isfinite(duration) || duration<=0) {
         if (g->singleplayer) {
+            sp_diag_record_noop(g, "setFlaggedAnim*", entity, "MISSING_CLIP");
             cancel_anim_channel(g, entity, face);
             return schedule_notify_ex(g, entity, 100, args[0].text, "end") ? 1 : -1;
         }
@@ -5411,6 +5422,7 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                     native_name(name,"setAnimKnob") ||
                     native_name(name,"setAnim") ||
                     native_name(name,"clearAnim"))) {
+        sp_diag_record_noop(g, name, entity, "STUB");
         return 1;
     }
     if(receiver && (native_name(name,"setFlaggedAnimKnobAllRestart") ||
@@ -5561,7 +5573,10 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         CodActor* a = actor_find_or_add(g, entity);
         float target[3] = {0, 0, 0};
         int ok = 0;
-        if (!a || argc < 1) return 1;
+        if (!a || argc < 1) {
+            sp_diag_record_noop(g, name, entity, !a ? "NO_ACTOR" : "NO_ARGS");
+            return 1;
+        }
         a->investigating=a->route_waypoint=a->has_final_goal=0;
         if (native_name(name, "setGoalPos")) {
             a->goal_entity = -1;
@@ -5683,6 +5698,8 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
                 else move_clip = sp_actor_anim_for_state(a->stance, 1);
                 sp_set_actor_anim(g, entity, move_clip);
             }
+        } else {
+            sp_diag_record_noop(g, name, entity, "UNRESOLVED_TARGET");
         }
         return 1;
     }
@@ -6997,6 +7014,9 @@ static void scene_reset(CodGame* g) {
     g->sp_next_map[0] = '\0';
     g->diag_frames = 0;
     g->diag_dumped = 0;
+    memset(g->diag_noops, 0, sizeof(g->diag_noops));
+    g->diag_noop_count = 0;
+    g->diag_noop_total = 0;
     if (g->imp && g->imp->cvar_set) g->imp->cvar_set(g->eng, "ui_flash_text", "");
     for(id=0;id<COD_CLIENTS;id++){g->client_announcement_id[id]=-1;g->client_announcement_end[id]=0;}
 }
@@ -7854,6 +7874,32 @@ static void sg_think(hxServerGame* self, int client, int msec, int f, int r, int
         trigger_use_think((CodGame*)self,client,b);
     }
 }
+static void sp_diag_record_noop(CodGame* g, const char* name, int entity, const char* reason) {
+    int i;
+    if (!g || !name || !name[0] || !reason || !reason[0]) return;
+    g->diag_noop_total++;
+    for (i = 0; i < g->diag_noop_count; ++i) {
+        if (native_name(g->diag_noops[i].name, name) && !strcmp(g->diag_noops[i].reason, reason)) {
+            g->diag_noops[i].count++;
+            g->diag_noops[i].last_entity = entity;
+            g->diag_noops[i].last_ms = g->scene_now;
+            return;
+        }
+    }
+    if (g->diag_noop_count < (int)(sizeof(g->diag_noops) / sizeof(g->diag_noops[0]))) {
+        CodDiagNoop* n = &g->diag_noops[g->diag_noop_count++];
+        size_t k;
+        memset(n, 0, sizeof(*n));
+        for (k = 0; name[k] && k + 1 < sizeof(n->name); ++k)
+            n->name[k] = (char)tolower((unsigned char)name[k]);
+        n->name[k] = '\0';
+        snprintf(n->reason, sizeof(n->reason), "%s", reason);
+        n->count = 1;
+        n->last_entity = entity;
+        n->last_ms = g->scene_now;
+    }
+}
+
 static int sp_diag_count_notifies(const CodGame* g, int filter_ent) {
     int i, n = 0;
     if (!g || !g->pending_notifies) return 0;
@@ -7879,11 +7925,11 @@ static void sp_diag_entity_tag(CodGame* g, int ent, char* buf, size_t cap) {
 }
 
 static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
-    int show_summary, show_actors, show_threads;
+    int show_summary, show_actors, show_threads, show_events, show_missed, show_noops;
     int total_threads = 0, fetched = 0, i;
     int run_cnt = 0, wait_t_cnt = 0, wait_ev_cnt = 0, stuck_cnt = 0;
     int actor_cnt = 0, goal_cnt = 0, stalled_goal_cnt = 0, scripted_cnt = 0;
-    int active_notifies = 0;
+    int active_notifies = 0, total_unmatched_ev = 0;
     GscThreadDiag* tbuf = NULL;
     char line[512];
     if (!g || !g->imp || !g->imp->print) return;
@@ -7891,6 +7937,9 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
     show_summary = !strcmp(mode, "summary") || !strcmp(mode, "all");
     show_actors = !strcmp(mode, "actors") || !strcmp(mode, "all");
     show_threads = !strcmp(mode, "threads") || !strcmp(mode, "all");
+    show_events = !strcmp(mode, "events");
+    show_missed = !strcmp(mode, "missed") || !strcmp(mode, "all");
+    show_noops = !strcmp(mode, "noops") || !strcmp(mode, "all");
 
     if (g->runtime) {
         gsc_runtime_inspect_threads(g->runtime, filter_ent, NULL, 0, &total_threads);
@@ -7907,6 +7956,7 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
                 if (tbuf[i].wait_age_ms >= 1000) ++stuck_cnt;
             }
         }
+        gsc_runtime_inspect_notifies(g->runtime, filter_ent, 1, NULL, 0, &total_unmatched_ev);
     }
     active_notifies = sp_diag_count_notifies(g, filter_ent);
     for (i = 0; i < COD_MAX_ACTORS; ++i) {
@@ -7924,12 +7974,13 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
 
     if (show_summary) {
         snprintf(line, sizeof(line),
-                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) notifies=%d/%d errors=%d",
+                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) notifies=%d/%d unmatched_ev=%d noops=%d(uniq=%d) errors=%d",
                  g->scene_now, g->diag_frames,
                  g->linked_mode ? "linked" : "legacy",
                  total_threads, run_cnt, wait_t_cnt, wait_ev_cnt, stuck_cnt,
                  actor_cnt, goal_cnt, stalled_goal_cnt, scripted_cnt,
                  active_notifies, g->pending_notify_cap,
+                 total_unmatched_ev, g->diag_noop_total, g->diag_noop_count,
                  g->runtime ? gsc_runtime_errors(g->runtime) : 0);
         g->imp->print(g->eng, line);
     }
@@ -7995,6 +8046,64 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             snprintf(line, sizeof(line),
                      "GSC_DIAG THREADS_TRUNCATED shown=%d total=%d (use 'gsc_diag threads <entity_id>' to filter)",
                      limit, total_threads);
+            g->imp->print(g->eng, line);
+        }
+    }
+    if ((show_events || show_missed) && g->runtime) {
+        GscNotifyDiag nbuf[64];
+        int ntotal = 0;
+        int ncount = gsc_runtime_inspect_notifies(g->runtime, filter_ent, show_missed && !show_events,
+                                                  nbuf, 64, &ntotal);
+        int nlimit = (!strcmp(mode, "all") && ncount > 32) ? 32 : ncount;
+        for (i = 0; i < nlimit; ++i) {
+            const GscNotifyDiag* nd = &nbuf[i];
+            char etag[96];
+            sp_diag_entity_tag(g, nd->entity, etag, sizeof(etag));
+            snprintf(line, sizeof(line),
+                     "GSC_DIAG %s t=%d ent=%s ev=%s%s%s%s woken=%d ended=%d mismatch=%d",
+                     show_events ? "NOTIFY" : "MISSED_NOTIFY",
+                     nd->time_ms, etag, nd->event,
+                     nd->arg0[0] ? "(" : "", nd->arg0, nd->arg0[0] ? ")" : "",
+                     nd->woken, nd->ended, nd->mismatched);
+            g->imp->print(g->eng, line);
+        }
+        if (show_missed && tbuf) {
+            int printed = 0;
+            for (i = 0; i < fetched && printed < 32; ++i) {
+                const GscThreadDiag* d = &tbuf[i];
+                int k, saw_mismatch = 0;
+                if (d->state != 2 || !d->wait_match[0]) continue;
+                for (k = 0; k < ncount; ++k) {
+                    if (nbuf[k].entity == d->event_entity &&
+                        native_name(nbuf[k].event, d->wait_event) &&
+                        nbuf[k].mismatched > 0) {
+                        saw_mismatch = 1;
+                        break;
+                    }
+                }
+                if (saw_mismatch) {
+                    char stag[96], etag[96];
+                    sp_diag_entity_tag(g, d->self_entity, stag, sizeof(stag));
+                    sp_diag_entity_tag(g, d->event_entity, etag, sizeof(etag));
+                    snprintf(line, sizeof(line),
+                             "GSC_DIAG UNSATISFIED_WAIT tid=%d self=%s wait=%s[match=%s]@%s age=%dms reason=MISMATCHED_ARG loc=%s:%s:%d",
+                             d->index, stag, d->wait_event, d->wait_match, etag, d->wait_age_ms,
+                             d->file, d->function, d->line);
+                    g->imp->print(g->eng, line);
+                    printed++;
+                }
+            }
+        }
+    }
+    if (show_noops) {
+        for (i = 0; i < g->diag_noop_count; ++i) {
+            const CodDiagNoop* n = &g->diag_noops[i];
+            char etag[96];
+            if (filter_ent != INT_MIN && n->last_entity != filter_ent) continue;
+            sp_diag_entity_tag(g, n->last_entity, etag, sizeof(etag));
+            snprintf(line, sizeof(line),
+                     "GSC_DIAG NOOP native=%s reason=%s count=%d last_ent=%s last_t=%d",
+                     n->name, n->reason, n->count, etag, n->last_ms);
             g->imp->print(g->eng, line);
         }
     }

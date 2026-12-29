@@ -112,6 +112,19 @@ typedef struct GscThreadDiag {
  * specific entity id (matches self_entity or event_entity). Returns count written. */
 int gsc_runtime_inspect_threads(const GscRuntime* runtime, int filter_entity,
                                 GscThreadDiag* out, int cap, int* total_out);
+typedef struct GscNotifyDiag {
+    int time_ms;
+    int entity;         /* receiver entity id, -1=level, -2=game, <=-3=player, INT_MIN=other */
+    int woken;          /* threads woken by waittill/waittillmatch */
+    int ended;          /* threads terminated by endon */
+    int mismatched;     /* waittillmatch listeners on same (entity,event) that did not match */
+    char event[64];
+    char arg0[64];
+} GscNotifyDiag;
+/* Inspect recent notify events (newest-first). Pass filter_entity == INT_MIN for all.
+ * If only_unmatched != 0, returns only notifies with woken==0 && ended==0 (or mismatched>0). */
+int gsc_runtime_inspect_notifies(const GscRuntime* runtime, int filter_entity,
+                                 int only_unmatched, GscNotifyDiag* out, int cap, int* total_out);
 int gsc_runtime_errors(const GscRuntime* runtime);
 const char* gsc_runtime_level_function(const GscRuntime* runtime, const char* field);
 int gsc_runtime_start_dispatched(const GscRuntime* runtime);

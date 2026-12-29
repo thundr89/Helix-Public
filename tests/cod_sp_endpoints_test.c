@@ -134,6 +134,20 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==34)text=
+        "#using_animtree(\"fixture\");"
+        "main(){"
+        "e=spawn(\"script_origin\",(0,0,0));"
+        "level thread listen_real();"
+        "e thread listen_mismatch();"
+        "level notify(\"ghost_event\",\"payload\");"
+        "level notify(\"real_event\");"
+        "e notify(\"anim_ev\",\"wrong_note\");"
+        "e clearAnim(%probe,0.1);"
+        "e setFlaggedAnimKnobRestart(\"body_act\",%missing_clip_xyz,1,0.1,1);"
+        "e setGoalNode(undefined);}"
+        "listen_real(){level waittill(\"real_event\");}"
+        "listen_mismatch(){self waittillmatch(\"anim_ev\",\"expected\");}";
     if(anim_case==33)text=
         "#using_animtree(\"fixture\");"
         "main(){"
@@ -489,6 +503,7 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
 }
 static void release(hxSGEngine* eng,unsigned char* data){(void)eng;free(data);}
 static int diag_summary_ok, diag_actor_ok, diag_match_ok, diag_level_ok;
+static int diag2_ghost_ok, diag2_real_ok, diag2_mismatch_ok, diag2_stub_ok, diag2_missing_ok, diag2_goal_ok;
 static const char* cvar(hxSGEngine* eng,const char* name){
     (void)eng;
     if(anim_case==33 && !strcmp(name,"g_gsc_diag_dump_frame"))return "3";
@@ -514,6 +529,14 @@ static int p30_player_state(hxSGEngine* eng,int client,const hxSGPlayerState* in
 static int history_lines, vector_lines;
 static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
+    if(anim_case==34 && text){
+        if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ev=ghost_event(payload)") && strstr(text,"woken=0 ended=0"))diag2_ghost_ok=1;
+        if(strstr(text,"GSC_DIAG NOTIFY") && strstr(text,"ev=real_event") && strstr(text,"woken=1"))diag2_real_ok=1;
+        if(strstr(text,"GSC_DIAG UNSATISFIED_WAIT") && strstr(text,"wait=anim_ev[match=expected]@100") && strstr(text,"reason=MISMATCHED_ARG"))diag2_mismatch_ok=1;
+        if(strstr(text,"GSC_DIAG NOOP") && strstr(text,"native=clearanim") && strstr(text,"reason=STUB count=1"))diag2_stub_ok=1;
+        if(strstr(text,"GSC_DIAG NOOP") && strstr(text,"native=setflaggedanim*") && strstr(text,"reason=MISSING_CLIP count=1"))diag2_missing_ok=1;
+        if(strstr(text,"GSC_DIAG NOOP") && strstr(text,"native=setgoalnode") && strstr(text,"reason=UNRESOLVED_TARGET count=1"))diag2_goal_ok=1;
+    }
     if(anim_case==33 && text){
         if(strstr(text,"GSC_DIAG SUMMARY") && strstr(text,"stuck1s=2") && strstr(text,"actors=1(goal=1"))diag_summary_ok=1;
         if(strstr(text,"GSC_DIAG ACTOR ent=250") && strstr(text,"tn=diag_soldier") && strstr(text,"goal=1("))diag_actor_ok=1;
@@ -1033,6 +1056,9 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==34){
+        diag2_ghost_ok=diag2_real_ok=diag2_mismatch_ok=diag2_stub_ok=diag2_missing_ok=diag2_goal_ok=0;
+    }
     if(anim_case==33){
         diag_summary_ok=diag_actor_ok=diag_match_ok=diag_level_ok=0;
         imp.entity_find=phase_find;imp.entity_key=brush_key;
@@ -1052,7 +1078,16 @@ static void run(const char* mode,int bad,int reject){
     }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==33){
+    if(anim_case==34){
+        check(!errors &&
+              game->console_command(game,"gsc_diag events")==1 &&
+              game->console_command(game,"gsc_diag missed")==1 &&
+              game->console_command(game,"gsc_diag noops")==1 &&
+              diag2_ghost_ok && diag2_real_ok && diag2_mismatch_ok &&
+              diag2_stub_ok && diag2_missing_ok && diag2_goal_ok,
+              "GSC runtime diag phase 2: notify ring, unmatched/mismatched waits, and STUB/MISSING_CLIP/UNRESOLVED_TARGET no-op natives");
+    }
+    else if(anim_case==33){
         game->run_frame(game,0);
         game->run_frame(game,500);
         game->run_frame(game,1200);
@@ -1228,5 +1263,6 @@ int main(void){
     anim_case=31;run("legacy",0,0);run("linked",0,0);
     anim_case=32;run("legacy",0,0);run("linked",0,0);
     anim_case=33;run("legacy",0,0);run("linked",0,0);
+    anim_case=34;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }
