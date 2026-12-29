@@ -250,13 +250,17 @@ static int m_fs_read(hxSGEngine* e, const char* path, unsigned char** out, unsig
             "    m attach(\"xmodel/head_saved\", \"bip01_head\");\n"
             "    m makeFakeAI();\n"
             "    m setFlaggedAnimKnobRestart(\"body_act\", %probe_burst, 1, 0.1, 1);\n"
+            "    m setFlaggedAnimKnobRestart(\"animscript faceanim\", %probe_face, 1, 0.1, 1);\n"
             "    wait(0.5);\n"
+            "    t = \"<undef>\";\n"
+            "    if (isdefined(m.team)) t = m.team;\n"
             "    setcvar(\"es_after_sz\", m getAttachSize());\n"
             "    setcvar(\"es_after_mdl\", m getAttachModelName(0));\n"
             "    setcvar(\"es_after_tag\", m getAttachTagName(0));\n"
             "    setcvar(\"es_after_ai\", isAI(m));\n"
             "    setcvar(\"es_after_sent\", isSentient(m));\n"
             "    setcvar(\"es_after_alive\", isAlive(m));\n"
+            "    setcvar(\"es_after_team\", t);\n"
             "}\n";
         unsigned char* copy = (unsigned char*)malloc(sizeof(es_gsc));
         if (!copy) return 0;
@@ -572,7 +576,7 @@ static int nf_spawn(hxSGEngine* e, const char* type, const float* pos) {
 }
 static int nf_anim_info(hxSGEngine* e, const char* path, float* duration, int* loop, float* speed) {
     (void)e;
-    if (!strcmp(path, "cod/animations/probe_burst.hxa")) {
+    if (!strcmp(path, "cod/animations/probe_burst.hxa") || !strcmp(path, "cod/animations/probe_face.hxa")) {
         *duration = 2.0f; *loop = 0; *speed = 0.0f;
         return 1;
     }
@@ -665,7 +669,13 @@ static void test_sgame_large_notifies_save_reload(const char* dir, const char* m
     cod_save_delete_file(dir, "quicksave");
 }
 
-static int g_es_attach_calls;
+static int g_es_attach_calls, g_es_parallel_anim_calls, g_es_bad_idle_on_model;
+static char g_es_diag_summary[512];
+static void es_print(hxSGEngine* e, const char* text) {
+    (void)e;
+    if (text && strstr(text, "GSC_DIAG SUMMARY"))
+        snprintf(g_es_diag_summary, sizeof(g_es_diag_summary), "%s", text);
+}
 static int es_spawn(hxSGEngine* e, const char* type, const float* pos) {
     (void)e; (void)pos;
     if (!strcmp(type, "script_model")) return 600;
@@ -676,6 +686,10 @@ static const char* es_key(hxSGEngine* e, int id, const char* key) {
     if (id == 600) {
         if (!strcmp(key, "classname")) return "script_model";
         if (!strcmp(key, "origin")) return "10 20 30";
+    }
+    if (id == 601) {
+        if (!strcmp(key, "classname")) return "actor_ally_airborne_garand";
+        if (!strcmp(key, "origin")) return "40 0 0";
     }
     return "";
 }
@@ -688,15 +702,151 @@ static int es_attach(hxSGEngine* e, int id, int op, const char* model, const cha
     return op == 2 ? 1 : 0;
 }
 static int es_entity_anim(hxSGEngine* e, int id, const hxSGAnimation* cmd) {
-    (void)e; (void)cmd;
-    return id == 600;
+    (void)e;
+    if (id == 600 && cmd) {
+        if (cmd->clips[0] && strstr(cmd->clips[0], "unarmed_standidle_officer"))
+            g_es_bad_idle_on_model = 1;
+        if (cmd->clips[0] && cmd->clips[2] &&
+            !strcmp(cmd->clips[0], "cod/animations/probe_burst.hxa") &&
+            !strcmp(cmd->clips[2], "cod/animations/probe_face.hxa"))
+            ++g_es_parallel_anim_calls;
+        return 1;
+    }
+    return id == 601;
+}
+static uint32_t t_rd_u32(const unsigned char* p, size_t len, size_t* pos) {
+    uint32_t v;
+    if (*pos + 4 > len) return 0;
+    v = (uint32_t)p[*pos] | ((uint32_t)p[*pos+1] << 8) | ((uint32_t)p[*pos+2] << 16) | ((uint32_t)p[*pos+3] << 24);
+    *pos += 4;
+    return v;
+}
+static void t_skip_str(const unsigned char* p, size_t len, size_t* pos) {
+    uint32_t n = t_rd_u32(p, len, pos);
+    if (*pos + n <= len) *pos += n;
+}
+static void t_wr_u32(unsigned char** buf, size_t* len, size_t* cap, uint32_t v) {
+    if (*len + 4 > *cap) { *cap = *cap ? *cap * 2 : 4096; *buf = (unsigned char*)realloc(*buf, *cap); }
+    (*buf)[(*len)++] = (unsigned char)(v & 0xFFu);
+    (*buf)[(*len)++] = (unsigned char)((v >> 8) & 0xFFu);
+    (*buf)[(*len)++] = (unsigned char)((v >> 16) & 0xFFu);
+    (*buf)[(*len)++] = (unsigned char)((v >> 24) & 0xFFu);
+}
+static void t_wr_f32(unsigned char** buf, size_t* len, size_t* cap, float f) {
+    uint32_t u = 0; memcpy(&u, &f, 4); t_wr_u32(buf, len, cap, u);
+}
+static void t_wr_str(unsigned char** buf, size_t* len, size_t* cap, const char* s) {
+    size_t n = s ? strlen(s) : 0;
+    t_wr_u32(buf, len, cap, (uint32_t)n);
+    if (n) {
+        while (*len + n > *cap) { *cap = *cap ? *cap * 2 : 4096; *buf = (unsigned char*)realloc(*buf, *cap); }
+        memcpy(*buf + *len, s, n);
+        *len += n;
+    }
+}
+static void t_wr_bytes(unsigned char** buf, size_t* len, size_t* cap, const unsigned char* src, size_t n) {
+    if (!n) return;
+    while (*len + n > *cap) { *cap = *cap ? *cap * 2 : 4096; *buf = (unsigned char*)realloc(*buf, *cap); }
+    memcpy(*buf + *len, src, n);
+    *len += n;
+}
+/* Build an authentic pre-refactor v2 payload (Section 1..13, no Section 14) with a polluted
+ * script_model CodActor record (ent=600, team=0, cls="", attach="xmodel/head_saved") plus
+ * one real AI CodActor record (ent=601, team=1, cls="actor_ally_airborne_garand"). */
+static unsigned char* build_legacy_v2_from_v3(const unsigned char* v3, size_t v3_sz, size_t* out_sz) {
+    size_t pos = 0, sec5_start, sec6_start, sec14_start, i, n;
+    unsigned char* out = NULL;
+    size_t len = 0, cap = 0;
+    if (v3_sz < 16) return NULL;
+    /* Header: magic, ver, saved_now */
+    t_rd_u32(v3, v3_sz, &pos); t_rd_u32(v3, v3_sz, &pos); t_rd_u32(v3, v3_sz, &pos);
+    /* Section 1: Player state + weapons */
+    pos += 6 * 4 + 7 * 4;
+    t_skip_str(v3, v3_sz, &pos); t_skip_str(v3, v3_sz, &pos);
+    pos += 6 * 4 + 2 * 4;
+    t_skip_str(v3, v3_sz, &pos);
+    for (i = 0; i < 4; ++i) { t_skip_str(v3, v3_sz, &pos); pos += 8; }
+    /* Section 2: Environment */
+    for (i = 0; i < 5; ++i) t_skip_str(v3, v3_sz, &pos);
+    pos += 4; /* friendly_chain_node */
+    n = t_rd_u32(v3, v3_sz, &pos); pos += n * 4; /* friendly_chain_starts */
+    pos += 12 * 4; /* fog */
+    /* Section 3: Objectives */
+    n = t_rd_u32(v3, v3_sz, &pos);
+    for (i = 0; i < n; ++i) { pos += 8 * 4; t_skip_str(v3, v3_sz, &pos); t_skip_str(v3, v3_sz, &pos); }
+    /* Section 4: HUD */
+    pos += 4; /* hud_next */
+    n = t_rd_u32(v3, v3_sz, &pos);
+    for (i = 0; i < n; ++i) { pos += 35 * 4; t_skip_str(v3, v3_sz, &pos); t_skip_str(v3, v3_sz, &pos); }
+    sec5_start = pos;
+    /* Expect 0 actors in the v3 mock_entstate save */
+    if (t_rd_u32(v3, v3_sz, &pos) != 0) return NULL;
+    sec6_start = pos;
+    /* Walk Section 6..13 to find exact end of Section 13 (before Section 14) */
+    n = t_rd_u32(v3, v3_sz, &pos); for (i = 0; i < n; ++i) { pos += 8; t_skip_str(v3, v3_sz, &pos); } /* 6. Triggers */
+    n = t_rd_u32(v3, v3_sz, &pos); pos += n * 12; /* 7. Placed */
+    n = t_rd_u32(v3, v3_sz, &pos); pos += n * 20 * 4; /* 8. Motions */
+    n = t_rd_u32(v3, v3_sz, &pos); pos += n * 26 * 4; /* 9. Vehicle paths */
+    n = t_rd_u32(v3, v3_sz, &pos); for (i = 0; i < n; ++i) { pos += 12; t_skip_str(v3, v3_sz, &pos); pos += 24; } /* 10. Ent links */
+    n = t_rd_u32(v3, v3_sz, &pos); pos += n * 9 * 4; /* 11. Turrets */
+    n = t_rd_u32(v3, v3_sz, &pos); for (i = 0; i < n; ++i) { pos += 12; t_skip_str(v3, v3_sz, &pos); t_skip_str(v3, v3_sz, &pos); } /* 12. Pending notifies */
+    n = t_rd_u32(v3, v3_sz, &pos); pos += n; /* 13. VM snapshot */
+    if (pos > v3_sz) return NULL;
+    sec14_start = pos;
+
+    /* Copy Header + Section 1..4 with ver patched to 2u */
+    t_wr_bytes(&out, &len, &cap, v3, sec5_start);
+    out[4] = 2; out[5] = 0; out[6] = 0; out[7] = 0;
+    /* Write legacy Section 5: 2 actor records (polluted script_model 600 + real AI 601) */
+    t_wr_u32(&out, &len, &cap, 2u);
+    /* Record 0: legacy polluted script_model ent=600 */
+    t_wr_u32(&out, &len, &cap, 0u);   /* idx */
+    t_wr_u32(&out, &len, &cap, 600u); /* entity */
+    t_wr_u32(&out, &len, &cap, 1u);   /* vis */
+    t_wr_f32(&out, &len, &cap, 10.f); t_wr_f32(&out, &len, &cap, 20.f); t_wr_f32(&out, &len, &cap, 30.f); /* org */
+    t_wr_f32(&out, &len, &cap, 0.f);  t_wr_f32(&out, &len, &cap, 0.f);  t_wr_f32(&out, &len, &cap, 0.f);  /* ang */
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); /* has_goal, has_goal_yaw, stance */
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 100u); t_wr_u32(&out, &len, &cap, 0u); /* team=0, health=100, dead=0 */
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); /* fire, weapon, scripted, end */
+    t_wr_u32(&out, &len, &cap, (uint32_t)-1); t_wr_u32(&out, &len, &cap, (uint32_t)-1); /* goal_ent, goal_node */
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); /* traverse_mode, next_traverse */
+    for (i = 0; i < 6; ++i) t_wr_f32(&out, &len, &cap, 0.f); /* goal_start, goal_pos */
+    t_wr_f32(&out, &len, &cap, 0.f); t_wr_f32(&out, &len, &cap, 135.f); t_wr_u32(&out, &len, &cap, 100u); /* yaw, speed, last_tick */
+    t_wr_str(&out, &len, &cap, "fixture"); /* anim_tree */
+    t_wr_str(&out, &len, &cap, "");        /* classname (empty in legacy ea35f01!) */
+    t_wr_u32(&out, &len, &cap, 1u);        /* attach_count = 1 */
+    t_wr_str(&out, &len, &cap, "xmodel/head_saved");
+    t_wr_str(&out, &len, &cap, "bip01_head");
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, (uint32_t)-1);
+    t_wr_f32(&out, &len, &cap, 0.f); t_wr_f32(&out, &len, &cap, 0.f); t_wr_f32(&out, &len, &cap, 0.f);
+    /* Record 1: real AI ent=601 */
+    t_wr_u32(&out, &len, &cap, 1u);   /* idx */
+    t_wr_u32(&out, &len, &cap, 601u); /* entity */
+    t_wr_u32(&out, &len, &cap, 1u);   /* vis */
+    t_wr_f32(&out, &len, &cap, 40.f); t_wr_f32(&out, &len, &cap, 0.f); t_wr_f32(&out, &len, &cap, 0.f);
+    t_wr_f32(&out, &len, &cap, 0.f);  t_wr_f32(&out, &len, &cap, 0.f); t_wr_f32(&out, &len, &cap, 0.f);
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u);
+    t_wr_u32(&out, &len, &cap, 1u); t_wr_u32(&out, &len, &cap, 100u); t_wr_u32(&out, &len, &cap, 0u); /* team=1 */
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u);
+    t_wr_u32(&out, &len, &cap, (uint32_t)-1); t_wr_u32(&out, &len, &cap, (uint32_t)-1);
+    t_wr_u32(&out, &len, &cap, 0u); t_wr_u32(&out, &len, &cap, 0u);
+    for (i = 0; i < 6; ++i) t_wr_f32(&out, &len, &cap, 0.f);
+    t_wr_f32(&out, &len, &cap, 0.f); t_wr_f32(&out, &len, &cap, 135.f); t_wr_u32(&out, &len, &cap, 100u);
+    t_wr_str(&out, &len, &cap, "");
+    t_wr_str(&out, &len, &cap, "actor_ally_airborne_garand");
+    t_wr_u32(&out, &len, &cap, 0u); /* attach_count = 0 */
+    /* Copy Section 6..13 verbatim, omitting Section 14 */
+    t_wr_bytes(&out, &len, &cap, v3 + sec6_start, sec14_start - sec6_start);
+    *out_sz = len;
+    return out;
 }
 static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mode) {
     MockEng eng; hxSGImports imp; hxServerGame *sg, *sg_neg, *sg2;
     memset(&eng, 0, sizeof(eng)); memset(&imp, 0, sizeof(imp));
-    g_es_attach_calls = 0;
+    g_es_attach_calls = g_es_parallel_anim_calls = g_es_bad_idle_on_model = 0;
+    g_es_diag_summary[0] = '\0';
     imp.api_version = HELIX_SGAME_API_VERSION;
-    imp.cvar_string = m_cvar_get; imp.cvar_set = m_cvar_set;
+    imp.cvar_string = m_cvar_get; imp.cvar_set = m_cvar_set; imp.print = es_print;
     imp.fs_read = m_fs_read; imp.fs_free = m_fs_free;
     imp.level_time_ms = m_time; imp.player_state = m_player_state;
     imp.player_take_weapons = m_take_weapons; imp.player_give_weapon = m_give_weapon;
@@ -719,6 +869,8 @@ static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mod
     eng.time_ms = 100;
     sg->run_frame(sg, 100);
     CHECK(g_es_attach_calls == 1);
+    CHECK(g_es_parallel_anim_calls >= 1);
+    CHECK(g_es_bad_idle_on_model == 0);
     CHECK(sg->console_command(sg, "quicksave") == 1);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") != 0);
     sg->shutdown(sg, 0); sg->destroy(sg);
@@ -726,7 +878,7 @@ static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mod
     /* Negative control: fresh start without quickload must NOT see saved attachment */
     m_cvar_set((hxSGEngine*)&eng, "test_save_token", "FRESH_RUN");
     m_cvar_set((hxSGEngine*)&eng, "es_after_sz", "");
-    g_es_attach_calls = 0;
+    g_es_attach_calls = g_es_parallel_anim_calls = g_es_bad_idle_on_model = 0;
     sg_neg = helix_sgame_create(); CHECK(sg_neg != NULL);
     eng.time_ms = 50;
     sg_neg->init(sg_neg, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
@@ -736,9 +888,10 @@ static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mod
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") != 0);
     sg_neg->shutdown(sg_neg, 0); sg_neg->destroy(sg_neg);
 
-    /* Positive path: reload v3 save into a brand-new sgame instance */
+    /* Positive path: reload v3 save into a brand-new sgame instance (verifying parallel body+face restore) */
     sg2 = helix_sgame_create(); CHECK(sg2 != NULL);
-    g_es_attach_calls = 0;
+    g_es_attach_calls = g_es_parallel_anim_calls = g_es_bad_idle_on_model = 0;
+    g_es_diag_summary[0] = '\0';
     eng.time_ms = 0;
     sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
     CHECK(sg2->console_command(sg2, "quickload") == 1);
@@ -747,7 +900,12 @@ static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mod
     sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
     sg2->client_begin(sg2, 0);
     for (int t = 50; t <= 1000; t += 100) { eng.time_ms = t; sg2->run_frame(sg2, t); }
+    sg2->console_command(sg2, "gsc_diag summary");
     CHECK(g_es_attach_calls >= 1);
+    CHECK(g_es_parallel_anim_calls >= 1);
+    CHECK(g_es_bad_idle_on_model == 0);
+    CHECK(strstr(g_es_diag_summary, "actors=0(") != NULL);
+    CHECK(strstr(g_es_diag_summary, "fake_ai=1)") != NULL);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") == 0);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_mdl"), "xmodel/head_saved") == 0);
@@ -755,30 +913,58 @@ static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mod
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_ai"), "0") == 0);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sent"), "0") == 0);
     CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_alive"), "0") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_team"), "<undef>") == 0);
     sg2->shutdown(sg2, 0); sg2->destroy(sg2);
 
-    /* Backward compatibility: downgrade payload header version 3 -> 2 (ignoring section 14) and verify reload succeeds */
+    /* Authentic legacy v2 compatibility: payload with ver=2, no Section 14, and a polluted
+     * script_model CodActor record (ent=600) alongside a real AI (ent=601). Verify migration
+     * to CodEntState: 0 non-AI actor slots, no soldier idle on script_model, attachments intact,
+     * isAI==0, isSentient==0, isAlive==0, team==<undef>, actors=1 (only real AI 601). */
     {
         CodSaveHeader hdr;
-        unsigned char* pl = NULL;
-        size_t pl_sz = 0;
-        CHECK(cod_save_read_file(dir, "quicksave", &hdr, &pl, &pl_sz) && pl && pl_sz > 16);
-        if (pl && pl_sz > 16) {
-            pl[4] = 2; pl[5] = 0; pl[6] = 0; pl[7] = 0; /* SP_PAYLOAD_VERSION = 2u */
-            CHECK(cod_save_write_file(dir, "v2compat", &hdr, pl, pl_sz));
-            free(pl);
+        unsigned char* v3_pl = NULL;
+        size_t v3_sz = 0, v2_sz = 0;
+        unsigned char* v2_pl = NULL;
+        CHECK(cod_save_read_file(dir, "quicksave", &hdr, &v3_pl, &v3_sz) && v3_pl && v3_sz > 16);
+        v2_pl = v3_pl ? build_legacy_v2_from_v3(v3_pl, v3_sz, &v2_sz) : NULL;
+        free(v3_pl);
+        CHECK(v2_pl != NULL && v2_sz > 16);
+        if (v2_pl) {
+            CHECK(cod_save_write_file(dir, "v2legacy", &hdr, v2_pl, v2_sz));
+            free(v2_pl);
+            m_cvar_set((hxSGEngine*)&eng, "es_after_sz", "");
+            m_cvar_set((hxSGEngine*)&eng, "es_after_mdl", "");
+            m_cvar_set((hxSGEngine*)&eng, "es_after_tag", "");
+            m_cvar_set((hxSGEngine*)&eng, "es_after_ai", "");
+            m_cvar_set((hxSGEngine*)&eng, "es_after_sent", "");
+            m_cvar_set((hxSGEngine*)&eng, "es_after_alive", "");
+            m_cvar_set((hxSGEngine*)&eng, "es_after_team", "");
+            g_es_attach_calls = g_es_parallel_anim_calls = g_es_bad_idle_on_model = 0;
+            g_es_diag_summary[0] = '\0';
             sg2 = helix_sgame_create(); CHECK(sg2 != NULL);
             eng.time_ms = 0;
             sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
-            CHECK(sg2->console_command(sg2, "loadgame v2compat") == 1);
+            CHECK(sg2->console_command(sg2, "loadgame v2legacy") == 1);
             sg2->shutdown(sg2, 0);
             eng.time_ms = 50;
             sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
             sg2->client_begin(sg2, 0);
-            sg2->run_frame(sg2, 50);
+            for (int t = 50; t <= 1000; t += 100) { eng.time_ms = t; sg2->run_frame(sg2, t); }
+            sg2->console_command(sg2, "gsc_diag summary");
+            CHECK(g_es_attach_calls >= 1);
+            CHECK(g_es_bad_idle_on_model == 0);
+            CHECK(strstr(g_es_diag_summary, "actors=1(") != NULL);
+            CHECK(strstr(g_es_diag_summary, "fake_ai=1)") != NULL);
             CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_mdl"), "xmodel/head_saved") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_tag"), "bip01_head") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_ai"), "0") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sent"), "0") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_alive"), "0") == 0);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_team"), "<undef>") == 0);
             sg2->shutdown(sg2, 0); sg2->destroy(sg2);
-            cod_save_delete_file(dir, "v2compat");
+            cod_save_delete_file(dir, "v2legacy");
         }
     }
     cod_save_delete_file(dir, "quicksave");

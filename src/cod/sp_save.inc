@@ -743,76 +743,88 @@ static int sp_apply_pending_load(CodGame* g) {
     for (i = 0; i < count && !b.err; ++i) {
         int idx = spr_i32(&b);
         float aorg[3], aang[3];
-        int vis;
+        int vis, is_non_ai;
+        CodActor tmp;
+        char saved_tree[64];
+        int saved_ac = 0;
+        CodEntAttachment saved_att[8];
         if (idx < 0 || idx >= COD_MAX_ACTORS) { b.err = 1; break; }
-        CodActor* a = &g->actors[idx];
-        a->active = 1;
-        a->entity = spr_i32(&b);
+        memset(&tmp, 0, sizeof(tmp));
+        memset(saved_att, 0, sizeof(saved_att));
+        tmp.active = 1;
+        tmp.entity = spr_i32(&b);
         vis = spr_i32(&b);
         spr_vec3(&b, aorg);
         spr_vec3(&b, aang);
-        a->has_goal = spr_i32(&b);
-        a->has_goal_yaw = spr_i32(&b);
-        a->stance = spr_i32(&b);
-        a->team = spr_i32(&b);
-        a->health = spr_i32(&b);
-        a->dead = spr_i32(&b);
-        a->next_fire_ms = spr_i32(&b) + delta;
-        a->has_weapon = spr_i32(&b);
-        a->scripted_anim = spr_i32(&b);
-        a->scripted_anim_end_ms = spr_i32(&b);
-        if (a->scripted_anim_end_ms) a->scripted_anim_end_ms += delta;
-        a->goal_entity = spr_i32(&b);
-        a->goal_node = spr_i32(&b);
-        a->traverse_mode = spr_i32(&b);
-        a->next_traverse = spr_i32(&b);
-        spr_vec3(&b, a->goal_start);
-        spr_vec3(&b, a->goal_pos);
-        a->goal_yaw = spr_f32(&b);
-        a->speed = spr_f32(&b);
-        a->last_tick_ms = spr_i32(&b) + delta;
-        {
-            char saved_tree[64];
-            int saved_ac = 0;
-            CodEntAttachment saved_att[8];
-            memset(saved_att, 0, sizeof(saved_att));
-            spr_str(&b, saved_tree, sizeof(saved_tree));
-            spr_str(&b, a->classname, sizeof(a->classname));
-            saved_ac = spr_i32(&b);
-            if (saved_ac < 0 || saved_ac > 8) { b.err = 1; break; }
-            for (j = 0; j < saved_ac && !b.err; ++j) {
-                spr_str(&b, saved_att[j].model, sizeof(saved_att[j].model));
-                spr_str(&b, saved_att[j].tag, sizeof(saved_att[j].tag));
-                saved_att[j].ignore = spr_i32(&b);
-                saved_att[j].ent_id = spr_i32(&b);
-                saved_att[j].z_offset = spr_f32(&b);
-                saved_att[j].pitch_offset = spr_f32(&b);
-                saved_att[j].yaw_offset = spr_f32(&b);
+        tmp.has_goal = spr_i32(&b);
+        tmp.has_goal_yaw = spr_i32(&b);
+        tmp.stance = spr_i32(&b);
+        tmp.team = spr_i32(&b);
+        tmp.health = spr_i32(&b);
+        tmp.dead = spr_i32(&b);
+        tmp.next_fire_ms = spr_i32(&b) + delta;
+        tmp.has_weapon = spr_i32(&b);
+        tmp.scripted_anim = spr_i32(&b);
+        tmp.scripted_anim_end_ms = spr_i32(&b);
+        if (tmp.scripted_anim_end_ms) tmp.scripted_anim_end_ms += delta;
+        tmp.goal_entity = spr_i32(&b);
+        tmp.goal_node = spr_i32(&b);
+        tmp.traverse_mode = spr_i32(&b);
+        tmp.next_traverse = spr_i32(&b);
+        spr_vec3(&b, tmp.goal_start);
+        spr_vec3(&b, tmp.goal_pos);
+        tmp.goal_yaw = spr_f32(&b);
+        tmp.speed = spr_f32(&b);
+        tmp.last_tick_ms = spr_i32(&b) + delta;
+        spr_str(&b, saved_tree, sizeof(saved_tree));
+        spr_str(&b, tmp.classname, sizeof(tmp.classname));
+        saved_ac = spr_i32(&b);
+        if (saved_ac < 0 || saved_ac > 8) { b.err = 1; break; }
+        for (j = 0; j < saved_ac && !b.err; ++j) {
+            spr_str(&b, saved_att[j].model, sizeof(saved_att[j].model));
+            spr_str(&b, saved_att[j].tag, sizeof(saved_att[j].tag));
+            saved_att[j].ignore = spr_i32(&b);
+            saved_att[j].ent_id = spr_i32(&b);
+            saved_att[j].z_offset = spr_f32(&b);
+            saved_att[j].pitch_offset = spr_f32(&b);
+            saved_att[j].yaw_offset = spr_f32(&b);
+        }
+        if (b.err) break;
+        is_non_ai = sp_entity_is_non_ai_class(g, tmp.entity);
+        if (!is_non_ai && ver < 3u && tmp.team == 0 && strncmp(tmp.classname, "actor_", 6) != 0)
+            is_non_ai = 1;
+        if (saved_tree[0] || saved_ac > 0 || (is_non_ai && ver < 3u)) {
+            CodEntState* es = ent_state_find_or_add(g, tmp.entity);
+            if (es) {
+                snprintf(es->anim_tree, sizeof(es->anim_tree), "%s", saved_tree);
+                es->attach_count = saved_ac;
+                for (j = 0; j < saved_ac; ++j) es->attachments[j] = saved_att[j];
             }
-            if (!b.err) {
-                if (saved_tree[0] || saved_ac > 0) {
-                    CodEntState* es = ent_state_find_or_add(g, a->entity);
-                    if (es) {
-                        snprintf(es->anim_tree, sizeof(es->anim_tree), "%s", saved_tree);
-                        es->attach_count = saved_ac;
-                        for (j = 0; j < saved_ac; ++j) es->attachments[j] = saved_att[j];
+        }
+        if (g->imp->entity_transform)
+            g->imp->entity_transform(g->eng, tmp.entity, aorg, aang, NULL, NULL);
+        if (g->imp->api_version >= 22 && g->imp->entity_attach) {
+            g->imp->entity_attach(g->eng, tmp.entity, 2, "", "");
+            for (j = 0; j < saved_ac; ++j) {
+                if (saved_att[j].model[0]) {
+                    char mpath[256], lpath[256], *p;
+                    snprintf(mpath, sizeof(mpath), "%s%s",
+                             strncmp(saved_att[j].model, "xmodel/", 7) ? "xmodel/" : "",
+                             saved_att[j].model);
+                    if (!g->imp->entity_attach(g->eng, tmp.entity, 1, mpath, saved_att[j].tag)) {
+                        snprintf(lpath, sizeof(lpath), "%s", mpath);
+                        for (p = lpath; *p; ++p) *p = (char)tolower((unsigned char)*p);
+                        (void)g->imp->entity_attach(g->eng, tmp.entity, 1, lpath, saved_att[j].tag);
                     }
                 }
-                if (g->imp->entity_transform)
-                    g->imp->entity_transform(g->eng, a->entity, aorg, aang, NULL, NULL);
-                if (g->imp->entity_state)
-                    g->imp->entity_state(g->eng, a->entity, vis, (vis && !a->dead) ? 1 : 0);
-                if (g->imp->api_version >= 22 && g->imp->entity_attach) {
-                    g->imp->entity_attach(g->eng, a->entity, 2, NULL, NULL);
-                    for (j = 0; j < saved_ac; ++j) {
-                        if (saved_att[j].model[0])
-                            g->imp->entity_attach(g->eng, a->entity, 1,
-                                                  saved_att[j].model, saved_att[j].tag);
-                    }
-                }
-                if (vis && !a->dead) {
-                    sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(a->stance, a->has_goal));
-                }
+            }
+        }
+        if (!is_non_ai) {
+            g->actors[idx] = tmp;
+            if (g->imp->entity_state)
+                g->imp->entity_state(g->eng, tmp.entity, vis, (vis && !tmp.dead) ? 1 : 0);
+            if (vis && !tmp.dead) {
+                sp_set_actor_anim(g, tmp.entity, sp_actor_anim_for_state(tmp.stance, tmp.has_goal));
             }
         }
     }
@@ -983,6 +995,12 @@ static int sp_apply_pending_load(CodGame* g) {
                 if (es) es->fake_ai = 1;
             }
         }
+    if (ver < 3u && g->ent_states) {
+        for (i = 0; i < g->ent_state_cap; ++i) {
+            if (g->ent_states[i].active && sp_flag(g, g->ent_states[i].entity, "@fakeAI"))
+                g->ent_states[i].fake_ai = 1;
+        }
+    }
     /* 14. Generic entity states (v3+) */
     if (ver >= 3u) {
         if (g->ent_states && g->ent_state_cap > 0)
