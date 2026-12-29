@@ -240,6 +240,31 @@ static int m_fs_read(hxSGEngine* e, const char* path, unsigned char** out, unsig
         *size = (unsigned int)(sizeof(map_gsc) - 1);
         return 1;
     }
+    if (strcmp(path, "rawgsc/maps/mock_entstate.gsc") == 0 || strcmp(path, "maps/mock_entstate.gsc") == 0) {
+        static const char es_gsc[] =
+            "#using_animtree(\"fixture\");\n"
+            "main() {\n"
+            "    tok = getcvar(\"test_save_token\");\n"
+            "    if (tok != \"SAVED_V3_OK\") return;\n"
+            "    m = spawn(\"script_model\", (10, 20, 30));\n"
+            "    m attach(\"xmodel/head_saved\", \"bip01_head\");\n"
+            "    m makeFakeAI();\n"
+            "    m setFlaggedAnimKnobRestart(\"body_act\", %probe_burst, 1, 0.1, 1);\n"
+            "    wait(0.5);\n"
+            "    setcvar(\"es_after_sz\", m getAttachSize());\n"
+            "    setcvar(\"es_after_mdl\", m getAttachModelName(0));\n"
+            "    setcvar(\"es_after_tag\", m getAttachTagName(0));\n"
+            "    setcvar(\"es_after_ai\", isAI(m));\n"
+            "    setcvar(\"es_after_sent\", isSentient(m));\n"
+            "    setcvar(\"es_after_alive\", isAlive(m));\n"
+            "}\n";
+        unsigned char* copy = (unsigned char*)malloc(sizeof(es_gsc));
+        if (!copy) return 0;
+        memcpy(copy, es_gsc, sizeof(es_gsc));
+        *out = copy;
+        *size = (unsigned int)(sizeof(es_gsc) - 1);
+        return 1;
+    }
     if (strcmp(path, "rawgsc/maps/mock_notifies.gsc") == 0 || strcmp(path, "maps/mock_notifies.gsc") == 0) {
         static const char nf_gsc[] =
             "#using_animtree(\"fixture\");\n"
@@ -640,6 +665,125 @@ static void test_sgame_large_notifies_save_reload(const char* dir, const char* m
     cod_save_delete_file(dir, "quicksave");
 }
 
+static int g_es_attach_calls;
+static int es_spawn(hxSGEngine* e, const char* type, const float* pos) {
+    (void)e; (void)pos;
+    if (!strcmp(type, "script_model")) return 600;
+    return -1;
+}
+static const char* es_key(hxSGEngine* e, int id, const char* key) {
+    (void)e;
+    if (id == 600) {
+        if (!strcmp(key, "classname")) return "script_model";
+        if (!strcmp(key, "origin")) return "10 20 30";
+    }
+    return "";
+}
+static int es_attach(hxSGEngine* e, int id, int op, const char* model, const char* tag) {
+    (void)e; (void)tag;
+    if (id == 600 && op == 1 && model && strstr(model, "head_saved")) {
+        ++g_es_attach_calls;
+        return 1;
+    }
+    return op == 2 ? 1 : 0;
+}
+static int es_entity_anim(hxSGEngine* e, int id, const hxSGAnimation* cmd) {
+    (void)e; (void)cmd;
+    return id == 600;
+}
+static void test_sgame_ent_state_v3_save_reload(const char* dir, const char* mode) {
+    MockEng eng; hxSGImports imp; hxServerGame *sg, *sg_neg, *sg2;
+    memset(&eng, 0, sizeof(eng)); memset(&imp, 0, sizeof(imp));
+    g_es_attach_calls = 0;
+    imp.api_version = HELIX_SGAME_API_VERSION;
+    imp.cvar_string = m_cvar_get; imp.cvar_set = m_cvar_set;
+    imp.fs_read = m_fs_read; imp.fs_free = m_fs_free;
+    imp.level_time_ms = m_time; imp.player_state = m_player_state;
+    imp.player_take_weapons = m_take_weapons; imp.player_give_weapon = m_give_weapon;
+    imp.player_weapon_name = m_weapon_name; imp.player_weapon = m_weapon_op;
+    imp.request_map = m_request_map; imp.player_ui = m_player_ui;
+    imp.entity_spawn = es_spawn; imp.entity_key = es_key;
+    imp.entity_attach = es_attach;
+    imp.animation_info = nf_anim_info; imp.animation_note = nf_anim_note;
+    imp.entity_animation = es_entity_anim;
+    m_cvar_set((hxSGEngine*)&eng, "ui_sp_save_dir", dir);
+    m_cvar_set((hxSGEngine*)&eng, "g_gsc_runtime", mode);
+    m_cvar_set((hxSGEngine*)&eng, "test_save_token", "SAVED_V3_OK");
+    m_cvar_set((hxSGEngine*)&eng, "es_after_sz", "");
+
+    sg = helix_sgame_create(); CHECK(sg != NULL);
+    eng.time_ms = 0;
+    sg->init(sg, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
+    sg->client_begin(sg, 0);
+    sg->run_frame(sg, 0);
+    eng.time_ms = 100;
+    sg->run_frame(sg, 100);
+    CHECK(g_es_attach_calls == 1);
+    CHECK(sg->console_command(sg, "quicksave") == 1);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") != 0);
+    sg->shutdown(sg, 0); sg->destroy(sg);
+
+    /* Negative control: fresh start without quickload must NOT see saved attachment */
+    m_cvar_set((hxSGEngine*)&eng, "test_save_token", "FRESH_RUN");
+    m_cvar_set((hxSGEngine*)&eng, "es_after_sz", "");
+    g_es_attach_calls = 0;
+    sg_neg = helix_sgame_create(); CHECK(sg_neg != NULL);
+    eng.time_ms = 50;
+    sg_neg->init(sg_neg, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
+    sg_neg->client_begin(sg_neg, 0);
+    for (int t = 50; t <= 1000; t += 100) { eng.time_ms = t; sg_neg->run_frame(sg_neg, t); }
+    CHECK(g_es_attach_calls == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") != 0);
+    sg_neg->shutdown(sg_neg, 0); sg_neg->destroy(sg_neg);
+
+    /* Positive path: reload v3 save into a brand-new sgame instance */
+    sg2 = helix_sgame_create(); CHECK(sg2 != NULL);
+    g_es_attach_calls = 0;
+    eng.time_ms = 0;
+    sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
+    CHECK(sg2->console_command(sg2, "quickload") == 1);
+    sg2->shutdown(sg2, 0);
+    eng.time_ms = 50;
+    sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
+    sg2->client_begin(sg2, 0);
+    for (int t = 50; t <= 1000; t += 100) { eng.time_ms = t; sg2->run_frame(sg2, t); }
+    CHECK(g_es_attach_calls >= 1);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sz"), "1") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_mdl"), "xmodel/head_saved") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_tag"), "bip01_head") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_ai"), "0") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_sent"), "0") == 0);
+    CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "es_after_alive"), "0") == 0);
+    sg2->shutdown(sg2, 0); sg2->destroy(sg2);
+
+    /* Backward compatibility: downgrade payload header version 3 -> 2 (ignoring section 14) and verify reload succeeds */
+    {
+        CodSaveHeader hdr;
+        unsigned char* pl = NULL;
+        size_t pl_sz = 0;
+        CHECK(cod_save_read_file(dir, "quicksave", &hdr, &pl, &pl_sz) && pl && pl_sz > 16);
+        if (pl && pl_sz > 16) {
+            pl[4] = 2; pl[5] = 0; pl[6] = 0; pl[7] = 0; /* SP_PAYLOAD_VERSION = 2u */
+            CHECK(cod_save_write_file(dir, "v2compat", &hdr, pl, pl_sz));
+            free(pl);
+            sg2 = helix_sgame_create(); CHECK(sg2 != NULL);
+            eng.time_ms = 0;
+            sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_switch", 0);
+            CHECK(sg2->console_command(sg2, "loadgame v2compat") == 1);
+            sg2->shutdown(sg2, 0);
+            eng.time_ms = 50;
+            sg2->init(sg2, (hxSGEngine*)&eng, &imp, "mock_entstate", 0);
+            sg2->client_begin(sg2, 0);
+            sg2->run_frame(sg2, 50);
+            CHECK(strcmp(m_cvar_get((hxSGEngine*)&eng, "g_gsc_errors"), "0") == 0);
+            sg2->shutdown(sg2, 0); sg2->destroy(sg2);
+            cod_save_delete_file(dir, "v2compat");
+        }
+    }
+    cod_save_delete_file(dir, "quicksave");
+}
+
 int main(void) {
     const char* test_dir = "cod_sp_savegame_test_tmp";
     test_sanitize_and_storage(test_dir);
@@ -648,6 +792,8 @@ int main(void) {
     test_sgame_switch_node_save_reload(test_dir);
     test_sgame_large_notifies_save_reload(test_dir, "legacy");
     test_sgame_large_notifies_save_reload(test_dir, "linked");
+    test_sgame_ent_state_v3_save_reload(test_dir, "legacy");
+    test_sgame_ent_state_v3_save_reload(test_dir, "linked");
     printf("cod_sp_savegame_test: %d checks, %d failures\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }
