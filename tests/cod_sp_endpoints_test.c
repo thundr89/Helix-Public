@@ -103,6 +103,7 @@ static int d36_touch_ray(hxSGEngine* eng,const float* s,const float* e,const flo
 }
 static int play(hxSGEngine* eng,int id,const hxSGAnimation* cmd){
     (void)eng;
+    if(anim_case==38 && id==290){if(cmd && cmd->clips[0])++played;return 1;}
     if(anim_case==35 && id>=260 && id<=262){if(cmd && cmd->clips[0])++played;return 1;}
     if((anim_case==31 || anim_case==32) && id>=300 && id<600){if(cmd && cmd->clips[0])++played;return 1;}
     if(id!=100 || !cmd || !cmd->clips[0])return 0;
@@ -148,6 +149,22 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==38)text=
+        "#using_animtree(\"fixture\");"
+        "in_ai(ent){arr=getaiarray();for(i=0;i<arr.size;i++)if(arr[i]==ent)return 1;return 0;}"
+        "probe_step(tag,m){"
+        "t=\"<undef>\";if(isdefined(m.team))t=m.team;"
+        "println(\"GSC_AUDIT \",tag,\" ai=\",isAI(m),\" sent=\",isSentient(m),\" alive=\",isAlive(m),\" team=\",t,\" in_ai=\",in_ai(m));}"
+        "main(){"
+        "m=spawn(\"script_model\",(0,0,0));"
+        "probe_step(\"S0_SPAWN\",m);"
+        "m setModel(\"xmodel/valid_model\");"
+        "probe_step(\"S1_SETMODEL\",m);"
+        "m attach(\"xmodel/head_valid\");"
+        "probe_step(\"S2_ATTACH\",m);"
+        "m useAnimTree(#animtree);"
+        "m animScripted(\"single anim\",(0,0,0),(0,0,0),%probe);"
+        "probe_step(\"S3_ANIMSCRIPTED\",m);}";
     if(anim_case==37)text=
         "main(){"
         "e_pre=spawn(\"script_origin\",(0,0,0));"
@@ -586,6 +603,7 @@ static int d35_false_mis, d35_false_early, d35_false_type_early, d35_stale_nolis
 static int d36_once_ok, d36_fc_ok, d36_notp_ok, d36_dmg_rej_ok, d36_dmg_fire_ok, d36_delta_ok, d36_snap_cnt;
 static int d37_multi_nolist, d37_multi_false_early, d37_multi_post_mis, d37_num_pre_early, d37_num_post_deliv, d37_many_uncertain;
 static int d37_spawned;
+static int d38_s0_ok, d38_s1_ok, d38_s2_polluted, d38_s3_polluted, d38_actor_slot_polluted;
 static float d36_prog_pos[3], d36_chg_pos[3];
 static const char* cvar(hxSGEngine* eng,const char* name){
     (void)eng;
@@ -613,6 +631,13 @@ static int p30_player_state(hxSGEngine* eng,int client,const hxSGPlayerState* in
 static int history_lines, vector_lines;
 static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
+    if(anim_case==38 && text){
+        if(strstr(text,"GSC_AUDIT S0_SPAWN ai=0 sent=0 alive=0 team=<undef> in_ai=0"))d38_s0_ok=1;
+        if(strstr(text,"GSC_AUDIT S1_SETMODEL ai=0 sent=0 alive=0 team=<undef> in_ai=0"))d38_s1_ok=1;
+        if(strstr(text,"GSC_AUDIT S2_ATTACH ai=1 sent=1 alive=1 team=allies in_ai=0"))d38_s2_polluted=1;
+        if(strstr(text,"GSC_AUDIT S3_ANIMSCRIPTED ai=1 sent=1 alive=1 team=allies in_ai=0"))d38_s3_polluted=1;
+        if(strstr(text,"GSC_DIAG ACTOR ent=290 cls=? host_cls=script_model src_cls=-") && strstr(text,"team=0"))d38_actor_slot_polluted=1;
+    }
     if(anim_case==37 && text){
         if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ent=280") && strstr(text,"ev=ev_multi(same)") && strstr(text,"kind=NO_LISTENER"))d37_multi_nolist=1;
         if(strstr(text,"GSC_DIAG MISSED_NOTIFY") && strstr(text,"ent=280") && strstr(text,"ev=ev_multi") && strstr(text,"TOO_EARLY"))d37_multi_false_early=1;
@@ -682,6 +707,7 @@ static int foley_set_model(hxSGEngine* eng,int id,const char* model){
     if(anim_case==29 && id==332 && model && !strcmp(model,"xmodel/character_foley")){
         foley_body_set=1;return 1;
     }
+    if(anim_case==38 && id==290 && model && !strcmp(model,"xmodel/valid_model"))return 1;
     if(anim_case==30 && id==100 && model && !strcmp(model,"xmodel/valid_model")){
         valid_model_set=1;return 1;
     }
@@ -689,6 +715,7 @@ static int foley_set_model(hxSGEngine* eng,int id,const char* model){
 }
 static int foley_attach(hxSGEngine* eng,int id,int op,const char* model,const char* tag){
     (void)eng;
+    if(anim_case==38 && id==290 && op==1)return 1;
     if(anim_case==29 && id==332 && op==1 && model && !strcmp(model,"xmodel/head_foley") && (!tag || !tag[0])){
         foley_head_attached=1;return 1;
     }
@@ -697,6 +724,10 @@ static int foley_attach(hxSGEngine* eng,int id,int op,const char* model,const ch
 static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,int cap){
     int n=0;
     (void)eng;
+    if(anim_case==38){
+        if(!key[0]){if(n<cap)ids[n++]=290;return n;}
+        return 0;
+    }
     if(anim_case==36){
         if(!key[0]){int all[6]={270,271,272,273,274,275};for(int i=0;i<6 && n<cap;i++)ids[n++]=all[i];return n;}
         if(!strcmp(key,"classname") && !strcmp(val,"trigger_once")){if(n<cap)ids[n++]=270;return n;}
@@ -785,6 +816,11 @@ static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,i
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==38 && id==290){
+        if(!strcmp(key,"classname"))return "script_model";
+        if(!strcmp(key,"origin"))return "0 0 0";
+        return "";
+    }
     if(anim_case==36 && id>=270 && id<=275){
         if(id==274 || id==275){
             if(!strcmp(key,"classname"))return "actor_ally_airborne_garand";
@@ -942,6 +978,7 @@ static int spawn(hxSGEngine* eng,const char* type,const float* pos){
         if(!strcmp(type,"script_model"))return 104+explosions;
         if(!strcmp(type,"script_origin") && pos[0]==200)return 103;
     }
+    if(anim_case==38 && !strcmp(type,"script_model"))return 290;
     if(anim_case==37 && !strcmp(type,"script_origin"))return 280+(d37_spawned++);
     if((anim_case==31 || anim_case==32) && !strcmp(type,"script_origin"))return 300+(p31_spawned++);
     if(anim_case==30 && !strcmp(type,"script_model"))return 100;
@@ -957,6 +994,11 @@ static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,fl
     if((anim_case==12 || anim_case==15) && id==103){
         if(out_pos){out_pos[0]=200;out_pos[1]=0;out_pos[2]=0;}
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
+        return 1;
+    }
+    if(anim_case==38 && id==290){
+        if(out_pos){out_pos[0]=0.f;out_pos[1]=0.f;out_pos[2]=0.f;}
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
         return 1;
     }
     if(anim_case==36 && (id==274 || id==275)){
@@ -1232,6 +1274,11 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==38){
+        d38_s0_ok=d38_s1_ok=d38_s2_polluted=d38_s3_polluted=d38_actor_slot_polluted=0;
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+        imp.entity_model=foley_set_model;imp.entity_attach=foley_attach;
+    }
     if(anim_case==37){
         d37_multi_nolist=d37_multi_false_early=d37_multi_post_mis=d37_num_pre_early=d37_num_post_deliv=d37_many_uncertain=d37_spawned=0;
     }
@@ -1268,7 +1315,12 @@ static void run(const char* mode,int bad,int reject){
     }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==37){
+    if(anim_case==38){
+        game->console_command(game,"gsc_diag actors");
+        check(!errors && d38_s0_ok && d38_s1_ok && d38_s2_polluted && d38_s3_polluted && d38_actor_slot_polluted,
+              "audit proof: script_model attach() allocates CodActor and flips isAI/isSentient/isAlive/team while excluded from getAIArray");
+    }
+    else if(anim_case==37){
         game->run_frame(game,0);
         game->console_command(game,"gsc_diag missed");
         game->console_command(game,"gsc_diag events");
@@ -1495,5 +1547,6 @@ int main(void){
     anim_case=35;run("legacy",0,0);run("linked",0,0);
     anim_case=36;run("legacy",0,0);run("linked",0,0);
     anim_case=37;run("legacy",0,0);run("linked",0,0);
+    anim_case=38;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

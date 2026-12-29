@@ -8223,6 +8223,10 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             int stall_ms, scr_rem, pnot, link_parent = -1;
             const CodEntLink* el;
             const char* tn;
+            const char* hcls = (g->imp && g->imp->api_version >= 4 && g->imp->entity_key)
+                                   ? g->imp->entity_key(g->eng, a->entity, "classname") : "";
+            const char* scls = (g->imp && g->imp->api_version >= 4 && g->imp->entity_key)
+                                   ? g->imp->entity_key(g->eng, a->entity, "source_classname") : "";
             const char* ast;
             if (!a->active || a->dead) continue;
             if (filter_ent != INT_MIN && a->entity != filter_ent) continue;
@@ -8243,8 +8247,10 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             pnot = sp_diag_count_notifies(g, a->entity);
             tn = host_key(g, a->entity, "targetname");
             snprintf(line, sizeof(line),
-                     "GSC_DIAG ACTOR ent=%d cls=%s tn=%s state=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f,delta=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
-                     a->entity, a->classname[0] ? a->classname : "?", (tn && tn[0]) ? tn : "-",
+                     "GSC_DIAG ACTOR ent=%d cls=%s host_cls=%s src_cls=%s tn=%s team=%d state=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f,delta=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
+                     a->entity, a->classname[0] ? a->classname : "?",
+                     (hcls && hcls[0]) ? hcls : "-", (scls && scls[0]) ? scls : "-",
+                     (tn && tn[0]) ? tn : "-", a->team,
                      ast, pos[0], pos[1], pos[2], a->stance, a->has_goal, a->goal_node, a->goal_entity, dist, delta_d,
                      stall_ms, a->scripted_anim, scr_rem, a->anim_mode, a->traverse_mode, link_parent,
                      a->body_clip[0] ? a->body_clip : "-", a->face_clip[0] ? a->face_clip : "-", pnot);
