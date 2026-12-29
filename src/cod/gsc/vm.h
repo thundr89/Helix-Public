@@ -92,6 +92,26 @@ int gsc_runtime_notify(GscRuntime* runtime, int entity, const char* event, const
 int gsc_runtime_notify_anim_done(GscRuntime* runtime, int entity, const char* event);
 int gsc_runtime_threads(const GscRuntime* runtime);
 const char* gsc_runtime_main_status(const GscRuntime* runtime, char* buf, size_t cap);
+typedef struct GscThreadDiag {
+    int index;
+    int state;          /* 0=ready/run, 1=wait_time, 2=wait_event */
+    int self_entity;    /* entity id, -1=level, -2=game, <=-3=player, INT_MIN=none */
+    int event_entity;   /* receiver of waittill/waittillmatch, or INT_MIN */
+    int wait_until_ms;  /* valid when state==1 */
+    int wait_since_ms;  /* runtime clock when thread entered wait state */
+    int wait_age_ms;    /* runtime now - wait_since_ms */
+    int ip;
+    int line;
+    char file[96];
+    char function[64];
+    char wait_event[64];
+    char wait_match[64];
+    char endon_events[128];
+} GscThreadDiag;
+/* Inspect live threads (state != 3). Pass filter_entity == INT_MIN for all, or a
+ * specific entity id (matches self_entity or event_entity). Returns count written. */
+int gsc_runtime_inspect_threads(const GscRuntime* runtime, int filter_entity,
+                                GscThreadDiag* out, int cap, int* total_out);
 int gsc_runtime_errors(const GscRuntime* runtime);
 const char* gsc_runtime_level_function(const GscRuntime* runtime, const char* field);
 int gsc_runtime_start_dispatched(const GscRuntime* runtime);

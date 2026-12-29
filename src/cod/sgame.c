@@ -58,6 +58,8 @@ typedef struct CodActor {
     float goal_yaw;
     float speed;
     int last_tick_ms;
+    float diag_last_pos[3];
+    int diag_pos_valid, diag_last_move_ms;
     char anim_tree[64];
     /* Transient SDK playback state, reconstructed when gameplay resumes. */
     char body_clip[192], face_clip[192];
@@ -190,9 +192,11 @@ typedef struct CodGame {
     int sp_next_map_ms;
     char sp_next_map[64];
     char sp_pending_load[64];
+    int diag_frames, diag_dumped;
 } CodGame;
 
 static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* desc_override);
+static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent);
 static void sp_notify_ai_shot_triggers(CodGame* g, int shooter_ent, const float start[3], const float end[3]);
 
 static void sp_pairs_free(CodSpPair** arr, int* count) {
@@ -1314,7 +1318,23 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
         CodActor* a = &g->actors[i];
         float cur[3], ang[3] = {0, 0, 0}, dx, dy, dz, dist, step, dt;
         int is_ladder = (a->traverse_mode == 2 || a->traverse_mode == 3);
-        if (!a->active || a->dead || a->fake_ai || !a->has_goal || a->anim_mode >= SP_ANIM_NO_PHYSICS || sp_ent_link_find(g, a->entity) ||
+        if (!a->active || a->dead) continue;
+        if (g->imp->entity_transform(g->eng, a->entity, NULL, NULL, cur, ang)) {
+            if (!a->diag_pos_valid) {
+                memcpy(a->diag_last_pos, cur, sizeof(cur));
+                a->diag_pos_valid = 1;
+                a->diag_last_move_ms = now;
+            } else {
+                float mdx = cur[0] - a->diag_last_pos[0];
+                float mdy = cur[1] - a->diag_last_pos[1];
+                float mdz = cur[2] - a->diag_last_pos[2];
+                if (mdx*mdx + mdy*mdy + mdz*mdz > 0.25f) {
+                    memcpy(a->diag_last_pos, cur, sizeof(cur));
+                    a->diag_last_move_ms = now;
+                }
+            }
+        }
+        if (a->fake_ai || !a->has_goal || a->anim_mode >= SP_ANIM_NO_PHYSICS || sp_ent_link_find(g, a->entity) ||
             (a->scripted_anim && now < a->scripted_anim_end_ms)) continue;
         dt = (float)(now - a->last_tick_ms) * 0.001f;
         a->last_tick_ms = now;
@@ -6975,6 +6995,8 @@ static void scene_reset(CodGame* g) {
     g->sp_mission_fail_ms = 0;
     g->sp_next_map_ms = 0;
     g->sp_next_map[0] = '\0';
+    g->diag_frames = 0;
+    g->diag_dumped = 0;
     if (g->imp && g->imp->cvar_set) g->imp->cvar_set(g->eng, "ui_flash_text", "");
     for(id=0;id<COD_CLIENTS;id++){g->client_announcement_id[id]=-1;g->client_announcement_end[id]=0;}
 }
@@ -7703,6 +7725,18 @@ static void sg_frame(hxServerGame* self, int time_ms) {
     triggers_frame(g);
     for(i=0;i<COD_CLIENTS;i++)pump_player_event(g,i);
     gsc_runtime_tick(g->runtime,time_ms-g->clock_origin,20000);
+    g->diag_frames++;
+    if (!g->diag_dumped && g->imp && g->imp->cvar_string && g->imp->print) {
+        const char* df = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_frame");
+        const char* dm = g->imp->cvar_string(g->eng, "g_gsc_diag_dump_ms");
+        int dump_frame = (df && df[0]) ? atoi(df) : 0;
+        int dump_ms = (dm && dm[0]) ? atoi(dm) : 0;
+        if ((dump_frame > 0 && g->diag_frames >= dump_frame) ||
+            (dump_ms > 0 && g->scene_now >= dump_ms)) {
+            g->diag_dumped = 1;
+            sp_diag_dump(g, "all", INT_MIN);
+        }
+    }
     if (g->singleplayer && g->imp->player_weapon_name) {
         const char* weapon = g->imp->player_weapon_name(g->eng, 0, -1);
         if (weapon && strcmp(weapon, g->sp_last_weapon_trace)) {
@@ -7820,8 +7854,172 @@ static void sg_think(hxServerGame* self, int client, int msec, int f, int r, int
         trigger_use_think((CodGame*)self,client,b);
     }
 }
+static int sp_diag_count_notifies(const CodGame* g, int filter_ent) {
+    int i, n = 0;
+    if (!g || !g->pending_notifies) return 0;
+    for (i = 0; i < g->pending_notify_cap; ++i) {
+        if (!g->pending_notifies[i].active) continue;
+        if (filter_ent == INT_MIN || g->pending_notifies[i].entity == filter_ent) ++n;
+    }
+    return n;
+}
+
+static void sp_diag_entity_tag(CodGame* g, int ent, char* buf, size_t cap) {
+    if (ent == INT_MIN) { snprintf(buf, cap, "-"); return; }
+    if (ent == -1) { snprintf(buf, cap, "level"); return; }
+    if (ent == -2) { snprintf(buf, cap, "game"); return; }
+    if (ent <= -3) { snprintf(buf, cap, "player#%d", -3 - ent); return; }
+    {
+        const char* cls = host_key(g, ent, "classname");
+        const char* tn = host_key(g, ent, "targetname");
+        if (tn && tn[0]) snprintf(buf, cap, "%d(%s/%s)", ent, cls && cls[0] ? cls : "?", tn);
+        else if (cls && cls[0]) snprintf(buf, cap, "%d(%s)", ent, cls);
+        else snprintf(buf, cap, "%d", ent);
+    }
+}
+
+static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
+    int show_summary, show_actors, show_threads;
+    int total_threads = 0, fetched = 0, i;
+    int run_cnt = 0, wait_t_cnt = 0, wait_ev_cnt = 0, stuck_cnt = 0;
+    int actor_cnt = 0, goal_cnt = 0, stalled_goal_cnt = 0, scripted_cnt = 0;
+    int active_notifies = 0;
+    GscThreadDiag* tbuf = NULL;
+    char line[512];
+    if (!g || !g->imp || !g->imp->print) return;
+    if (!mode || !mode[0]) mode = "summary";
+    show_summary = !strcmp(mode, "summary") || !strcmp(mode, "all");
+    show_actors = !strcmp(mode, "actors") || !strcmp(mode, "all");
+    show_threads = !strcmp(mode, "threads") || !strcmp(mode, "all");
+
+    if (g->runtime) {
+        gsc_runtime_inspect_threads(g->runtime, filter_ent, NULL, 0, &total_threads);
+        if (total_threads > 0) {
+            tbuf = (GscThreadDiag*)calloc((size_t)total_threads, sizeof(GscThreadDiag));
+            if (tbuf)
+                fetched = gsc_runtime_inspect_threads(g->runtime, filter_ent, tbuf, total_threads, &total_threads);
+        }
+        for (i = 0; i < fetched; ++i) {
+            if (tbuf[i].state == 0) ++run_cnt;
+            else if (tbuf[i].state == 1) ++wait_t_cnt;
+            else if (tbuf[i].state == 2) {
+                ++wait_ev_cnt;
+                if (tbuf[i].wait_age_ms >= 1000) ++stuck_cnt;
+            }
+        }
+    }
+    active_notifies = sp_diag_count_notifies(g, filter_ent);
+    for (i = 0; i < COD_MAX_ACTORS; ++i) {
+        const CodActor* a = &g->actors[i];
+        if (!a->active || a->dead) continue;
+        if (filter_ent != INT_MIN && a->entity != filter_ent) continue;
+        ++actor_cnt;
+        if (a->has_goal) {
+            ++goal_cnt;
+            if (a->diag_pos_valid && (g->scene_now - a->diag_last_move_ms) >= 500)
+                ++stalled_goal_cnt;
+        }
+        if (a->scripted_anim && g->scene_now < a->scripted_anim_end_ms) ++scripted_cnt;
+    }
+
+    if (show_summary) {
+        snprintf(line, sizeof(line),
+                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) notifies=%d/%d errors=%d",
+                 g->scene_now, g->diag_frames,
+                 g->linked_mode ? "linked" : "legacy",
+                 total_threads, run_cnt, wait_t_cnt, wait_ev_cnt, stuck_cnt,
+                 actor_cnt, goal_cnt, stalled_goal_cnt, scripted_cnt,
+                 active_notifies, g->pending_notify_cap,
+                 g->runtime ? gsc_runtime_errors(g->runtime) : 0);
+        g->imp->print(g->eng, line);
+    }
+    if (show_actors) {
+        for (i = 0; i < COD_MAX_ACTORS; ++i) {
+            CodActor* a = &g->actors[i];
+            float pos[3] = {0, 0, 0}, dist = -1.f;
+            int stall_ms, scr_rem, pnot, link_parent = -1;
+            const CodEntLink* el;
+            const char* tn;
+            if (!a->active || a->dead) continue;
+            if (filter_ent != INT_MIN && a->entity != filter_ent) continue;
+            if (g->imp->entity_transform)
+                g->imp->entity_transform(g->eng, a->entity, NULL, NULL, pos, NULL);
+            if (a->has_goal) {
+                float dx = a->goal_pos[0] - pos[0], dy = a->goal_pos[1] - pos[1];
+                dist = sqrtf(dx*dx + dy*dy);
+            }
+            stall_ms = a->diag_pos_valid ? (g->scene_now - a->diag_last_move_ms) : 0;
+            if (stall_ms < 0) stall_ms = 0;
+            scr_rem = (a->scripted_anim && a->scripted_anim_end_ms > g->scene_now)
+                          ? (a->scripted_anim_end_ms - g->scene_now) : 0;
+            el = sp_ent_link_find(g, a->entity);
+            if (el) link_parent = el->parent;
+            pnot = sp_diag_count_notifies(g, a->entity);
+            tn = host_key(g, a->entity, "targetname");
+            snprintf(line, sizeof(line),
+                     "GSC_DIAG ACTOR ent=%d cls=%s tn=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
+                     a->entity, a->classname[0] ? a->classname : "?", (tn && tn[0]) ? tn : "-",
+                     pos[0], pos[1], pos[2], a->stance, a->has_goal, a->goal_node, a->goal_entity, dist,
+                     stall_ms, a->scripted_anim, scr_rem, a->anim_mode, a->traverse_mode, link_parent,
+                     a->body_clip[0] ? a->body_clip : "-", a->face_clip[0] ? a->face_clip : "-", pnot);
+            g->imp->print(g->eng, line);
+        }
+    }
+    if (show_threads && tbuf) {
+        int limit = (filter_ent == INT_MIN && fetched > 128) ? 128 : fetched;
+        for (i = 0; i < limit; ++i) {
+            const GscThreadDiag* d = &tbuf[i];
+            char self_tag[96], ev_tag[96], wait_desc[192];
+            const char* st = d->state == 0 ? "RUN" : d->state == 1 ? "WAIT_T" : "WAIT_EV";
+            sp_diag_entity_tag(g, d->self_entity, self_tag, sizeof(self_tag));
+            if (d->state == 1) {
+                int rem = d->wait_until_ms - g->scene_now;
+                snprintf(wait_desc, sizeof(wait_desc), "rem=%dms", rem > 0 ? rem : 0);
+            } else if (d->state == 2) {
+                sp_diag_entity_tag(g, d->event_entity, ev_tag, sizeof(ev_tag));
+                if (d->wait_match[0])
+                    snprintf(wait_desc, sizeof(wait_desc), "%s[match=%s]@%s", d->wait_event, d->wait_match, ev_tag);
+                else
+                    snprintf(wait_desc, sizeof(wait_desc), "%s@%s", d->wait_event, ev_tag);
+            } else {
+                snprintf(wait_desc, sizeof(wait_desc), "-");
+            }
+            snprintf(line, sizeof(line),
+                     "GSC_DIAG THREAD tid=%d self=%s state=%s age=%dms wait=%s endon=[%s] loc=%s:%s:%d",
+                     d->index, self_tag, st, d->wait_age_ms, wait_desc,
+                     d->endon_events[0] ? d->endon_events : "-",
+                     d->file, d->function, d->line);
+            g->imp->print(g->eng, line);
+        }
+        if (total_threads > limit) {
+            snprintf(line, sizeof(line),
+                     "GSC_DIAG THREADS_TRUNCATED shown=%d total=%d (use 'gsc_diag threads <entity_id>' to filter)",
+                     limit, total_threads);
+            g->imp->print(g->eng, line);
+        }
+    }
+    free(tbuf);
+}
+
+static int sp_diag_console_command(CodGame* g, const char* cmd) {
+    char verb[32], sub[32];
+    int filter_ent = INT_MIN, n;
+    if (!g || !cmd) return 0;
+    sub[0] = '\0';
+    n = sscanf(cmd, "%31s %31s %d", verb, sub, &filter_ent);
+    if (n < 1 || strcmp(verb, "gsc_diag") != 0) return 0;
+    if (n == 1) { sp_diag_dump(g, "summary", INT_MIN); return 1; }
+    if (n == 2 && (sub[0] == '-' || isdigit((unsigned char)sub[0]))) {
+        sp_diag_dump(g, "all", atoi(sub));
+        return 1;
+    }
+    sp_diag_dump(g, sub, n >= 3 ? filter_ent : INT_MIN);
+    return 1;
+}
+
 static int sg_console(hxServerGame* self, const char* cmd) {
     CodGame* g = (CodGame*)self;
+    if (sp_diag_console_command(g, cmd)) return 1;
     if (g->singleplayer && sp_save_console_command(g, cmd)) return 1;
     if (g->singleplayer && g->imp && g->imp->request_map) {
         if (!strcmp(cmd, "sp_nextlevel") && g->sp_next_map[0]) {

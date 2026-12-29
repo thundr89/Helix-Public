@@ -620,6 +620,7 @@ int gsc_runtime_deserialize(GscRuntime* r, const unsigned char* data, size_t siz
         t->payload_count = lb_i32(&b);
         t->match_count = lb_i32(&b);
         t->wake = lb_i64(&b);
+        t->wait_since_ms = r->now;
         t->epoch = lb_u32(&b);
         t->frame_end_epoch = lb_u32(&b);
         t->nendon = lb_i32(&b);
@@ -677,7 +678,8 @@ void gsc_runtime_rebase_time(GscRuntime* r, int new_now) {
     if (delta == 0) return;
     for (i = 0; i < RT_THREADS; ++i) {
         RtThread* t = r->threads[i];
-        if (!t || t->state != 1) continue;
-        t->wake += delta;
+        if (!t) continue;
+        if (t->state == 1) t->wake += delta;
+        if (t->state == 1 || t->state == 2) t->wait_since_ms += (int)delta;
     }
 }

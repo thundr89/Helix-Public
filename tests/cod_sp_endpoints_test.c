@@ -134,6 +134,18 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
         *size=sizeof(parts);*out=malloc(*size);if(!*out)return 0;
         memcpy(*out,parts,*size);return 1;
     }
+    if(anim_case==33)text=
+        "#using_animtree(\"fixture\");"
+        "main(){"
+        "a=getent(\"diag_soldier\",\"targetname\");"
+        "a setGoalPos((200,0,0));"
+        "a thread wait_anim();"
+        "a thread wait_order();}"
+        "wait_anim(){"
+        "self endon(\"death\");"
+        "self waittillmatch(\"body_act\",\"open\");}"
+        "wait_order(){"
+        "level waittill(\"start_advance\");}";
     if(anim_case==32)text=
         "#using_animtree(\"fixture\");"
         "main(){"
@@ -476,8 +488,11 @@ static int read_file(hxSGEngine* eng,const char* path,unsigned char** out,unsign
     memcpy(*out,text,*size);return 1;
 }
 static void release(hxSGEngine* eng,unsigned char* data){(void)eng;free(data);}
+static int diag_summary_ok, diag_actor_ok, diag_match_ok, diag_level_ok;
 static const char* cvar(hxSGEngine* eng,const char* name){
-    (void)eng;return !strcmp(name,"g_gsc_runtime")?profile:"";
+    (void)eng;
+    if(anim_case==33 && !strcmp(name,"g_gsc_diag_dump_frame"))return "3";
+    return !strcmp(name,"g_gsc_runtime")?profile:"";
 }
 static void set_cvar(hxSGEngine* eng,const char* name,const char* value){
     (void)eng;if(!strcmp(name,"g_gsc_errors"))errors=atoi(value);
@@ -499,6 +514,12 @@ static int p30_player_state(hxSGEngine* eng,int client,const hxSGPlayerState* in
 static int history_lines, vector_lines;
 static void log_message(hxSGEngine* eng,const char* text){
     (void)eng;
+    if(anim_case==33 && text){
+        if(strstr(text,"GSC_DIAG SUMMARY") && strstr(text,"stuck1s=2") && strstr(text,"actors=1(goal=1"))diag_summary_ok=1;
+        if(strstr(text,"GSC_DIAG ACTOR ent=250") && strstr(text,"tn=diag_soldier") && strstr(text,"goal=1("))diag_actor_ok=1;
+        if(strstr(text,"GSC_DIAG THREAD") && strstr(text,"wait=body_act[match=open]@250") && strstr(text,"endon=[death]") && strstr(text,"age=1200ms"))diag_match_ok=1;
+        if(strstr(text,"GSC_DIAG THREAD") && strstr(text,"wait=start_advance@level") && strstr(text,"age=1200ms"))diag_level_ok=1;
+    }
     if(anim_case==30 && strstr(text,"setModel missing model"))missing_model_warn=1;
     if(anim_case==17){
         if(!strcmp(text,"H A: (4912, -3695, -64)"))vector_lines|=1;
@@ -532,6 +553,12 @@ static int foley_attach(hxSGEngine* eng,int id,int op,const char* model,const ch
 static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,int cap){
     int n=0;
     (void)eng;
+    if(anim_case==33){
+        if(!key[0]){if(n<cap)ids[n++]=250;return n;}
+        if(!strcmp(key,"classname") && !strcmp(val,"actor_ally_airborne_garand")){if(n<cap)ids[n++]=250;return n;}
+        if(!strcmp(key,"targetname") && !strcmp(val,"diag_soldier")){if(n<cap)ids[n++]=250;return n;}
+        return 0;
+    }
     if(anim_case==30){
         if(!key[0]){int all[3]={340,341,342};for(int i=0;i<3 && n<cap;i++)ids[n++]=all[i];return n;}
         if(!strcmp(key,"targetname") && !strcmp(val,"beal")){if(n<cap)ids[n++]=340;return n;}
@@ -591,6 +618,12 @@ static int phase_find(hxSGEngine* eng,const char* key,const char* val,int* ids,i
 }
 static const char* brush_key(hxSGEngine* eng,int id,const char* key){
     (void)eng;
+    if(anim_case==33 && id==250){
+        if(!strcmp(key,"classname"))return "actor_ally_airborne_garand";
+        if(!strcmp(key,"targetname"))return "diag_soldier";
+        if(!strcmp(key,"origin"))return "0 0 0";
+        return "";
+    }
     if(anim_case==30 && id>=340 && id<=342){
         if(!strcmp(key,"classname"))return "actor_ally_britishairborne_sten";
         if(!strcmp(key,"targetname"))return id==340?"beal":id==341?"thorne":"watson";
@@ -737,6 +770,11 @@ static int transform(hxSGEngine* eng,int id,const float* pos,const float* ang,fl
     if((anim_case==12 || anim_case==15) && id==103){
         if(out_pos){out_pos[0]=200;out_pos[1]=0;out_pos[2]=0;}
         if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0;}
+        return 1;
+    }
+    if(anim_case==33 && id==250){
+        if(out_pos){out_pos[0]=0.f;out_pos[1]=0.f;out_pos[2]=0.f;}
+        if(out_ang){out_ang[0]=out_ang[1]=out_ang[2]=0.f;}
         return 1;
     }
     if(anim_case==29 && id==332){
@@ -995,6 +1033,10 @@ static void run(const char* mode,int bad,int reject){
         imp.entity_find=phase_find;imp.entity_key=brush_key;
         imp.player_view=living_player;imp.trace=clear_trace;imp.trace_query=query_ray;
     }
+    if(anim_case==33){
+        diag_summary_ok=diag_actor_ok=diag_match_ok=diag_level_ok=0;
+        imp.entity_find=phase_find;imp.entity_key=brush_key;
+    }
     if(anim_case==31 || anim_case==32){p31_spawned=0;}
     if(anim_case==30){
         particles=missing_model_warn=valid_model_set=pstate_origin_ok=pstate_angles_ok=0;
@@ -1010,7 +1052,15 @@ static void run(const char* mode,int bad,int reject){
     }
     vector_lines=0;
     game->init(game,NULL,&imp,"endpoint_fixture",0);
-    if(anim_case==32){
+    if(anim_case==33){
+        game->run_frame(game,0);
+        game->run_frame(game,500);
+        game->run_frame(game,1200);
+        check(!errors && diag_summary_ok && diag_actor_ok && diag_match_ok && diag_level_ok &&
+              game->console_command(game,"gsc_diag threads 250")==1,
+              "GSC runtime diag: headless frame dump, thread wait/match/endon/age, and actor goal/stall");
+    }
+    else if(anim_case==32){
         check(complete && errors>0 && !wrong && played==64,"pending_notifies 4096 ceiling succeeds at 4096 and rejects 4097 without silent drop");
     }
     else if(anim_case==31){
@@ -1177,5 +1227,6 @@ int main(void){
     anim_case=30;run("legacy",0,0);run("linked",0,0);
     anim_case=31;run("legacy",0,0);run("linked",0,0);
     anim_case=32;run("legacy",0,0);run("linked",0,0);
+    anim_case=33;run("legacy",0,0);run("linked",0,0);
     printf("SP endpoint fixtures: %d failures\n",failures);return failures?1:0;
 }

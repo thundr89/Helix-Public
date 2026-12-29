@@ -1427,6 +1427,7 @@ typedef struct RtThread {
     int sp, fp, ip, state, event_name, payload_count;
     GscVal event_receiver;
     int64_t wake;
+    int wait_since_ms;
     unsigned epoch, frame_end_epoch;
     RtEvent endon[RT_EVENTS]; int nendon;
 } RtThread;
@@ -2427,6 +2428,7 @@ static void rt_method(GscRuntime *r, RtThread *t, const char* method, GscVal rec
             rt_notify_values(r, receiver, args[0].s, args + 1, argc - 1, t);
         else if (name_equal(method, "waittill") || name_equal(method, "waittillmatch")) {
             t->state = 2;
+            t->wait_since_ms = r->now;
             t->event_receiver = receiver;
             t->event_name = args[0].s;
             t->match_count = name_equal(method, "waittillmatch") ? argc - 1 : 0;
@@ -3107,6 +3109,7 @@ static void rt_run(GscRuntime *r, RtThread *t, int slice) {
                 t->wake = (int64_t)r->now + (int64_t)(seconds * 1000.0 + 0.999999);
                 t->epoch = r->epoch + 1;
                 t->state = 1;
+                t->wait_since_ms = r->now;
                 break;
             }
             case GSC_EVENT_ARG: {
@@ -3628,6 +3631,97 @@ const char* gsc_runtime_main_status(const GscRuntime* r, char* buf, size_t cap) 
         return buf;
     }
     return buf;
+}
+static void rt_format_val_brief(const GscRuntime* r, GscVal v, char* buf, size_t cap) {
+    int id = 0;
+    if (!buf || !cap) return;
+    buf[0] = '\0';
+    if (v.kind == V_STR || v.kind == V_ISTR)
+        snprintf(buf, cap, "%s", str_at(&r->prog, v.s));
+    else if (v.kind == V_INT)
+        snprintf(buf, cap, "%d", v.i);
+    else if (v.kind == V_FLOAT)
+        snprintf(buf, cap, "%.6g", v.f);
+    else if (rt_id(v, &id))
+        snprintf(buf, cap, "ent#%d", id);
+    else
+        snprintf(buf, cap, "<kind=%d>", (int)v.kind);
+}
+int gsc_runtime_inspect_threads(const GscRuntime* r, int filter_entity,
+                                GscThreadDiag* out, int cap, int* total_out) {
+    int i, written = 0, total = 0;
+    if (total_out) *total_out = 0;
+    if (!r) return 0;
+    for (i = 0; i < RT_THREADS; ++i) {
+        const RtThread* t = r->threads[i];
+        int self_id = INT_MIN, ev_id = INT_MIN;
+        int fi, f;
+        GscThreadDiag d;
+        if (!t || t->state == 3) continue;
+        if (!rt_id(t->self, &self_id)) self_id = INT_MIN;
+        if (t->state == 2) {
+            if (!rt_id(t->event_receiver, &ev_id)) ev_id = INT_MIN;
+        }
+        if (filter_entity != INT_MIN && self_id != filter_entity && ev_id != filter_entity)
+            continue;
+        ++total;
+        if (!out || written >= cap) continue;
+        memset(&d, 0, sizeof(d));
+        d.index = i;
+        d.state = t->state;
+        d.self_entity = self_id;
+        d.event_entity = ev_id;
+        d.wait_until_ms = (t->state == 1) ? (int)t->wake : 0;
+        d.wait_since_ms = (t->state == 1 || t->state == 2) ? t->wait_since_ms : r->now;
+        d.wait_age_ms = (t->state == 1 || t->state == 2) ? (r->now - t->wait_since_ms) : 0;
+        if (d.wait_age_ms < 0) d.wait_age_ms = 0;
+        d.ip = t->ip;
+        d.line = (t->ip >= 0 && t->ip < r->prog.ncode) ? r->prog.code[t->ip].line : 0;
+        snprintf(d.file, sizeof(d.file), "?");
+        for (f = 0; f < r->nfiles; ++f) {
+            if (r->files[f].code_first <= t->ip &&
+                t->ip < r->files[f].code_first + r->files[f].code_count) {
+                snprintf(d.file, sizeof(d.file), "%s", r->files[f].path);
+                break;
+            }
+        }
+        snprintf(d.function, sizeof(d.function), "?");
+        for (fi = 0; fi < r->prog.nfunc; ++fi) {
+            if (r->prog.funcs[fi].entry <= t->ip &&
+                (fi + 1 >= r->prog.nfunc || t->ip < r->prog.funcs[fi + 1].entry)) {
+                snprintf(d.function, sizeof(d.function), "%s",
+                         r->prog.funcs[fi].name ? r->prog.funcs[fi].name : "?");
+                break;
+            }
+        }
+        if (t->state == 2 && t->event_name >= 0) {
+            snprintf(d.wait_event, sizeof(d.wait_event), "%s", str_at(&r->prog, t->event_name));
+            if (t->match_count > 0)
+                rt_format_val_brief(r, t->match[0], d.wait_match, sizeof(d.wait_match));
+        }
+        {
+            size_t pos = 0;
+            int k;
+            for (k = 0; k < t->nendon && pos + 2 < sizeof(d.endon_events); ++k) {
+                const char* ename = str_at(&r->prog, t->endon[k].name);
+                int eent = INT_MIN;
+                int n;
+                if (!rt_id(t->endon[k].receiver, &eent)) eent = INT_MIN;
+                if (eent != INT_MIN && eent != self_id)
+                    n = snprintf(d.endon_events + pos, sizeof(d.endon_events) - pos, "%s%s@%d",
+                                 k ? "," : "", ename, eent);
+                else
+                    n = snprintf(d.endon_events + pos, sizeof(d.endon_events) - pos, "%s%s",
+                                 k ? "," : "", ename);
+                if (n <= 0) break;
+                pos += (size_t)n;
+                if (pos >= sizeof(d.endon_events)) pos = sizeof(d.endon_events) - 1;
+            }
+        }
+        out[written++] = d;
+    }
+    if (total_out) *total_out = total;
+    return written;
 }
 int gsc_runtime_errors(const GscRuntime* r){return r?r->errors:0;}
 const char* gsc_runtime_level_function(const GscRuntime* r,const char* field) {
