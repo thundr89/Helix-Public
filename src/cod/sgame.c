@@ -43,9 +43,27 @@ typedef struct CodFx {int active,count;char name[256];hxSGParticle parts[16];cha
 
 typedef struct CodMotion {int active,id,start,end,rotation,gravity;float from[3],to[3],velocity[3],accel,decel;} CodMotion;
 enum { SP_ANIM_NORMAL, SP_ANIM_NO_GRAVITY, SP_ANIM_NO_PHYSICS, SP_ANIM_ANGLES };
+typedef struct CodEntAttachment {
+    char model[256], tag[96];
+    int ignore;
+    int ent_id;
+    float z_offset, pitch_offset, yaw_offset;
+} CodEntAttachment;
+
+typedef struct CodEntState {
+    int active, entity;
+    int fake_ai;
+    char anim_tree[64];
+    char body_clip[192], face_clip[192];
+    float body_rate, face_rate;
+    int body_once, body_start_ms, face_end_ms;
+    int attach_count;
+    CodEntAttachment attachments[8];
+} CodEntState;
+
 typedef struct CodActor {
     int anim_mode; /* Cached VM field, restored after deserialization. */
-    int fake_ai, cant_attack_from_cover, suppressed_until_ms, body_start_ms;
+    int cant_attack_from_cover, suppressed_until_ms;
     int has_grenade_throw;
     float grenade_origin[3], grenade_vel[3];
     int active, entity;
@@ -63,15 +81,10 @@ typedef struct CodActor {
     float diag_goal_init_dist, diag_goal_last_dist;
     int diag_goal_set_ms, diag_goal_progress_ms, diag_nav_blocked;
     unsigned diag_goal_id;
-    char anim_tree[64];
-    /* Transient SDK playback state, reconstructed when gameplay resumes. */
-    char body_clip[192], face_clip[192];
-    float body_rate, face_rate;
-    int body_once, face_end_ms, next_route_ms, shot_end_ms, hold_yaw, investigating, route_waypoint;
+    /* Transient AI navigation/combat state, reconstructed when gameplay resumes. */
+    int next_route_ms, shot_end_ms, hold_yaw, investigating, route_waypoint;
     unsigned shots;
     char classname[96];
-    int attach_count;
-    struct { char model[256], tag[96]; int ignore; int ent_id; float z_offset; float pitch_offset; float yaw_offset; } attachments[8];
 } CodActor;
 typedef struct CodSpTurretFire {
     int active, entity, gunner, target_ent, manual_mode, firing, next_fire_ms, next_snd_ms;
@@ -120,7 +133,7 @@ typedef struct CodPendingNotify {
     char event[64], note[64];
 } CodPendingNotify;
 enum { COD_PATH_BLOCKERS=256, COD_HISTORY=128 };
-enum { COD_CORPSE_LIFETIME_MS = 5000, COD_MAX_ACTORS = 128, COD_PENDING_NOTIFIES_INIT = 256, COD_PENDING_NOTIFIES_MAX = 4096 };
+enum { COD_CORPSE_LIFETIME_MS = 5000, COD_MAX_ACTORS = 128, COD_PENDING_NOTIFIES_INIT = 256, COD_PENDING_NOTIFIES_MAX = 4096, COD_ENT_STATES_INIT = 256, COD_ENT_STATES_MAX = 2048 };
 typedef struct CodDiagActorSnap {
     int entity, has_goal, goal_node, goal_entity, has_waypoint;
     unsigned goal_id;
@@ -195,6 +208,8 @@ typedef struct CodGame {
     int singleplayer, sp_actors_grounded;
     char sp_last_weapon_trace[64];
     CodActor actors[COD_MAX_ACTORS];
+    CodEntState* ent_states;
+    int ent_state_cap;
     CodSceneRootClip root_clips[2048];
     CodSceneRoot scene_roots[128];
     unsigned root_clip_count;
@@ -522,6 +537,71 @@ static int sp_show_subtitle(CodGame* g, const char* alias) {
     return dur;
 }
 
+static int ent_state_ensure_cap(CodGame* g, int min_cap) {
+    int new_cap;
+    CodEntState* grown;
+    if (!g || min_cap <= 0) return 1;
+    if (min_cap > COD_ENT_STATES_MAX) return 0;
+    if (g->ent_state_cap >= min_cap) return 1;
+    new_cap = g->ent_state_cap ? g->ent_state_cap : COD_ENT_STATES_INIT;
+    while (new_cap < min_cap) {
+        new_cap *= 2;
+        if (new_cap > COD_ENT_STATES_MAX) new_cap = COD_ENT_STATES_MAX;
+    }
+    grown = (CodEntState*)realloc(g->ent_states, (size_t)new_cap * sizeof(CodEntState));
+    if (!grown) return 0;
+    memset(grown + g->ent_state_cap, 0, (size_t)(new_cap - g->ent_state_cap) * sizeof(CodEntState));
+    g->ent_states = grown;
+    g->ent_state_cap = new_cap;
+    return 1;
+}
+
+static CodEntState* ent_state_find(CodGame* g, int entity) {
+    int i;
+    if (!g || entity < 0 || !g->ent_states) return NULL;
+    for (i = 0; i < g->ent_state_cap; ++i) {
+        if (g->ent_states[i].active && g->ent_states[i].entity == entity)
+            return &g->ent_states[i];
+    }
+    return NULL;
+}
+
+static CodEntState* ent_state_find_or_add(CodGame* g, int entity) {
+    int i, free_slot = -1;
+    if (!g || entity < 0) return NULL;
+    for (i = 0; i < g->ent_state_cap; ++i) {
+        if (g->ent_states[i].active && g->ent_states[i].entity == entity)
+            return &g->ent_states[i];
+        if (!g->ent_states[i].active && free_slot < 0) free_slot = i;
+    }
+    if (free_slot < 0) {
+        int old_cap = g->ent_state_cap;
+        if (!ent_state_ensure_cap(g, old_cap + 1)) return NULL;
+        free_slot = old_cap;
+    }
+    memset(&g->ent_states[free_slot], 0, sizeof(g->ent_states[free_slot]));
+    g->ent_states[free_slot].active = 1;
+    g->ent_states[free_slot].entity = entity;
+    return &g->ent_states[free_slot];
+}
+
+static void ent_state_clear(CodGame* g, int entity) {
+    CodEntState* es = ent_state_find(g, entity);
+    if (es) memset(es, 0, sizeof(*es));
+}
+
+static int sp_entity_is_non_ai_class(CodGame* g, int entity) {
+    const char* hcls = NULL;
+    const char* scls = NULL;
+    if (!g || entity < 0 || !g->imp || g->imp->api_version < 4 || !g->imp->entity_key) return 0;
+    hcls = g->imp->entity_key(g->eng, entity, "classname");
+    scls = g->imp->entity_key(g->eng, entity, "source_classname");
+    if (hcls && !strncmp(hcls, "actor_", 6)) return 0;
+    if (scls && !strncmp(scls, "actor_", 6)) return 0;
+    if ((hcls && hcls[0]) || (scls && scls[0])) return 1;
+    return 0;
+}
+
 static CodActor* actor_find(CodGame* g, int entity) {
     int i;
     if (!g || entity < 0) return NULL;
@@ -538,6 +618,7 @@ static CodActor* actor_find_or_add(CodGame* g, int entity) {
         if (g->actors[i].active && g->actors[i].entity == entity) return &g->actors[i];
         if (!g->actors[i].active && free_slot < 0) free_slot = i;
     }
+    if (sp_entity_is_non_ai_class(g, entity)) return NULL;
     if (free_slot < 0) return NULL;
     memset(&g->actors[free_slot], 0, sizeof(g->actors[free_slot]));
     g->actors[free_slot].active = 1;
@@ -671,32 +752,41 @@ static float sp_actor_speed_for_stance(int stance) {
 /* SDK commands replace the layer set. Preserve the other channel without
  * restarting it, including when a facial notetrack overlaps a body action. */
 static int sp_play_layer(CodGame* g, int entity, const hxSGAnimation* input, int face, int end_ms) {
+    CodEntState* es = g->singleplayer ? ent_state_find_or_add(g, entity) : NULL;
     CodActor* a = g->singleplayer ? actor_find(g, entity) : NULL;
     hxSGAnimation cmd = *input;
-    if (!a) return g->imp->entity_animation(g->eng, entity, input);
+    if (!es) return g->imp->entity_animation(g->eng, entity, input);
     if (face) {
         cmd.clips[2] = input->clips[0];
         cmd.rates[2] = input->rates[0];
-        cmd.clips[0] = a->body_clip[0] ? a->body_clip : sp_actor_anim_for_state(a->stance, a->has_goal);
-        cmd.rates[0] = a->body_clip[0] ? a->body_rate : 1.f;
-        cmd.once_mask = 4u | a->body_once;
+        if (es->body_clip[0]) {
+            cmd.clips[0] = es->body_clip;
+            cmd.rates[0] = es->body_rate;
+        } else if (a) {
+            cmd.clips[0] = sp_actor_anim_for_state(a->stance, a->has_goal);
+            cmd.rates[0] = 1.f;
+        } else {
+            cmd.clips[0] = NULL;
+            cmd.rates[0] = 0.f;
+        }
+        cmd.once_mask = 4u | es->body_once;
         cmd.restart_mask = 4u;
-    } else if (!a->dead && a->face_end_ms > g->scene_now) {
-        cmd.clips[2] = a->face_clip;
-        cmd.rates[2] = a->face_rate;
+    } else if ((!a || !a->dead) && es->face_end_ms > g->scene_now && es->face_clip[0]) {
+        cmd.clips[2] = es->face_clip;
+        cmd.rates[2] = es->face_rate;
         cmd.once_mask |= 4u;
     }
     if (!g->imp->entity_animation(g->eng, entity, &cmd)) return 0;
     if (face) {
-        snprintf(a->face_clip, sizeof(a->face_clip), "%s", input->clips[0]);
-        a->face_rate = input->rates[0];
-        a->face_end_ms = end_ms;
-        scene_trace(g, "face over body", cmd.clips[0], entity);
+        snprintf(es->face_clip, sizeof(es->face_clip), "%s", input->clips[0]);
+        es->face_rate = input->rates[0];
+        es->face_end_ms = end_ms;
+        scene_trace(g, "face over body", cmd.clips[0] ? cmd.clips[0] : "", entity);
     } else {
-        snprintf(a->body_clip, sizeof(a->body_clip), "%s", input->clips[0]);
-        a->body_rate = input->rates[0];
-        a->body_once = input->once_mask & 1;
-        a->body_start_ms = g->scene_now;
+        snprintf(es->body_clip, sizeof(es->body_clip), "%s", input->clips[0]);
+        es->body_rate = input->rates[0];
+        es->body_once = input->once_mask & 1;
+        es->body_start_ms = g->scene_now;
     }
     return 1;
 }
@@ -720,13 +810,17 @@ static void sp_set_actor_anim(CodGame* g, int entity, const char* clip) {
     }
 }
 
-static void actor_clear_attachments(CodGame* g, CodActor* a) {
-    if (!g || !a) return;
+static void ent_state_clear_attachments(CodGame* g, int entity) {
+    CodEntState* es;
+    CodActor* a;
+    if (!g || entity < 0) return;
     if (g->imp && g->imp->api_version >= 22 && g->imp->entity_attach) {
-        g->imp->entity_attach(g->eng, a->entity, 2, "", "");
+        g->imp->entity_attach(g->eng, entity, 2, "", "");
     }
-    a->attach_count = 0;
-    a->has_weapon = 0;
+    es = ent_state_find(g, entity);
+    if (es) es->attach_count = 0;
+    a = actor_find(g, entity);
+    if (a) a->has_weapon = 0;
 }
 
 static const char* host_key(void* user, int id, const char* key);
@@ -805,16 +899,18 @@ static const char* sp_weapon_model_for_class(const char* cls) {
 
 static void sp_actor_attach_weapon(CodGame* g, CodActor* a, const char* cls) {
     const char* wmodel;
+    CodEntState* es;
     if (!g || !a || a->has_weapon || !g->imp || g->imp->api_version < 22 || !g->imp->entity_attach) return;
     wmodel = sp_weapon_model_for_class(cls);
     if (!wmodel) return;
     if (g->imp->entity_attach(g->eng, a->entity, 1, wmodel, "tag_weapon_right")) {
-        if (a->attach_count < 8) {
-            int idx = a->attach_count++;
-            snprintf(a->attachments[idx].model, sizeof(a->attachments[idx].model), "%s", wmodel);
-            snprintf(a->attachments[idx].tag, sizeof(a->attachments[idx].tag), "tag_weapon_right");
-            a->attachments[idx].ignore = 0;
-            a->attachments[idx].ent_id = -1;
+        es = ent_state_find_or_add(g, a->entity);
+        if (es && es->attach_count < 8) {
+            int idx = es->attach_count++;
+            snprintf(es->attachments[idx].model, sizeof(es->attachments[idx].model), "%s", wmodel);
+            snprintf(es->attachments[idx].tag, sizeof(es->attachments[idx].tag), "tag_weapon_right");
+            es->attachments[idx].ignore = 0;
+            es->attachments[idx].ent_id = -1;
         }
         a->has_weapon = 1;
         if (g->runtime) {
@@ -828,29 +924,33 @@ static void sp_actor_attach_weapon(CodGame* g, CodActor* a, const char* cls) {
 
 static void sp_actor_detach_weapon(CodGame* g, CodActor* a) {
     int ai, removed = 0;
+    CodEntState* es;
     if (!g || !a || !a->has_weapon) return;
-    for (ai = 0; ai < a->attach_count; ++ai) {
-        if (native_name(a->attachments[ai].tag, "tag_weapon_right") ||
-            native_name(a->attachments[ai].tag, "tag_weapon_left") ||
-            !strncmp(a->attachments[ai].model, "xmodel/weapon_", 14)) {
-            int k;
-            for (k = ai; k + 1 < a->attach_count; ++k) a->attachments[k] = a->attachments[k + 1];
-            a->attach_count--;
-            removed = 1;
-            ai--;
+    es = ent_state_find(g, a->entity);
+    if (es) {
+        for (ai = 0; ai < es->attach_count; ++ai) {
+            if (native_name(es->attachments[ai].tag, "tag_weapon_right") ||
+                native_name(es->attachments[ai].tag, "tag_weapon_left") ||
+                !strncmp(es->attachments[ai].model, "xmodel/weapon_", 14)) {
+                int k;
+                for (k = ai; k + 1 < es->attach_count; ++k) es->attachments[k] = es->attachments[k + 1];
+                es->attach_count--;
+                removed = 1;
+                ai--;
+            }
         }
     }
     a->has_weapon = 0;
-    if (removed && g->imp && g->imp->api_version >= 22 && g->imp->entity_attach) {
+    if (removed && es && g->imp && g->imp->api_version >= 22 && g->imp->entity_attach) {
         g->imp->entity_attach(g->eng, a->entity, 2, "", "");
-        for (ai = 0; ai < a->attach_count; ++ai) {
+        for (ai = 0; ai < es->attach_count; ++ai) {
             char mpath[256], lpath[256], *p;
             snprintf(mpath, sizeof(mpath), "%s%s",
-                     strncmp(a->attachments[ai].model, "xmodel/", 7) ? "xmodel/" : "", a->attachments[ai].model);
-            if (!g->imp->entity_attach(g->eng, a->entity, 1, mpath, a->attachments[ai].tag)) {
+                     strncmp(es->attachments[ai].model, "xmodel/", 7) ? "xmodel/" : "", es->attachments[ai].model);
+            if (!g->imp->entity_attach(g->eng, a->entity, 1, mpath, es->attachments[ai].tag)) {
                 snprintf(lpath, sizeof(lpath), "%s", mpath);
                 for (p = lpath; *p; ++p) *p = (char)tolower((unsigned char)*p);
-                (void)g->imp->entity_attach(g->eng, a->entity, 1, lpath, a->attachments[ai].tag);
+                (void)g->imp->entity_attach(g->eng, a->entity, 1, lpath, es->attachments[ai].tag);
             }
         }
     }
@@ -1164,8 +1264,11 @@ static void sp_actors_init(CodGame* g) {
         actor_drop_to_floor(g, ids[i]);
         /* CoD1 engine auto-assigns actors whose target pathnode targets a misc_mg42 to man that turret. */
         sp_actor_check_auto_turret(g, ids[i], host_key(g, ids[i], "target"), 0);
-        if (a && a->attach_count == 0 && g->runtime)
-            sp_actor_run_aitype(g, ids[i], cls, precached, &precached_n, 64, 1);
+        {
+            CodEntState* es = ent_state_find(g, ids[i]);
+            if (a && (!es || es->attach_count == 0) && g->runtime)
+                sp_actor_run_aitype(g, ids[i], cls, precached, &precached_n, 64, 1);
+        }
         if (a && g->runtime)
             (void)gsc_runtime_start_loaded(g->runtime, "animscripts/init.gsc", "main", ids[i]);
     }
@@ -1368,8 +1471,11 @@ static void actors_and_notifies_tick(CodGame* g, int now) {
                 }
             }
         }
-        if (a->fake_ai || !a->has_goal || a->anim_mode >= SP_ANIM_NO_PHYSICS || sp_ent_link_find(g, a->entity) ||
-            (a->scripted_anim && now < a->scripted_anim_end_ms)) continue;
+        {
+            const CodEntState* es = ent_state_find(g, a->entity);
+            if ((es && es->fake_ai) || !a->has_goal || a->anim_mode >= SP_ANIM_NO_PHYSICS || sp_ent_link_find(g, a->entity) ||
+                (a->scripted_anim && now < a->scripted_anim_end_ms)) continue;
+        }
         dt = (float)(now - a->last_tick_ms) * 0.001f;
         a->last_tick_ms = now;
         if (dt <= 0.f || dt > 0.25f) continue;
@@ -2172,7 +2278,7 @@ static const char* host_key(void* user,int id,const char* key) {
             if(a && a->classname[0]) return a->classname;
         } else if(strcmp(key,"team")==0) {
             CodActor* a = actor_find(g, id);
-            if(a) return a->team == 2 ? "axis" : "allies";
+            if(a && a->team != 0) return a->team == 2 ? "axis" : "allies";
             original = g->imp->entity_key(g->eng, id, "source_classname");
             if(!original || !original[0]) original = g->imp->entity_key(g->eng, id, "classname");
             if(original && !strncmp(original, "actor_axis_", 11)) return "axis";
@@ -5032,7 +5138,8 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             if (!ai_only && args[0].integer <= -3 && -3 - args[0].integer < COD_CLIENTS) out->integer = 1;
             else if (args[0].integer >= 0) {
                 const char* cls = host_key(g, args[0].integer, "classname");
-                if ((cls && !strncmp(cls, "actor_", 6)) || actor_find(g, args[0].integer) != NULL)
+                if (!sp_entity_is_non_ai_class(g, args[0].integer) &&
+                    ((cls && !strncmp(cls, "actor_", 6)) || actor_find(g, args[0].integer) != NULL))
                     out->integer = 1;
             }
         }
@@ -5304,11 +5411,11 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         return 1;
     }
     if(receiver && native_name(name,"useAnimTree")) {
-        if (entity >= 0 && argc >= 1) {
-            /* A script_model can use an animtree without becoming a soldier. */
-            CodActor* a = actor_find(g, entity);
-            if (a && args[0].kind == GSC_NATIVE_ANIMTREE && args[0].text)
-                snprintf(a->anim_tree, sizeof(a->anim_tree), "%s", args[0].text);
+        if (entity >= 0 && argc >= 1 && args[0].kind == GSC_NATIVE_ANIMTREE && args[0].text) {
+            /* Generic entities (including script_model) store anim_tree in CodEntState without becoming AI. */
+            CodEntState* es = g->singleplayer ? ent_state_find_or_add(g, entity) : NULL;
+            if (es)
+                snprintf(es->anim_tree, sizeof(es->anim_tree), "%s", args[0].text);
         }
         return 1;
     }
@@ -5461,7 +5568,7 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
             cmd.clips[0] = apath;
             cmd.rates[0] = 1.f;
             cmd.restart_mask = 1;
-            imp->entity_animation(g->eng, entity, &cmd);
+            sp_play_layer(g, entity, &cmd, 0, 0);
         }
         return 1;
     }
@@ -5492,36 +5599,38 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         return 1;
     }
     if (receiver && g->singleplayer && entity >= 0 && native_name(name, "detach")) {
-        CodActor* a = actor_find(g, entity);
-        if (a && argc >= 1 && args[0].kind == GSC_NATIVE_STRING && args[0].text[0]) {
+        CodEntState* es = ent_state_find(g, entity);
+        if (es && argc >= 1 && args[0].kind == GSC_NATIVE_STRING && args[0].text[0]) {
             const char* want_model = args[0].text;
             const char* want_tag = (argc >= 2 && args[1].kind == GSC_NATIVE_STRING) ? args[1].text : "";
             int ai, removed = 0;
-            for (ai = 0; ai < a->attach_count; ++ai) {
-                int m_ok = native_name(a->attachments[ai].model, want_model) ||
-                           (!strncmp(a->attachments[ai].model, "xmodel/", 7) && native_name(a->attachments[ai].model + 7, want_model)) ||
-                           (!strncmp(want_model, "xmodel/", 7) && native_name(a->attachments[ai].model, want_model + 7));
-                int t_ok = (!want_tag[0] || native_name(a->attachments[ai].tag, want_tag));
+            for (ai = 0; ai < es->attach_count; ++ai) {
+                int m_ok = native_name(es->attachments[ai].model, want_model) ||
+                           (!strncmp(es->attachments[ai].model, "xmodel/", 7) && native_name(es->attachments[ai].model + 7, want_model)) ||
+                           (!strncmp(want_model, "xmodel/", 7) && native_name(es->attachments[ai].model, want_model + 7));
+                int t_ok = (!want_tag[0] || native_name(es->attachments[ai].tag, want_tag));
                 if (m_ok && t_ok) {
                     int k;
-                    for (k = ai; k + 1 < a->attach_count; ++k) a->attachments[k] = a->attachments[k + 1];
-                    a->attach_count--;
-                    if (native_name(want_tag, "tag_weapon_right") || !strncmp(want_model, "xmodel/weapon_", 14) || !strncmp(want_model, "weapon_", 7))
-                        a->has_weapon = 0;
+                    for (k = ai; k + 1 < es->attach_count; ++k) es->attachments[k] = es->attachments[k + 1];
+                    es->attach_count--;
+                    if (native_name(want_tag, "tag_weapon_right") || !strncmp(want_model, "xmodel/weapon_", 14) || !strncmp(want_model, "weapon_", 7)) {
+                        CodActor* a = actor_find(g, entity);
+                        if (a) a->has_weapon = 0;
+                    }
                     removed = 1;
                     break;
                 }
             }
             if (removed && imp && imp->api_version >= 22 && imp->entity_attach) {
                 imp->entity_attach(g->eng, entity, 2, "", "");
-                for (ai = 0; ai < a->attach_count; ++ai) {
+                for (ai = 0; ai < es->attach_count; ++ai) {
                     char mpath[256], lpath[256], *p;
                     snprintf(mpath, sizeof(mpath), "%s%s",
-                             strncmp(a->attachments[ai].model, "xmodel/", 7) ? "xmodel/" : "", a->attachments[ai].model);
-                    if (!imp->entity_attach(g->eng, entity, 1, mpath, a->attachments[ai].tag)) {
+                             strncmp(es->attachments[ai].model, "xmodel/", 7) ? "xmodel/" : "", es->attachments[ai].model);
+                    if (!imp->entity_attach(g->eng, entity, 1, mpath, es->attachments[ai].tag)) {
                         snprintf(lpath, sizeof(lpath), "%s", mpath);
                         for (p = lpath; *p; ++p) *p = (char)tolower((unsigned char)*p);
-                        (void)imp->entity_attach(g->eng, entity, 1, lpath, a->attachments[ai].tag);
+                        (void)imp->entity_attach(g->eng, entity, 1, lpath, es->attachments[ai].tag);
                     }
                 }
             }
@@ -6002,6 +6111,11 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
         id = imp->entity_spawn(g->eng, args[0].text, v);
         if (id < 0)
             return -1;
+        ent_state_clear(g, id);
+        {
+            CodActor* old_a = actor_find(g, id);
+            if (old_a) old_a->active = 0;
+        }
         if (g->singleplayer && argc >= 3 && args[2].kind == GSC_NATIVE_INT) {
             GscArgument sf = {0};
             sf.kind = GSC_NATIVE_INT; sf.integer = args[2].integer;
@@ -6024,12 +6138,11 @@ static int scene_native(CodGame *g, const char *name, int receiver, int entity,
     if (receiver && native_name(name, "delete")) {
         if (argc || entity < 0 || !imp->entity_remove || !imp->entity_remove(g->eng, entity))
             return -1;
+        ent_state_clear_attachments(g, entity);
+        ent_state_clear(g, entity);
         {
             CodActor* a = actor_find(g, entity);
-            if (a) {
-                actor_clear_attachments(g, a);
-                a->active = 0;
-            }
+            if (a) a->active = 0;
         }
         if(g->imp->api_version>=11 && g->imp->entity_loop_sound)g->imp->entity_loop_sound(g->eng,entity,NULL);
         sp_paths_remove(g,entity);
@@ -6329,22 +6442,22 @@ hxSGImports* imp=g->imp;
 
 
     if(receiver && entity>=0 && g->singleplayer) {
-        if(native_name(name,"attach") || native_name(name,"detachAll")) {
-            CodActor* a = actor_find_or_add(g, entity);
-            if (!a) return 1;
-            if (native_name(name, "detachAll")) {
-                actor_clear_attachments(g, a);
-                return 1;
-            }
-            if (argc >= 1 && args[0].kind == GSC_NATIVE_STRING && a->attach_count < 8) {
-                int idx = a->attach_count++;
+        if(native_name(name,"detachAll")) {
+            ent_state_clear_attachments(g, entity);
+            return 1;
+        }
+        if(native_name(name,"attach")) {
+            CodEntState* es = ent_state_find_or_add(g, entity);
+            if (!es) return 1;
+            if (argc >= 1 && args[0].kind == GSC_NATIVE_STRING && es->attach_count < 8) {
+                int idx = es->attach_count++;
                 const char* tag = (argc > 1 && args[1].kind == GSC_NATIVE_STRING) ? args[1].text : "";
                 char mpath[256];
                 char* p;
-                snprintf(a->attachments[idx].model, sizeof(a->attachments[idx].model), "%s", args[0].text);
-                snprintf(a->attachments[idx].tag, sizeof(a->attachments[idx].tag), "%s", tag);
-                a->attachments[idx].ignore = (argc > 2 && args[2].kind == GSC_NATIVE_INT) ? (args[2].integer != 0) : 0;
-                a->attachments[idx].ent_id = -1;
+                snprintf(es->attachments[idx].model, sizeof(es->attachments[idx].model), "%s", args[0].text);
+                snprintf(es->attachments[idx].tag, sizeof(es->attachments[idx].tag), "%s", tag);
+                es->attachments[idx].ignore = (argc > 2 && args[2].kind == GSC_NATIVE_INT) ? (args[2].integer != 0) : 0;
+                es->attachments[idx].ent_id = -1;
                 snprintf(mpath, sizeof(mpath), "%s%s",
                          strncmp(args[0].text, "xmodel/", 7) ? "xmodel/" : "", args[0].text);
                 on_precache(g, GSC_PC_MODEL, mpath);
@@ -6358,20 +6471,20 @@ hxSGImports* imp=g->imp;
             return 1;
         }
         if(native_name(name,"getAttachSize")) {
-            CodActor* a = actor_find_or_add(g, entity);
+            CodEntState* es = ent_state_find(g, entity);
             out->kind = GSC_NATIVE_INT;
-            out->integer = a ? a->attach_count : 0;
+            out->integer = es ? es->attach_count : 0;
             return 1;
         }
         if(native_name(name,"getAttachModelName") || native_name(name,"getAttachTagName") || native_name(name,"getAttachIgnoreCollision")) {
-            CodActor* a = actor_find_or_add(g, entity);
+            CodEntState* es = ent_state_find(g, entity);
             int idx = (argc == 1 && args[0].kind == GSC_NATIVE_INT) ? args[0].integer : -1;
-            if (!a || idx < 0 || idx >= a->attach_count) return -1;
+            if (!es || idx < 0 || idx >= es->attach_count) return -1;
             if (native_name(name,"getAttachIgnoreCollision")) {
-                out->kind = GSC_NATIVE_INT; out->integer = a->attachments[idx].ignore;
+                out->kind = GSC_NATIVE_INT; out->integer = es->attachments[idx].ignore;
             } else {
                 out->kind = GSC_NATIVE_STRING;
-                out->text = native_name(name,"getAttachModelName") ? a->attachments[idx].model : a->attachments[idx].tag;
+                out->text = native_name(name,"getAttachModelName") ? es->attachments[idx].model : es->attachments[idx].tag;
             }
             return 1;
         }
@@ -6445,54 +6558,6 @@ hxSGImports* imp=g->imp;
         /* There is no wall-clock watchdog to reset: the VM is preempted by its
          * bounded instruction slices even within an uninterrupted script call. */
         return argc==0?1:-1;
-    }
-    if(receiver && entity>=0 && g->singleplayer) {
-        if(native_name(name,"attach") || native_name(name,"detachAll")) {
-            CodActor* a = actor_find_or_add(g, entity);
-            if (!a) return 1;
-            if (native_name(name, "detachAll")) {
-                actor_clear_attachments(g, a);
-                return 1;
-            }
-            if (argc >= 1 && args[0].kind == GSC_NATIVE_STRING && a->attach_count < 8) {
-                int idx = a->attach_count++;
-                const char* tag = (argc > 1 && args[1].kind == GSC_NATIVE_STRING) ? args[1].text : "";
-                char mpath[256];
-                char* p;
-                snprintf(a->attachments[idx].model, sizeof(a->attachments[idx].model), "%s", args[0].text);
-                snprintf(a->attachments[idx].tag, sizeof(a->attachments[idx].tag), "%s", tag);
-                a->attachments[idx].ignore = (argc > 2 && args[2].kind == GSC_NATIVE_INT) ? (args[2].integer != 0) : 0;
-                a->attachments[idx].ent_id = -1;
-                snprintf(mpath, sizeof(mpath), "%s%s",
-                         strncmp(args[0].text, "xmodel/", 7) ? "xmodel/" : "", args[0].text);
-                on_precache(g, GSC_PC_MODEL, mpath);
-                if (imp && imp->api_version >= 22 && imp->entity_attach) {
-                    if (!imp->entity_attach(g->eng, entity, 1, mpath, tag)) {
-                        for (p = mpath; *p; ++p) *p = (char)tolower((unsigned char)*p);
-                        (void)imp->entity_attach(g->eng, entity, 1, mpath, tag);
-                    }
-                }
-            }
-            return 1;
-        }
-        if(native_name(name,"getAttachSize")) {
-            CodActor* a = actor_find_or_add(g, entity);
-            out->kind = GSC_NATIVE_INT;
-            out->integer = a ? a->attach_count : 0;
-            return 1;
-        }
-        if(native_name(name,"getAttachModelName") || native_name(name,"getAttachTagName") || native_name(name,"getAttachIgnoreCollision")) {
-            CodActor* a = actor_find_or_add(g, entity);
-            int idx = (argc == 1 && args[0].kind == GSC_NATIVE_INT) ? args[0].integer : -1;
-            if (!a || idx < 0 || idx >= a->attach_count) return -1;
-            if (native_name(name,"getAttachIgnoreCollision")) {
-                out->kind = GSC_NATIVE_INT; out->integer = a->attachments[idx].ignore;
-            } else {
-                out->kind = GSC_NATIVE_STRING;
-                out->text = native_name(name,"getAttachModelName") ? a->attachments[idx].model : a->attachments[idx].tag;
-            }
-            return 1;
-        }
     }
 
     if(receiver && client>=0 && client<COD_CLIENTS && imp->api_version>=12) {
@@ -7049,6 +7114,8 @@ static void scene_reset(CodGame* g) {
     }
     memset(g->hud,0,sizeof(g->hud));memset(g->objectives,0,sizeof(g->objectives));memset(g->motions,0,sizeof(g->motions));
     memset(g->actors,0,sizeof(g->actors));
+    if (g->ent_states && g->ent_state_cap > 0)
+        memset(g->ent_states, 0, (size_t)g->ent_state_cap * sizeof(CodEntState));
     if (g->pending_notifies && g->pending_notify_cap > 0)
         memset(g->pending_notifies,0,(size_t)g->pending_notify_cap*sizeof(CodPendingNotify));
     memset(g->vehicle_paths, 0, sizeof(g->vehicle_paths));
@@ -7785,10 +7852,13 @@ static void sg_frame(hxServerGame* self, int time_ms) {
                     break;
                 }
             }
-            if (!g->actors[ai].body_clip[0])
-                sp_set_actor_anim(g, g->actors[ai].entity,
-                                  is_gunner ? "cod/animations/standMG42gunner_aim_forward_15down.hxa"
-                                            : sp_actor_anim_for_state(g->actors[ai].stance, 0));
+            {
+                CodEntState* es = ent_state_find(g, g->actors[ai].entity);
+                if (!es || !es->body_clip[0])
+                    sp_set_actor_anim(g, g->actors[ai].entity,
+                                      is_gunner ? "cod/animations/standMG42gunner_aim_forward_15down.hxa"
+                                                : sp_actor_anim_for_state(g->actors[ai].stance, 0));
+            }
         }
         sp_sync_friendly_compass(g);
     }
@@ -8202,12 +8272,22 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
     }
 
     if (show_summary) {
+        int es_active = 0, es_anim = 0, es_attach = 0, es_fake_ai = 0;
+        for (i = 0; i < g->ent_state_cap; ++i) {
+            const CodEntState* es = &g->ent_states[i];
+            if (!es->active) continue;
+            es_active++;
+            if (es->body_clip[0] || es->face_clip[0]) es_anim++;
+            if (es->attach_count > 0) es_attach++;
+            if (es->fake_ai) es_fake_ai++;
+        }
         snprintf(line, sizeof(line),
-                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) notifies=%d/%d unmatched_ev=%d noops=%d(uniq=%d) triggers=%d errors=%d",
+                 "GSC_DIAG SUMMARY t=%d frame=%d mode=%s threads=%d(run=%d,wait_t=%d,wait_ev=%d,stuck1s=%d) actors=%d(goal=%d,stalled=%d,scripted=%d) ent_states=%d(anim=%d,attach=%d,fake_ai=%d) notifies=%d/%d unmatched_ev=%d noops=%d(uniq=%d) triggers=%d errors=%d",
                  g->scene_now, g->diag_frames,
                  g->linked_mode ? "linked" : "legacy",
                  total_threads, run_cnt, wait_t_cnt, wait_ev_cnt, stuck_cnt,
                  actor_cnt, goal_cnt, stalled_cnt, scripted_cnt,
+                 es_active, es_anim, es_attach, es_fake_ai,
                  active_notifies, g->pending_notify_cap,
                  total_unmatched_ev, g->diag_noop_total, g->diag_noop_count,
                  g->trigger_count,
@@ -8246,14 +8326,18 @@ static void sp_diag_dump(CodGame* g, const char* mode, int filter_ent) {
             if (el) link_parent = el->parent;
             pnot = sp_diag_count_notifies(g, a->entity);
             tn = host_key(g, a->entity, "targetname");
-            snprintf(line, sizeof(line),
-                     "GSC_DIAG ACTOR ent=%d cls=%s host_cls=%s src_cls=%s tn=%s team=%d state=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f,delta=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
-                     a->entity, a->classname[0] ? a->classname : "?",
-                     (hcls && hcls[0]) ? hcls : "-", (scls && scls[0]) ? scls : "-",
-                     (tn && tn[0]) ? tn : "-", a->team,
-                     ast, pos[0], pos[1], pos[2], a->stance, a->has_goal, a->goal_node, a->goal_entity, dist, delta_d,
-                     stall_ms, a->scripted_anim, scr_rem, a->anim_mode, a->traverse_mode, link_parent,
-                     a->body_clip[0] ? a->body_clip : "-", a->face_clip[0] ? a->face_clip : "-", pnot);
+            {
+                const CodEntState* es = ent_state_find(g, a->entity);
+                snprintf(line, sizeof(line),
+                         "GSC_DIAG ACTOR ent=%d cls=%s host_cls=%s src_cls=%s tn=%s team=%d state=%s pos=(%.1f,%.1f,%.1f) stance=%d goal=%d(node=%d,ent=%d,dist=%.1f,delta=%.1f) stall=%dms scripted=%d(rem=%d) mode=%d/trav=%d link=%d body=%s face=%s pnot=%d",
+                         a->entity, a->classname[0] ? a->classname : "?",
+                         (hcls && hcls[0]) ? hcls : "-", (scls && scls[0]) ? scls : "-",
+                         (tn && tn[0]) ? tn : "-", a->team,
+                         ast, pos[0], pos[1], pos[2], a->stance, a->has_goal, a->goal_node, a->goal_entity, dist, delta_d,
+                         stall_ms, a->scripted_anim, scr_rem, a->anim_mode, a->traverse_mode, link_parent,
+                         (es && es->body_clip[0]) ? es->body_clip : "-",
+                         (es && es->face_clip[0]) ? es->face_clip : "-", pnot);
+            }
             g->imp->print(g->eng, line);
         }
     }
@@ -8473,6 +8557,9 @@ static void sg_destroy(hxServerGame* self) {
         free(g->pending_notifies);
         g->pending_notifies = NULL;
         g->pending_notify_cap = 0;
+        free(g->ent_states);
+        g->ent_states = NULL;
+        g->ent_state_cap = 0;
         zbot_shutdown(&g->zbot);
         cod_animation_free(g->animations);
         gsc_runtime_destroy(g->runtime);

@@ -12,7 +12,7 @@
 #include "savegame.h"
 
 #define SP_PAYLOAD_MAGIC   0x4C505053u /* "SPPL" */
-#define SP_PAYLOAD_VERSION 2u
+#define SP_PAYLOAD_VERSION 3u
 
 typedef struct SpWBuf {
     unsigned char* data;
@@ -336,17 +336,20 @@ static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* 
         spw_f32(&b, a->goal_yaw);
         spw_f32(&b, a->speed);
         spw_i32(&b, a->last_tick_ms);
-        spw_str(&b, a->anim_tree);
-        spw_str(&b, a->classname);
-        spw_i32(&b, a->attach_count);
-        for (j = 0; j < a->attach_count && j < 8; ++j) {
-            spw_str(&b, a->attachments[j].model);
-            spw_str(&b, a->attachments[j].tag);
-            spw_i32(&b, a->attachments[j].ignore);
-            spw_i32(&b, a->attachments[j].ent_id);
-            spw_f32(&b, a->attachments[j].z_offset);
-            spw_f32(&b, a->attachments[j].pitch_offset);
-            spw_f32(&b, a->attachments[j].yaw_offset);
+        {
+            const CodEntState* es = ent_state_find(g, a->entity);
+            spw_str(&b, es ? es->anim_tree : "");
+            spw_str(&b, a->classname);
+            spw_i32(&b, es ? es->attach_count : 0);
+            for (j = 0; es && j < es->attach_count && j < 8; ++j) {
+                spw_str(&b, es->attachments[j].model);
+                spw_str(&b, es->attachments[j].tag);
+                spw_i32(&b, es->attachments[j].ignore);
+                spw_i32(&b, es->attachments[j].ent_id);
+                spw_f32(&b, es->attachments[j].z_offset);
+                spw_f32(&b, es->attachments[j].pitch_offset);
+                spw_f32(&b, es->attachments[j].yaw_offset);
+            }
         }
     }
 
@@ -469,6 +472,36 @@ static int sp_save_game(CodGame* g, const char* raw_slot, int kind, const char* 
     spw_bytes(&b, vm_data, vm_size);
     free(vm_data);
 
+    /* 14. Generic entity states (attachments, parallel body/face anims, anim_tree, fake_ai) */
+    count = 0;
+    for (i = 0; i < g->ent_state_cap; ++i)
+        if (g->ent_states[i].active) ++count;
+    spw_i32(&b, count);
+    for (i = 0; i < g->ent_state_cap; ++i) {
+        const CodEntState* es = &g->ent_states[i];
+        if (!es->active) continue;
+        spw_i32(&b, es->entity);
+        spw_i32(&b, es->fake_ai);
+        spw_str(&b, es->anim_tree);
+        spw_str(&b, es->body_clip);
+        spw_str(&b, es->face_clip);
+        spw_f32(&b, es->body_rate);
+        spw_f32(&b, es->face_rate);
+        spw_i32(&b, es->body_once);
+        spw_i32(&b, es->body_start_ms);
+        spw_i32(&b, es->face_end_ms);
+        spw_i32(&b, es->attach_count);
+        for (j = 0; j < es->attach_count && j < 8; ++j) {
+            spw_str(&b, es->attachments[j].model);
+            spw_str(&b, es->attachments[j].tag);
+            spw_i32(&b, es->attachments[j].ignore);
+            spw_i32(&b, es->attachments[j].ent_id);
+            spw_f32(&b, es->attachments[j].z_offset);
+            spw_f32(&b, es->attachments[j].pitch_offset);
+            spw_f32(&b, es->attachments[j].yaw_offset);
+        }
+    }
+
     if (b.err) {
         free(b.data);
         sp_hud_notify(g, "Save failed: out of memory.");
@@ -573,7 +606,7 @@ static int sp_apply_pending_load(CodGame* g) {
 
     magic = spr_u32(&b);
     ver = spr_u32(&b);
-    if (b.err || magic != SP_PAYLOAD_MAGIC || (ver != 1u && ver != SP_PAYLOAD_VERSION)) {
+    if (b.err || magic != SP_PAYLOAD_MAGIC || ver < 1u || ver > SP_PAYLOAD_VERSION) {
         free(payload);
         sp_hud_notify(g, "Incompatible savegame format.");
         return 0;
@@ -703,6 +736,8 @@ static int sp_apply_pending_load(CodGame* g) {
 
     /* 5. Actors */
     memset(g->actors, 0, sizeof(g->actors));
+    if (g->ent_states && g->ent_state_cap > 0)
+        memset(g->ent_states, 0, (size_t)g->ent_state_cap * sizeof(CodEntState));
     count = spr_i32(&b);
     if (b.err || count < 0 || count > COD_MAX_ACTORS) { free(payload); return 0; }
     for (i = 0; i < count && !b.err; ++i) {
@@ -736,34 +771,48 @@ static int sp_apply_pending_load(CodGame* g) {
         a->goal_yaw = spr_f32(&b);
         a->speed = spr_f32(&b);
         a->last_tick_ms = spr_i32(&b) + delta;
-        spr_str(&b, a->anim_tree, sizeof(a->anim_tree));
-        spr_str(&b, a->classname, sizeof(a->classname));
-        a->attach_count = spr_i32(&b);
-        if (a->attach_count < 0 || a->attach_count > 8) { b.err = 1; break; }
-        for (j = 0; j < a->attach_count && !b.err; ++j) {
-            spr_str(&b, a->attachments[j].model, sizeof(a->attachments[j].model));
-            spr_str(&b, a->attachments[j].tag, sizeof(a->attachments[j].tag));
-            a->attachments[j].ignore = spr_i32(&b);
-            a->attachments[j].ent_id = spr_i32(&b);
-            a->attachments[j].z_offset = spr_f32(&b);
-            a->attachments[j].pitch_offset = spr_f32(&b);
-            a->attachments[j].yaw_offset = spr_f32(&b);
-        }
-        if (!b.err) {
-            if (g->imp->entity_transform)
-                g->imp->entity_transform(g->eng, a->entity, aorg, aang, NULL, NULL);
-            if (g->imp->entity_state)
-                g->imp->entity_state(g->eng, a->entity, vis, (vis && !a->dead) ? 1 : 0);
-            if (g->imp->api_version >= 22 && g->imp->entity_attach) {
-                g->imp->entity_attach(g->eng, a->entity, 2, NULL, NULL);
-                for (j = 0; j < a->attach_count; ++j) {
-                    if (a->attachments[j].model[0])
-                        g->imp->entity_attach(g->eng, a->entity, 1,
-                                              a->attachments[j].model, a->attachments[j].tag);
-                }
+        {
+            char saved_tree[64];
+            int saved_ac = 0;
+            CodEntAttachment saved_att[8];
+            memset(saved_att, 0, sizeof(saved_att));
+            spr_str(&b, saved_tree, sizeof(saved_tree));
+            spr_str(&b, a->classname, sizeof(a->classname));
+            saved_ac = spr_i32(&b);
+            if (saved_ac < 0 || saved_ac > 8) { b.err = 1; break; }
+            for (j = 0; j < saved_ac && !b.err; ++j) {
+                spr_str(&b, saved_att[j].model, sizeof(saved_att[j].model));
+                spr_str(&b, saved_att[j].tag, sizeof(saved_att[j].tag));
+                saved_att[j].ignore = spr_i32(&b);
+                saved_att[j].ent_id = spr_i32(&b);
+                saved_att[j].z_offset = spr_f32(&b);
+                saved_att[j].pitch_offset = spr_f32(&b);
+                saved_att[j].yaw_offset = spr_f32(&b);
             }
-            if (vis && !a->dead) {
-                sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(a->stance, a->has_goal));
+            if (!b.err) {
+                if (saved_tree[0] || saved_ac > 0) {
+                    CodEntState* es = ent_state_find_or_add(g, a->entity);
+                    if (es) {
+                        snprintf(es->anim_tree, sizeof(es->anim_tree), "%s", saved_tree);
+                        es->attach_count = saved_ac;
+                        for (j = 0; j < saved_ac; ++j) es->attachments[j] = saved_att[j];
+                    }
+                }
+                if (g->imp->entity_transform)
+                    g->imp->entity_transform(g->eng, a->entity, aorg, aang, NULL, NULL);
+                if (g->imp->entity_state)
+                    g->imp->entity_state(g->eng, a->entity, vis, (vis && !a->dead) ? 1 : 0);
+                if (g->imp->api_version >= 22 && g->imp->entity_attach) {
+                    g->imp->entity_attach(g->eng, a->entity, 2, NULL, NULL);
+                    for (j = 0; j < saved_ac; ++j) {
+                        if (saved_att[j].model[0])
+                            g->imp->entity_attach(g->eng, a->entity, 1,
+                                                  saved_att[j].model, saved_att[j].tag);
+                    }
+                }
+                if (vis && !a->dead) {
+                    sp_set_actor_anim(g, a->entity, sp_actor_anim_for_state(a->stance, a->has_goal));
+                }
             }
         }
     }
@@ -922,14 +971,93 @@ static int sp_apply_pending_load(CodGame* g) {
         sp_hud_notify(g, "Failed to restore GSC VM state.");
         return 0;
     }
+    b.pos += vm_size;
     gsc_runtime_rebase_time(g->runtime, g->scene_now);
     sp_paths_restore(g);
     for (i=0; i<COD_MAX_ACTORS; ++i)
         if (g->actors[i].active) {
             g->actors[i].anim_mode = sp_flag(g,g->actors[i].entity,"@animMode");
-            g->actors[i].fake_ai = sp_flag(g,g->actors[i].entity,"@fakeAI");
             g->actors[i].cant_attack_from_cover = sp_flag(g,g->actors[i].entity,"@cantAttackFromCover");
+            if (ver < 3u && sp_flag(g, g->actors[i].entity, "@fakeAI")) {
+                CodEntState* es = ent_state_find_or_add(g, g->actors[i].entity);
+                if (es) es->fake_ai = 1;
+            }
         }
+    /* 14. Generic entity states (v3+) */
+    if (ver >= 3u) {
+        if (g->ent_states && g->ent_state_cap > 0)
+            memset(g->ent_states, 0, (size_t)g->ent_state_cap * sizeof(CodEntState));
+        count = spr_i32(&b);
+        if (b.err || count < 0 || count > COD_ENT_STATES_MAX || !ent_state_ensure_cap(g, count)) {
+            free(payload);
+            sp_hud_notify(g, "Savegame entity state block invalid.");
+            return 0;
+        }
+        for (i = 0; i < count && !b.err; ++i) {
+            int ent = spr_i32(&b);
+            CodEntState* es = ent_state_find_or_add(g, ent);
+            if (!es) { b.err = 1; break; }
+            es->fake_ai = spr_i32(&b);
+            spr_str(&b, es->anim_tree, sizeof(es->anim_tree));
+            spr_str(&b, es->body_clip, sizeof(es->body_clip));
+            spr_str(&b, es->face_clip, sizeof(es->face_clip));
+            es->body_rate = spr_f32(&b);
+            es->face_rate = spr_f32(&b);
+            es->body_once = spr_i32(&b);
+            es->body_start_ms = spr_i32(&b);
+            if (es->body_start_ms) es->body_start_ms += delta;
+            es->face_end_ms = spr_i32(&b);
+            if (es->face_end_ms) es->face_end_ms += delta;
+            es->attach_count = spr_i32(&b);
+            if (es->attach_count < 0 || es->attach_count > 8) { b.err = 1; break; }
+            for (j = 0; j < es->attach_count && !b.err; ++j) {
+                spr_str(&b, es->attachments[j].model, sizeof(es->attachments[j].model));
+                spr_str(&b, es->attachments[j].tag, sizeof(es->attachments[j].tag));
+                es->attachments[j].ignore = spr_i32(&b);
+                es->attachments[j].ent_id = spr_i32(&b);
+                es->attachments[j].z_offset = spr_f32(&b);
+                es->attachments[j].pitch_offset = spr_f32(&b);
+                es->attachments[j].yaw_offset = spr_f32(&b);
+            }
+            if (!b.err && g->imp->api_version >= 22 && g->imp->entity_attach) {
+                g->imp->entity_attach(g->eng, es->entity, 2, "", "");
+                for (j = 0; j < es->attach_count; ++j) {
+                    if (es->attachments[j].model[0]) {
+                        char mpath[256], lpath[256], *p;
+                        snprintf(mpath, sizeof(mpath), "%s%s",
+                                 strncmp(es->attachments[j].model, "xmodel/", 7) ? "xmodel/" : "",
+                                 es->attachments[j].model);
+                        if (!g->imp->entity_attach(g->eng, es->entity, 1, mpath, es->attachments[j].tag)) {
+                            snprintf(lpath, sizeof(lpath), "%s", mpath);
+                            for (p = lpath; *p; ++p) *p = (char)tolower((unsigned char)*p);
+                            (void)g->imp->entity_attach(g->eng, es->entity, 1, lpath, es->attachments[j].tag);
+                        }
+                    }
+                }
+            }
+            if (!b.err && g->imp->api_version >= 17 && g->imp->entity_animation &&
+                (es->body_clip[0] || (es->face_end_ms > g->scene_now && es->face_clip[0]))) {
+                hxSGAnimation anim;
+                memset(&anim, 0, sizeof(anim));
+                if (es->body_clip[0]) {
+                    anim.clips[0] = es->body_clip;
+                    anim.rates[0] = es->body_rate > 0.f ? es->body_rate : 1.f;
+                    anim.once_mask |= (unsigned)(es->body_once & 1);
+                }
+                if (es->face_end_ms > g->scene_now && es->face_clip[0]) {
+                    anim.clips[2] = es->face_clip;
+                    anim.rates[2] = es->face_rate > 0.f ? es->face_rate : 1.f;
+                    anim.once_mask |= 4u;
+                }
+                g->imp->entity_animation(g->eng, es->entity, &anim);
+            }
+        }
+        if (b.err) {
+            free(payload);
+            sp_hud_notify(g, "Savegame entity state block truncated.");
+            return 0;
+        }
+    }
     g->history_size = g->history_next = 0;
     free(payload);
 

@@ -612,9 +612,14 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
     }
     if (native_name(name, "stopUseAnimTree")) {
         GscArgument empty = {0};
-        CodActor *actor = actor_find(g, id);
+        CodEntState *es = ent_state_find(g, id);
         if (argc) return -1;
-        if (actor) actor->anim_tree[0] = '\0';
+        if (es) {
+            es->anim_tree[0] = '\0';
+            es->body_clip[0] = '\0';
+            es->face_clip[0] = '\0';
+            es->face_end_ms = 0;
+        }
         cancel_anim_channel(g, id, 0);
         cancel_anim_channel(g, id, 1);
         empty.kind = GSC_NATIVE_STRING;
@@ -848,14 +853,14 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
     }
     if (native_name(name, "makeFakeAI")) {
         GscArgument flag = {0};
-        CodActor *actor;
+        CodEntState *es;
         if (argc) return -1;
-        actor = actor_find_or_add(g, id);
-        if (!actor) return -1;
+        es = ent_state_find_or_add(g, id);
+        if (!es) return -1;
         flag.kind = GSC_NATIVE_INT;
         flag.integer = 1;
         if (!gsc_runtime_set_entity_value(g->runtime, id, "@fakeAI", NULL, &flag)) return -1;
-        actor->fake_ai = 1;
+        es->fake_ai = 1;
         return 1;
     }
     if (native_name(name, "getWheelSurface")) {
@@ -897,7 +902,6 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
             (argc >= 4 && !presentation_number(args+3, &rate))) return -1;
         if (weight < 0.0 || fade < 0.0 || rate < 0.0) return -1;
         if (snprintf(path, sizeof(path), "cod/animations/%s.hxa", args[0].text) < (int)sizeof(path)) {
-            CodActor *actor = actor_find_or_add(g, id);
             if (imp->api_version >= 17 && imp->entity_animation) {
                 hxSGAnimation anim;
                 memset(&anim, 0, sizeof(anim));
@@ -905,26 +909,29 @@ static int sp_query_native(CodGame *g, const char *name, int receiver, int id,
                 anim.rates[0] = (float)rate;
                 anim.fade_seconds = (float)fade;
                 sp_play_layer(g, id, &anim, 0, 0);
-            } else if (actor) {
-                snprintf(actor->body_clip, sizeof(actor->body_clip), "%s", path);
-                actor->body_rate = (float)rate;
-                actor->body_start_ms = g->scene_now;
+            } else {
+                CodEntState *es = ent_state_find_or_add(g, id);
+                if (es) {
+                    snprintf(es->body_clip, sizeof(es->body_clip), "%s", path);
+                    es->body_rate = (float)rate;
+                    es->body_start_ms = g->scene_now;
+                }
             }
         }
         return 1;
     }
     if (native_name(name, "getAnimTime")) {
-        CodActor *actor = actor_find(g, id);
+        CodEntState *es = ent_state_find(g, id);
         float duration = 0.f, speed = 0.f;
         int loop = 0;
         if (argc != 1 || args[0].kind != GSC_NATIVE_ANIMATION) return -1;
         out->kind = GSC_NATIVE_FLOAT;
         out->number = 0.0;
-        if (actor && actor->body_clip[0] && imp->api_version >= 17 && imp->animation_info &&
-            imp->animation_info(g->eng, actor->body_clip, &duration, &loop, &speed) &&
+        if (es && es->body_clip[0] && imp->api_version >= 17 && imp->animation_info &&
+            imp->animation_info(g->eng, es->body_clip, &duration, &loop, &speed) &&
             isfinite(duration) && duration > 0.f) {
-            float rate = actor->body_rate > 0.f ? actor->body_rate : 1.f;
-            float t = (float)(g->scene_now - actor->body_start_ms) * 0.001f * rate / duration;
+            float rate = es->body_rate > 0.f ? es->body_rate : 1.f;
+            float t = (float)(g->scene_now - es->body_start_ms) * 0.001f * rate / duration;
             if (loop) {
                 t = fmodf(t, 1.f);
                 if (t < 0.f) t += 1.f;
